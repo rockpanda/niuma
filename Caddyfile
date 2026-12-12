@@ -1,0 +1,3 @@
+{$NIUMA_DOMAIN} {
+	reverse_proxy collab:4177
+}

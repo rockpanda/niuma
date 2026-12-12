@@ -1,0 +1,25 @@
+data/
+.env
+*.zip
+
+# Local runtime, model credentials and build artifacts
+.DS_Store
+.env.*
+!.env.example
+node_modules/
+data-*/
+private/
+*.log
+*.app/
+*.dmg
+*.pkg
+*.pem
+*.key
+*.p12
+integration-token
+pilot-owner-key.txt
+report-ai.json
+workspace.json
+collab.json
+settings.json
+*.command

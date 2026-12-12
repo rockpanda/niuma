@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>牛马罗盘 · 协作收件箱</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/guest.js"></script>
+</head>
+<body>
+  <main class="guest-wrap">
+    <header><h1>协作收件箱</h1><p>查看发给你的请求并填写结果。</p></header>
+    <section class="tool-tile" id="invite-section" hidden>
+      <form id="invite-form" class="collab-form">
+        <label class="field"><span>邀请校验码</span><input required type="password" maxlength="80" id="invite-proof" autocomplete="off"></label>
+        <button class="primary">验证邀请</button>
+      </form>
+    </section>
+    <section class="tool-tile" id="guest-feishu" hidden>
+      <button type="button" id="guest-feishu-start" class="secondary"></button>
+      <p class="tool-empty" id="guest-feishu-status" role="status"></p>
+    </section>
+    <p class="tool-empty" id="guest-status" role="status"></p>
+    <div id="guest-requests"></div>
+  </main>
+</body>
+</html>

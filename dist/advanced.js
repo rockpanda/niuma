@@ -1,0 +1,1260 @@
+"use strict";
+
+Object.assign(icons, {
+  repeat:'<path d="m17 2 4 4-4 4M3 10V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4m14 0v1a3 3 0 0 1-3 3H3"/>',
+  bell:'<path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/>',
+  board:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m6-16v16"/>',
+  grid:'<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M12 4v16M4 12h16"/>',
+  spark:'<path d="M12 2 9 9l-7 3 7 3 3 7 3-7 7-3-7-3z"/>',
+  note:'<path d="M5 3h14v18H5zM8 8h8m-8 4h8m-8 4h5"/>'
+});
+
+const repeatOptions={none:"不重复",daily:"每天",weekdays:"工作日",weekly:"每周",monthly:"每月"};
+const reminderOptions={none:"不提醒",due:"到期时","10":"提前 10 分钟","30":"提前 30 分钟","60":"提前 1 小时","1440":"提前 1 天"};
+const stages={todo:"待处理",doing:"进行中",waiting:"等反馈",done:"已完成"};
+const toolsNav=[
+  ["projects","项目总览","grid"],["board","项目看板","board"],["week","周计划","calendar"],["matrix","四象限","grid"],
+  ["templates","任务模板","layers"]
+];
+const builtinTemplates=[
+  {id:"builtin:discovery",name:"客户需求调研",list:"project",tags:"需求调研",steps:["整理客户现状与业务背景","确认核心需求、边界和优先级","输出纪要及下一步计划"]},
+  {id:"builtin:bid",name:"投标材料复核",list:"bid",tags:"投标检查",steps:["核对实质性及评分条款","检查截图、证书和承诺材料","更新评分索引与交付清单"]},
+  {id:"builtin:poc",name:"POC 测试推进",list:"poc",tags:"POC",steps:["明确测试范围和验收标准","落实环境、数据与测试用例","记录阻塞项与复测结果","输出测试报告"]},
+  {id:"builtin:weekly",name:"售前周报整理",list:"knowledge",tags:"周报",steps:["售前项目支撑","产品需求与迭代","产品方案建设","内外部赋能","知识沉淀","行业洞察"]}
+];
+const customTemplates=()=>Array.isArray(data.taskTemplates)?data.taskTemplates:[];
+const validTemplateDays=days=>Number.isInteger(days)&&days>=0&&days<=365;
+const boardFilterKey="niuma-board-filters";
+const savedBoardFilters=readTabState(boardFilterKey);
+let boardList=savedBoardFilters?.list??"*", boardProject=savedBoardFilters?.project??"*", weekDay="";
+function setBoardFilters(project,list="*") {
+  boardProject=project;
+  boardList=list;
+  saveTabState(boardFilterKey,{project,list});
+}
+let draggedCard=null, boardDropColumn=null;
+let lastClockDate=today;
+let reminderItems=[];
+
+function validAdvanced(d) {
+  const saved=d.taskTemplates??[];
+  if(!Array.isArray(saved)||!saved.every(t=>t&&typeof t.id==="string"&&t.id&&!t.id.startsWith("builtin:")&&
+    typeof t.name==="string"&&t.name.trim()&&t.name.length<=60&&
+    [[t.title,120],[t.tags,100],[t.notes,3000]].every(([s,max])=>typeof s==="string"&&s.length<=max)&&
+    typeof t.list==="string"&&typeof t.projectId==="string"&&Object.hasOwn(priorities,t.priority)&&
+    (t.dueAfter===null||validTemplateDays(t.dueAfter))&&Array.isArray(t.steps)&&t.steps.length<=30&&
+    t.steps.every(s=>typeof s==="string"&&s.trim()&&s.length<=120))||new Set(saved.map(t=>t.id)).size!==saved.length) return false;
+  const reminders=d.reminded??{};
+  if(typeof reminders!=="object" || Array.isArray(reminders) || !Object.values(reminders).every(v=>Number.isFinite(v))) return false;
+  if(!Array.isArray(d.habits??[]) || !(d.habits??[]).every(h=>h && typeof h.id==="string" && typeof h.name==="string" &&
+    Array.isArray(h.days) && h.days.every(validDay))) return false;
+  if(!Array.isArray(d.focusLogs??[]) || !(d.focusLogs??[]).every(f=>f && validDay(f.day) &&
+    Number.isInteger(f.minutes) && f.minutes>=1 && f.minutes<=120 && typeof f.title==="string")) return false;
+  if(d.focusState && (!["work","break"].includes(d.focusState.mode) ||
+    !Number.isInteger(d.focusState.minutes) || d.focusState.minutes<1 || d.focusState.minutes>120 ||
+    !Number.isFinite(d.focusState.remaining) || d.focusState.remaining<0 || !Number.isFinite(d.focusState.end) ||
+    typeof d.focusState.taskId!=="string")) return false;
+  return d.tasks.every(t=>
+    Object.hasOwn(stages,t.stage??"todo") && Object.hasOwn(repeatOptions,t.repeat??"none") &&
+    Object.hasOwn(reminderOptions,t.reminder??"none") &&
+    (t.repeatAnchor==null || (Number.isInteger(t.repeatAnchor)&&t.repeatAnchor>=1&&t.repeatAnchor<=31)) &&
+    (t.nextId==null||typeof t.nextId==="string") &&
+    Array.isArray(t.steps??[]) && (t.steps??[]).every(s=>s && typeof s.title==="string" && typeof s.done==="boolean"));
+}
+function ensureAdvanced() {
+  data.habits??=[];
+  data.focusLogs??=[];
+  data.reminded??={};
+}
+const currentDay=()=>dateKey(new Date());
+const addDays=(key,days)=>{
+  const d=parseDate(key);
+  d.setDate(d.getDate()+days);
+  return dateKey(d);
+};
+const stage=t=>t.done?"done":t.stage??"todo";
+const isTool=()=>Boolean(currentProject())||view==="lists"||toolsNav.some(([id])=>view===id);
+function nextOccurrence(t,from) {
+  let next=t.date;
+  const advance=key=>{
+    if(t.repeat==="daily") return addDays(key,1);
+    if(t.repeat==="weekly") return addDays(key,7);
+    if(t.repeat==="weekdays") {
+      let day=addDays(key,1);
+      while([0,6].includes(parseDate(day).getDay())) day=addDays(day,1);
+      return day;
+    }
+    const d=parseDate(key), y=d.getFullYear(), m=d.getMonth()+1;
+    const anchor=t.repeatAnchor??parseDate(t.date).getDate();
+    return dateKey(new Date(y,m,Math.min(anchor,new Date(y,m+1,0).getDate())));
+  };
+  if(!next||!t.repeat||t.repeat==="none") return "";
+  if(t.repeat==="daily"&&next<from) return addDays(from,1);
+  do { next=advance(next); } while(next<=from && validDay(next));
+  return validDay(next)?next:"";
+}
+function completeTask(t,newStage) {
+  const previous=stage(t);
+  const wasDone=t.done;
+  t.done=newStage==="done";
+  if(previous!==newStage) planner?.record(t,"状态："+stages[previous]+" → "+stages[newStage]);
+  if(!t.done) {
+    t.stage=newStage;
+    t.completedDate="";
+    return "";
+  }
+  if(wasDone) return "";
+  t.completedDate=currentDay();
+  const due=nextOccurrence(t,t.completedDate);
+  if(!due||data.tasks.some(task=>task.id===t.nextId)) return "";
+  const next={...t,id:uid(),date:due,done:false,completedDate:"",stage:"todo",
+    nextId:null,steps:(t.steps??[]).map(s=>({...s,done:false})),created:Date.now()};
+  planner?.repeatTask(t,next);
+  t.nextId=next.id;
+  data.tasks.push(next);
+  return due;
+}
+function changeStage(t,newStage) {
+  const due=completeTask(t,newStage);
+  persist(due?"已完成，下次任务 "+shortDate(due):newStage==="done"?"已完成任务":"已移至「"+stages[newStage]+"」");
+}
+function selectField(label,name,values,selected) {
+  return field(label,'<select name="'+name+'">'+options(Object.entries(values),selected)+'</select>');
+}
+function stepRow(step={title:"",done:false}) {
+  return '<div class="step-row"'+attr("data-step-id",step.id??"")+'><input type="checkbox" class="step-done" aria-label="完成子任务"'+(step.done?" checked":"")+'>'+
+    '<input class="step-title" aria-label="子任务名称" placeholder="子任务名称" maxlength="120"'+attr("value",step.title)+'>'+
+    (planner?.stepReminderField(step)??"")+
+    '<button type="button" class="icon-btn step-remove" aria-label="移除子任务">'+icon("close")+'</button></div>';
+}
+function taskStatusFields(t) {
+  return selectField("重复","repeat",repeatOptions,t.repeat??"none")+
+    (!t.done?selectField("状态","stage",{todo:stages.todo,doing:stages.doing,waiting:stages.waiting},stage(t)):"");
+}
+function taskStepFields(t) {
+  return '<div class="field task-editor-section" role="group" aria-labelledby="task-step-label">'+
+    '<div class="task-editor-section-head"><span id="task-step-label">子任务</span>'+
+    '<button type="button" class="secondary step-add" id="step-add">'+icon("plus")+'添加子任务</button></div>'+
+    '<div id="step-list">'+(t.steps??[]).map(stepRow).join("")+'</div></div>';
+}
+function bindTaskFields() {
+  const list=$("step-list");
+  $("step-add").onclick=()=>{
+    list.insertAdjacentHTML("beforeend",stepRow());
+    list.lastElementChild.querySelector(".step-title").focus();
+  };
+  list.onclick=event=>event.target.closest(".step-remove")?.closest(".step-row").remove();
+}
+function readTaskFields(form,t,next) {
+  next.repeat=form.elements.repeat.value;
+  next.reminder=form.elements.reminder?.value??"none";
+  next.stage=form.elements.stage?.value??t.stage??"todo";
+  next.steps=[...form.querySelectorAll(".step-row")].map(row=>({
+    title:row.querySelector(".step-title").value.trim(),done:row.querySelector(".step-done").checked,...planner?.readStep(row)
+  })).filter(s=>s.title);
+  if(next.repeat==="monthly") next.repeatAnchor=t.date===next.date&&t.repeatAnchor?t.repeatAnchor:parseDate(next.date).getDate();
+  else delete next.repeatAnchor;
+  if(!planner&&(t.date!==next.date||t.time!==next.time||t.reminder!==next.reminder)) delete data.reminded[next.id];
+}
+function taskBadges(t) {
+  const steps=t.steps??[];
+  return (t.repeat&&t.repeat!=="none"?'<span class="tag task-chip" title="'+repeatOptions[t.repeat]+'">'+icon("repeat")+'</span>':"")+
+    ((planner?.hasReminders(t)??(t.reminder&&t.reminder!=="none"))?'<span class="tag task-chip" title="任务或子任务提醒">'+icon("bell")+'</span>':"")+
+    (!t.done&&stage(t)!=="todo"?'<span class="tag">'+stages[stage(t)]+'</span>':"")+
+    (steps.length?'<span class="tag" title="子任务">'+steps.filter(s=>s.done).length+'/'+steps.length+'</span>':"")+
+    (planner?.attachmentBadge(t)??"");
+}
+function reminderDue(t) {
+  if(t.done||!t.date||!t.reminder||t.reminder==="none") return NaN;
+  const start=new Date(t.date+"T"+(t.time||"09:00")).getTime();
+  return start-(t.reminder==="due"?0:Number(t.reminder))*60000;
+}
+function renderReminderButton() {
+  if(planner) return planner.renderReminderButton();
+  const button=$("reminder-open");
+  const count=activeTasks().filter(t=>reminderDue(t)<=Date.now() && !Object.hasOwn(data.reminded,t.id)).length;
+  button.innerHTML=icon("bell")+(count?'<span class="reminder-count">'+count+'</span>':"");
+}
+function reminderList() {
+  if(planner) return planner.reminderList();
+  const due=activeTasks().filter(t=>Number.isFinite(reminderDue(t))).sort((a,b)=>reminderDue(a)-reminderDue(b));
+  modal("提醒中心",'<p class="settings-note reminder-note">页面打开时会检查到期提醒。仅设置日期的任务默认按 09:00 计算。</p>'+
+    (due.map(t=>{
+      const id=esc(t.id), alertAt=new Date(reminderDue(t));
+      const label=Object.hasOwn(data.reminded,t.id)?"已读":reminderDue(t)<=Date.now()?"已到期":"待提醒";
+      return '<div class="reminder-row"><button class="result" data-task="'+id+'"><strong>'+esc(t.title)+'</strong><small>'+
+        shortDate(dateKey(alertAt))+' '+alertAt.toLocaleTimeString("zh-CN",{hour:"2-digit",minute:"2-digit",hour12:false})+' · '+label+'</small></button>'+
+        (label==="已到期"?'<button class="secondary" data-read-reminder="'+id+'">标为已读</button>':"")+'</div>';
+    }).join("")||'<p class="empty">还没有设置任务提醒</p>'));
+}
+function checkReminders() {
+  if(planner) return planner.checkReminders();
+  const due=activeTasks().filter(t=>reminderDue(t)<=Date.now() && !Object.hasOwn(data.reminded,t.id)).map(t=>t.id);
+  const pending=due.filter(id=>!reminderItems.includes(id));
+  reminderItems=due;
+  if(pending.length) {
+    const t=data.tasks.find(t=>t.id===pending[0]);
+    toast(pending.length===1?"任务提醒："+t.title:"有 "+pending.length+" 项任务到达提醒时间");
+  }
+  renderReminderButton();
+}
+const listButton=(label,id,glyph,primary=false)=>'<button class="'+(primary?"primary":"secondary")+' tool-button" id="'+id+'">'+(glyph?icon(glyph):"")+label+'</button>';
+const toolHead=(title,subtitle,actions="")=>'<header class="tool-head"><div><h2>'+title+'</h2>'+(subtitle?'<p>'+subtitle+'</p>':"")+'</div>'+actions+'</header>';
+function operationSteps(title,steps) {
+  return '<details class="tool-tile operation-steps"><summary>'+esc(title)+'</summary><ol>'+
+    steps.map(step=>'<li>'+esc(step)+'</li>').join("")+'</ol></details>';
+}
+const smallTask=t=>'<button class="tile-open" data-task="'+esc(t.id)+'"><strong>'+esc(t.title)+'</strong><small>'+
+  esc(listName(t.list))+(t.date?" · "+shortDate(t.date):"")+'</small></button>';
+const projectMetricPageSize=8;
+const projectSummaryLimit=3;
+let projectMetric={scope:null,key:"",page:1};
+const metricScope=()=>view==="projects"?"@projects":view;
+function changeProjectMetric(scope,key) {
+  projectMetric={scope,key,page:1};
+}
+function projectMetricPaging(total,page) {
+  const pages=Math.max(1,Math.ceil(total/projectMetricPageSize));
+  const current=Math.max(1,Math.min(page||1,pages));
+  const offset=(current-1)*projectMetricPageSize;
+  return {pages,current,offset,end:Math.min(total,offset+projectMetricPageSize)};
+}
+function workspaceStats(items,scope) {
+  return '<div class="workspace-stats" role="group" aria-label="项目指标">'+items.map(([label,value,glyph,tint,key])=>
+    '<button type="button" class="tool-tile workspace-stat"'+attr("data-visual-tone",tint)+attr("data-project-metric",key)+
+    attr("aria-pressed",String(projectMetric.scope===scope&&projectMetric.key===key))+
+    '><span class="workspace-stat-label">'+visualMark(glyph,tint)+label+'</span><strong class="workspace-stat-value">'+value+'</strong>'+
+    '<span class="workspace-stat-arrow">'+icon("right")+'</span></button>').join("")+'</div>';
+}
+function projectMetricDetails(title,rows,{showProject=false,empty="暂无符合条件的任务"}={}) {
+  const {pages,current,offset,end}=projectMetricPaging(rows.length,projectMetric.page);
+  projectMetric.page=current;
+  const pageButton=(page,label,glyph,disabled)=>'<button type="button" class="secondary"'+attr("data-project-metric-page",page)+
+    (disabled?" disabled":"")+'>'+icon(glyph)+label+'</button>';
+  return '<section id="project-metric-details" class="tool-tile project-metric-details" aria-labelledby="project-metric-title">'+
+    '<header><h3 id="project-metric-title" tabindex="-1">'+esc(title)+'</h3><div class="project-metric-head-actions"><small>'+
+    rows.length+' 项</small><button type="button" class="secondary" id="project-metric-close">'+icon("close")+'收起</button></div></header>'+
+    (rows.length?'<ul class="project-metric-list">'+rows.slice(offset,end).map(t=>'<li>'+taskHtml(t)+(showProject?
+      '<button type="button" class="project-metric-project"'+attr("data-view","project:"+t.projectId)+'>'+icon("folder")+esc(projectName(t.projectId))+'</button>':"")+'</li>').join("")+
+    '</ul>':'<p class="tool-empty">'+empty+'</p>')+
+    (pages>1?'<footer class="project-metric-pagination"><span id="project-metric-range" role="status" tabindex="-1">第 '+
+    (offset+1)+'–'+end+' 项，共 '+rows.length+' 项 · 第 '+current+'/'+pages+' 页</span><div>'+
+    pageButton(current-1,"上一页","left",current===1)+pageButton(current+1,"下一页","right",current===pages)+'</div></footer>':"")+'</section>';
+}
+const listLayoutKey="niuma-list-management-layout";
+let listLayout=readTabState(listLayoutKey)==="list"?"list":"cards";
+function listManagement() {
+  const visibleIn=(list,tab)=>tab==="active"?listState(list)==="active":listState(list)!=="active";
+  const lists=data.lists.filter(l=>visibleIn(l,listTab));
+  const tabs='<div class="control-segment workspace-tabs" role="group" aria-label="清单状态">'+["active","archived"].map(id=>
+    '<button type="button" class="secondary" data-list-tab="'+id+'" aria-pressed="'+(id===listTab)+'">'+listStates[id]+' '+data.lists.filter(l=>visibleIn(l,id)).length+'</button>').join("")+'</div>';
+  const layouts='<div class="control-segment" role="group" aria-label="清单展示方式">'+
+    [["cards","卡片","panels"],["list","列表","layers"]].map(([id,label,glyph])=>
+      '<button type="button" class="secondary"'+attr("id","list-layout-"+id)+attr("data-list-layout",id)+
+      attr("aria-pressed",String(listLayout===id))+'>'+icon(glyph)+label+'</button>').join("")+'</div>';
+  const action=(id,label,l)=>{
+    const dangerous=id==="remove";
+    return '<button type="button" class="list-menu-action'+(dangerous?' list-menu-destructive':'')+'" data-list-action="'+id+'"'+
+      attr("data-list-id",l.id)+'>'+icon(dangerous?"trash":id)+'<span>'+label+'</span></button>';
+  };
+  const counts=new Map(lists.map(l=>[l.id,{open:0,done:0}]));
+  for(const task of data.tasks) {
+    const count=counts.get(task.list);
+    if(count) count[task.done?"done":"open"]++;
+  }
+  return pageHeading("清单管理","按工作类型整理任务。",listButton("新建清单","manage-list-add","plus",true))+
+    '<div class="list-management-controls">'+tabs+layouts+'</div><div class="list-management-items"'+attr("data-list-layout-view",listLayout)+'>'+
+    (lists.map(l=>{
+      const {open,done}=counts.get(l.id),total=open+done;
+      const dated=l.deletedAt??l.archivedAt;
+      const controls=l.deletedAt?action("restore","恢复",l)+action("remove","永久删除",l):
+        action("edit","编辑",l)+(total?action("transfer","转移任务",l):"")+
+        (l.archivedAt?action("restore","恢复使用",l)+action("remove","永久删除",l):action("archive","归档",l));
+      const date=dated?'<span class="list-management-date">'+(l.deletedAt?"历史移除":"归档于")+' '+esc(new Date(dated).toLocaleDateString("zh-CN"))+'</span>':"";
+      const isCard=listLayout==="cards";
+      const glyph=isCard?'<span class="list-card-emblem" aria-hidden="true">'+icon("layers")+'</span>':
+        '<i class="list-dot" aria-hidden="true"></i>';
+      const stats=(key,count,text)=>'<span class="list-management-'+key+'"><b>'+count+'</b><span>'+text+'</span></span>';
+      const ratio=total?Math.round(done/total*100):0;
+      const footer='<span class="list-card-progress"><span class="list-card-progress-label">'+
+        (total?'<span>完成进度</span><strong>'+ratio+'%</strong>':'<span>还没有任务</span>')+'</span>'+
+        '<progress class="list-management-progress" max="'+Math.max(total,1)+'" value="'+done+'" aria-label="清单任务完成比例"></progress></span>';
+      const label='<span class="list-management-name">'+glyph+'<strong'+attr("title",l.name)+'>'+esc(l.name)+'</strong>'+
+        (l.deletedAt?"":icon("right"))+'</span>'+
+        '<span class="list-management-stats">'+stats("open",open,isCard?"待完成":"项待完成")+
+        stats("done",done,isCard?"已完成":"项已完成")+(isCard?"":date)+'</span>'+
+        (isCard?footer+date:"");
+      const content=l.deletedAt?'<div class="list-management-main">'+label+'</div>':
+        '<button type="button" class="list-management-main"'+attr("data-view","list:"+l.id)+'>'+label+'</button>';
+      return '<article class="tool-tile list-management-item"'+tone(l.color)+'>'+content+
+        '<details class="list-row-actions"><summary'+attr("aria-label","操作清单："+l.name)+attr("title","清单操作")+'>'+
+        icon("more")+'</summary><div class="list-row-menu">'+controls+'</div></details></article>';
+    }).join("")||'<p class="empty">'+({active:"暂无使用中的清单",archived:"暂无已归档清单"})[listTab]+'</p>')+'</div>';
+}
+let projectFilter="all";
+const projectStatus = p => p.status??"active";
+function projectProgress(tasks) {
+  const done=tasks.filter(t=>t.done).length;
+  return {done,total:tasks.length,percent:tasks.length?Math.round(done/tasks.length*100):0};
+}
+function progressBar({done,total,percent}) {
+  return '<div class="workspace-progress"><span>任务进度 <strong>'+done+'/'+total+'</strong></span><span>'+percent+'%</span>'+
+    '<progress max="100" value="'+percent+'" aria-label="项目任务完成比例"></progress></div>';
+}
+const projectBadge=p=>'<span class="workspace-status"'+attr("data-project-status",projectStatus(p))+'>'+projectStatuses[projectStatus(p)]+'</span>';
+const overdue = t => !t.done&&Boolean(t.date&&t.date<today);
+const dueOrder = (a,b) => a.date.localeCompare(b.date)||a.time.localeCompare(b.time);
+function projects() {
+  const items=data.projects??[], tasks=activeTasks();
+  const unassigned=tasks.filter(t=>!t.projectId).length;
+  const statusControl='<label class="tool-control">项目状态 <select id="project-filter">'+
+    options([["all","全部状态"],...Object.entries(projectStatuses)],projectFilter)+'</select></label>';
+  const lateTasks=tasks.filter(t=>projectFor(t.projectId)&&overdue(t)).sort(dueOrder);
+  const projectRows=items.filter(p=>projectFilter==="all"||projectStatus(p)===projectFilter);
+  return pageHeading("项目总览","按项目查看进度、风险和交付节点。",'<div class="tool-controls">'+statusControl+
+    listButton("新建项目","board-project-add","plus",true)+'</div>')+
+    workspaceStats([["全部项目",items.length,"folder","project","all"],["进行中",items.filter(p=>projectStatus(p)==="active").length,"clock","active","active"],
+      ["已完成",items.filter(p=>projectStatus(p)==="completed").length,"checkcircle","success","completed"],["项目逾期任务",lateTasks.length,"alert","risk","late"]],"@projects")+
+    (projectMetric.scope==="@projects"&&projectMetric.key==="late"?
+      projectMetricDetails("项目逾期任务",lateTasks,{showProject:true,empty:"暂无项目逾期任务"}):"")+
+    '<div class="workspace-cards">'+(projectRows.map(p=>{
+      const related=tasks.filter(t=>t.projectId===p.id),late=related.filter(overdue).length;
+      const next=related.filter(t=>!t.done&&t.milestone&&t.date>=today).sort(dueOrder)[0];
+      return '<button class="tool-tile project-card"'+attr("data-view","project:"+p.id)+attr("data-project-status",projectStatus(p))+'><div class="project-card-head"><span class="project-card-name">'+visualMark("folder","project")+'<strong>'+esc(p.name)+'</strong></span>'+projectBadge(p)+'</div>'+
+        '<div class="project-card-meta"><span>'+esc(p.owner?"负责人 "+p.owner:"未设负责人")+'</span><span>'+esc(p.dueDate?"计划完成 "+p.dueDate:"未设截止日期")+'</span></div>'+
+        progressBar(projectProgress(related))+'<div class="project-card-meta"><span'+(late?' class="workspace-late"':'')+'>逾期 '+late+' 项</span>'+
+        (next?'<span>下个节点 <time datetime="'+next.date+'">'+shortDate(next.date)+'</time></span>':"")+'</div></button>';
+    }).join("")||'<p class="empty">'+(items.length?"当前状态暂无项目":"暂无项目，创建后可将任务分配到项目中。")+'</p>')+'</div>'+
+    (unassigned?'<button class="secondary workspace-unassigned" data-open-board="">查看 '+unassigned+' 项未分配项目的任务</button>':"");
+}
+function projectOverview(p) {
+  const tasks=activeTasks().filter(t=>t.projectId===p.id);
+  const archivedLists=[...new Set(data.tasks.filter(t=>t.projectId===p.id&&listState(listFor(t.list))==="archived").map(t=>t.list))];
+  const progress=projectProgress(tasks);
+  const late=tasks.filter(overdue).sort(dueOrder);
+  const waiting=tasks.filter(t=>!t.done&&!overdue(t)&&stage(t)==="waiting").sort(compareTasks);
+  const milestones=tasks.filter(t=>t.milestone).sort((a,b)=>Number(a.done)-Number(b.done)||dueOrder(a,b));
+  const slices={
+    open:["待完成任务",tasks.filter(t=>!t.done).sort(compareTasks)],
+    done:["已完成任务",tasks.filter(t=>t.done).sort((a,b)=>b.completedDate.localeCompare(a.completedDate))],
+    late:["逾期任务",late],
+    milestones:["交付节点",milestones],
+    allTasks:["全部项目任务",[...tasks].sort(compareTasks)],
+    risk:["风险与待跟进",[...late,...waiting]]
+  };
+  const shown=projectMetric.scope===view&&Object.hasOwn(slices,projectMetric.key)?slices[projectMetric.key]:null;
+  const summaryList=(title,items,empty,kind)=>'<section class="tool-tile project-section"><h3 class="visual-section-title">'+visualMark(kind==="risk"?"alert":"flag",kind==="risk"?"risk":"planning")+title+' <small>'+items.length+'</small></h3>'+
+    (items.length?'<div class="project-task-list">'+items.slice(0,projectSummaryLimit).map(t=>'<div class="project-task'+(t.done?' tile-done':'')+'">'+smallTask(t)+
+      '<span class="workspace-status'+(overdue(t)?' workspace-late':'')+'">'+(overdue(t)?"已逾期":kind==="risk"?"等反馈":stages[stage(t)])+'</span></div>').join("")+'</div>'+
+      (items.length>projectSummaryLimit?'<button type="button" class="project-summary-more" data-project-summary'+
+        attr("data-project-metric",kind==="risk"?"risk":"milestones")+' aria-pressed="'+
+        (shown===slices[kind==="risk"?"risk":"milestones"])+'">'+
+        (shown===slices[kind==="risk"?"risk":"milestones"]?"收起明细":"查看全部 "+items.length+" 项")+
+        icon("right")+'</button>':""):
+      '<p class="tool-empty">'+empty+'</p>')+'</section>';
+  return '<button class="workspace-back" data-view="projects">'+icon("left")+'项目总览</button>'+
+    pageHeading(esc(p.name),"",'<div class="tool-controls">'+listButton("编辑项目","board-project-edit","edit")+
+      '<button class="secondary"'+attr("data-open-board",p.id)+'>'+icon("board")+'项目看板</button>'+listButton("新建任务","project-task-add","plus",true)+'</div>')+
+    '<section class="tool-tile project-profile"><div class="project-profile-head"><h3 class="visual-section-title">'+visualMark("folder","project")+'项目概要</h3>'+projectBadge(p)+'</div>'+
+    '<dl class="project-facts"><div><dt>负责人</dt><dd>'+esc(p.owner||"未设置")+'</dd></div><div><dt>计划开始</dt><dd>'+esc(p.startDate||"未设置")+
+    '</dd></div><div><dt>计划完成</dt><dd>'+esc(p.dueDate||"未设置")+'</dd></div></dl>'+
+    (p.summary?'<p class="workspace-summary">'+esc(p.summary)+'</p>':"")+
+    '<button type="button" class="project-progress-link" data-project-metric="allTasks" aria-pressed="'+
+    (shown===slices.allTasks)+'">'+progressBar(progress)+'<span class="project-progress-hint">'+(shown===slices.allTasks?"收起全部任务 ":"查看全部任务 ")+icon("right")+'</span></button></section>'+
+    workspaceStats([["待完成",progress.total-progress.done,"layers","project","open"],["已完成",progress.done,"checkcircle","success","done"],["逾期任务",late.length,"alert","risk","late"],
+      ["交付节点",milestones.filter(t=>t.done).length+"/"+milestones.length,"flag","planning","milestones"]],view)+
+    (shown?projectMetricDetails(...shown):"")+
+    '<div class="project-sections">'+summaryList("风险与待跟进",[...late,...waiting],"暂无逾期或等反馈任务","risk")+
+    summaryList("交付节点",milestones,"暂无交付节点")+'</div>'+projectReviewSection(p)+
+    (archivedLists.length?'<section class="tool-tile project-section workspace-unassigned"><h3>归档任务所在清单</h3><div class="tool-controls workspace-tabs">'+
+      archivedLists.map(id=>'<button class="secondary"'+attr("data-view","list:"+id)+'>'+esc(listName(id))+'</button>').join("")+'</div></section>':"");
+}
+const boardStageGlyph={todo:"inbox",doing:"clock",waiting:"note",done:"checkcircle"};
+function boardCard(t,id) {
+  const project=boardProject==="*"&&t.projectId?projectFor(t.projectId)?.name:"";
+  const list=boardList==="*"?listName(t.list):"";
+  const due=t.date||t.startDate;
+  const followUp=/^【跟进引导】\s*/.test(t.title);
+  const shortTitle=(followUp?t.title.replace(/^【跟进引导】\s*/,""):t.title)||t.title;
+  const projectMeta=project?'<span class="board-meta-label board-meta-project"'+attr("title","项目："+project)+'>'+
+    icon("layers")+'<span>'+esc(project)+'</span></span>':"";
+  const listMeta=list&&list!==project?'<span class="board-meta-label board-meta-list"'+attr("title","清单："+list)+'>'+
+    '<i aria-hidden="true"'+tone(listColor(t.list))+'></i><span>'+esc(list)+'</span></span>':"";
+  const dueMeta=due?'<time class="board-meta-date'+(overdue(t)?" is-overdue":"")+'"'+attr("datetime",due)+
+    attr("title",(t.date?"截止 ":"开始 ")+due)+'>'+icon("calendar")+' '+esc(due===currentDay()?"今天":shortDate(due))+'</time>':"";
+  return '<article class="board-card board-task-card" draggable="true"'+attr("data-board-task",t.id)+'>'+
+    '<div class="board-card-head"><button type="button" class="tile-open board-task-title"'+attr("data-task",t.id)+
+    attr("title",t.title)+attr("aria-label",t.title)+'><strong>'+
+    (followUp?'<span class="board-follow-up" aria-hidden="true">跟进</span>':"")+esc(shortTitle)+'</strong></button>'+
+    '<span class="board-stage-pill"'+attr("data-stage-tone",id)+attr("title","更改状态： "+stages[id])+'>'+
+    '<select'+attr("aria-label",t.title+"的状态")+attr("data-task-stage",t.id)+attr("data-control-icon",boardStageGlyph[id])+
+    '>'+options(Object.entries(stages),id)+'</select></span></div>'+
+    (projectMeta||listMeta||dueMeta?'<div class="board-task-footer"><div class="board-task-meta">'+projectMeta+listMeta+'</div>'+dueMeta+'</div>':"")+
+    '</article>';
+}
+let boardLane="todo";
+function board() {
+  const project=projectFor(boardProject);
+  const tasks=activeTasks().filter(t=>(boardProject==="*"||(t.projectId??"")===boardProject)&&
+    (boardList==="*"||t.list===boardList)).sort(compareTasks);
+  const lanes=Object.entries(stages).map(([id,label])=>({id,label,items:tasks.filter(t=>stage(t)===id)}));
+  const controls='<div class="tool-controls board-controls"><label class="tool-control">项目 <select id="board-project">'+
+    options([["*","全部项目"],...projectOptions()],boardProject)+'</select></label>'+
+    '<label class="tool-control">清单 <select id="board-list">'+
+    options([["*","全部清单"],...listOptions()],boardList)+'</select></label>'+
+    listButton("新建项目","board-project-add","plus")+
+    (boardProject===""&&typeof projectAssignmentButton==="function"?projectAssignmentButton():"")+
+    (project?'<button class="secondary"'+attr("data-view","project:"+project.id)+'>项目概要</button>'+listButton("编辑项目","board-project-edit"):"")+'</div>';
+  return pageHeading("项目看板",boardProject==="*"?"":esc(projectName(boardProject)),listButton("新建任务","project-task-add","plus",true))+
+    controls+(boardProject===""&&typeof projectAiStatus==="function"?projectAiStatus():"")+'<div class="control-segment board-lanes" role="group" aria-label="任务状态">'+lanes.map(({id,label,items})=>
+      '<button type="button"'+attr("data-board-lane",id)+attr("aria-pressed",String(boardLane===id))+'>'+label+' <small>'+items.length+'</small></button>').join("")+'</div>'+
+    '<div class="board-grid">'+lanes.map(({id,label,items})=>{
+      return '<section class="tool-tile board-column'+(boardLane===id?' board-column-current':'')+'"'+attr("data-board-stage",id)+'>'+
+        '<header class="board-lane-head"'+attr("data-stage-tone",id)+'><h3>'+icon(boardStageGlyph[id])+'<span>'+label+'</span></h3><small>'+items.length+'</small></header>'+
+        '<form class="board-quick" data-board-add="'+id+'"><input name="title" required maxlength="120" aria-label="在'+label+'列新建任务" placeholder="快速新建任务">'+
+        '<button class="icon-btn" type="submit" aria-label="在'+label+'列新建任务">'+icon("plus")+'</button></form>'+
+        (items.map(t=>boardCard(t,id)).join("")||'<p class="tool-empty board-lane-empty">暂无任务</p>')+'</section>';
+    }).join("")+'</div>';
+}
+function addBoardTask(form) {
+  const input=form.elements.title, lane=form.dataset.boardAdd;
+  const title=input.value.trim();
+  if(!title) return reportInput(input,"请输入任务名称");
+  const task={...defaultRow(),title,sample:false};
+  planner?.recordSave(null,task);
+  completeTask(task,lane);
+  data.tasks.push(task);
+  persist("已在「"+stages[lane]+"」新建任务");
+  $("advanced-panel").querySelector('[data-board-add="'+lane+'"] input')?.focus();
+}
+function setBoardDropColumn(column) {
+  if(boardDropColumn===column) return;
+  boardDropColumn?.classList.remove("board-drop-active");
+  boardDropColumn=column;
+  boardDropColumn?.classList.add("board-drop-active");
+}
+function endBoardDrag() {
+  draggedCard?.classList.remove("board-card-dragging");
+  draggedCard=null;
+  setBoardDropColumn(null);
+}
+document.addEventListener("dragstart",event=>{
+  if(view!=="board"||!event.dataTransfer||event.target.closest("input, select")) return;
+  const card=event.target.closest("[data-board-task]");
+  if(!card) return;
+  event.dataTransfer.setData("application/x-niuma-board-card",card.dataset.boardTask);
+  event.dataTransfer.effectAllowed="move";
+  draggedCard=card;
+  card.classList.add("board-card-dragging");
+});
+document.addEventListener("dragover",event=>{
+  if(view!=="board"||!draggedCard||!event.dataTransfer) return;
+  const column=event.target.closest("[data-board-stage]");
+  const target=column&&column!==draggedCard.closest("[data-board-stage]")?column:null;
+  setBoardDropColumn(target);
+  if(target) {
+    event.preventDefault();
+    event.dataTransfer.dropEffect="move";
+  }
+});
+document.addEventListener("dragleave",event=>{
+  if(boardDropColumn&&event.target.closest("[data-board-stage]")===boardDropColumn&&
+    !boardDropColumn.contains(event.relatedTarget)) setBoardDropColumn(null);
+});
+document.addEventListener("drop",event=>{
+  if(view!=="board"||!draggedCard) return;
+  const column=event.target.closest("[data-board-stage]");
+  if(!column) return;
+  event.preventDefault();
+  const task=data.tasks.find(t=>t.id===draggedCard.dataset.boardTask);
+  const newStage=column.dataset.boardStage;
+  endBoardDrag();
+  if(task&&Object.hasOwn(stages,newStage)&&stage(task)!==newStage&&listState(listFor(task.list))==="active") {
+    changeStage(task,newStage);
+  }
+});
+document.addEventListener("dragend",endBoardDrag);
+function projectEditor(existing) {
+  modal(existing?"编辑项目":"新建项目",'<form id="project-form"><div class="fields">'+
+    field("项目名称",'<input name="name" required maxlength="60"'+attr("value",existing?.name??"")+'>',true)+
+    field("负责人",'<input name="owner" maxlength="60"'+attr("value",existing?.owner??"")+'>')+
+    selectField("项目状态","status",projectStatuses,existing?projectStatus(existing):"planned")+
+    field("计划开始",'<input type="date" name="startDate" min="1900-01-01" max="9999-12-31"'+attr("value",existing?.startDate??"")+'>')+
+    field("计划完成",'<input type="date" name="dueDate" min="1900-01-01" max="9999-12-31"'+attr("value",existing?.dueDate??"")+'>')+
+    field("项目简称",'<input name="aliases" maxlength="180" placeholder="可选，多个简称用逗号分隔"'+attr("value",existing?.aliases??"")+'>',true)+
+    field("项目目标与说明",'<textarea name="summary" maxlength="1500">'+esc(existing?.summary??"")+'</textarea>',true)+
+    '</div><div class="modal-foot">'+(existing?'<button type="button" class="secondary danger" id="project-delete">删除项目</button>':"")+
+    '<button class="primary">保存项目</button></div></form>');
+  const form=$("project-form");
+  form.elements.name.focus();
+  form.onsubmit=event=>{
+    event.preventDefault();
+    const fields=form.elements, input=fields.name;
+    const name=input.value.trim();
+    const projects=data.projects??[];
+    if(!name) return reportInput(input,"请输入项目名称");
+    if(projects.some(p=>p.id!==existing?.id&&p.name.toLocaleLowerCase()===name.toLocaleLowerCase())) {
+      return reportInput(input,"项目名称已存在");
+    }
+    const startDate=fields.startDate?.value??"", dueDate=fields.dueDate?.value??"";
+    if(startDate&&dueDate&&startDate>dueDate) return reportInput(fields.dueDate,"计划完成日期应晚于或等于开始日期");
+    const next={...existing,id:existing?.id??uid(),name,owner:fields.owner?.value.trim()??"",
+      status:fields.status?.value??projectStatus(existing??{}),startDate,dueDate,
+      aliases:fields.aliases?.value.trim()??"",summary:fields.summary?.value.trim()??""};
+    const nextProjects=existing?projects.map(p=>p.id===existing.id?next:p):[...projects,next];
+    const enableMatching=!existing||existing.name!==name||(existing.aliases??"")!==next.aliases||projectStatus(existing)!==next.status;
+    const assignment=enableMatching?assignTasksForSavedProject(next,nextProjects):null;
+    const count=assignment?.updated.size??0;
+    const message=(existing?"已保存项目":"已新建项目")+(count?"，已归入 "+count+" 项任务":"");
+    if(!commitOrganizer({...data,projects:nextProjects,tasks:assignment?.next??data.tasks},message)) return;
+    setBoardFilters(next.id,existing?boardList:"*");
+    dialog.close();
+    if(view==="projects") navigate("project:"+next.id);
+    else if(view==="board") renderPanel();
+  };
+  if(existing) $("project-delete").onclick=()=>{
+    modal("删除项目",'<p>「'+esc(existing.name)+'」中的任务将移至「未分配项目」。</p><div class="modal-foot">'+
+      '<button class="secondary" id="project-delete-cancel">取消</button><button class="primary" id="project-delete-confirm">删除项目</button></div>');
+    $("project-delete-cancel").onclick=()=>projectEditor(existing);
+    $("project-delete-confirm").onclick=()=>{
+      data.tasks=data.tasks.map(task=>{
+        if(task.projectId!==existing.id) return task;
+        const unassigned={...task,projectId:""};
+        planner?.recordSave(task,unassigned);
+        return unassigned;
+      });
+      data.projects=(data.projects??[]).filter(p=>p.id!==existing.id);
+      setBoardFilters("");
+      dialog.close();
+      if(view.startsWith("project:")) navigate("projects");
+      persist("项目已删除，任务已移至「未分配项目」");
+    };
+  };
+}
+function weekStart(day) {
+  return addDays(day,-((parseDate(day).getDay()+6)%7));
+}
+function week() {
+  const today=currentDay();
+  const selected=weekDay||today;
+  const first=weekStart(selected), last=addDays(first,6);
+  const tasks=activeTasks().filter(t=>(t.date||t.startDate)>=first&&(t.startDate||t.date)<=last);
+  const items=tasks.filter(t=>taskOnDay(t,selected)).sort(compareTasks);
+  const done=items.filter(t=>t.done).length;
+  const rangeDate=day=>day.slice(0,4)+" 年 "+Number(day.slice(5,7))+" 月 "+Number(day.slice(8,10))+" 日";
+  const endDate=(first.slice(0,4)===last.slice(0,4)?"":last.slice(0,4)+" 年 ")+
+    Number(last.slice(5,7))+" 月 "+Number(last.slice(8,10))+" 日";
+  const arrows=(id,label,glyph)=>'<button type="button" class="icon-btn" id="'+id+'" aria-label="'+label+'" title="'+label+'">'+icon(glyph)+'</button>';
+  const dates=Array.from({length:7},(_,i)=>{
+    const day=addDays(first,i);
+    const count=tasks.filter(t=>taskOnDay(t,day)).length;
+    const label=dateLabel(day)+(day===today?"，今天":"")+"，"+count+" 项任务";
+    return '<button type="button" class="week-date" data-week-day="'+day+'"'+attr("aria-label",label)+
+      (day===today?' aria-current="date"':'')+' aria-pressed="'+(day===selected)+'">'+
+      '<span class="week-weekday">周'+"一二三四五六日"[i]+'</span><time datetime="'+day+'">'+day.slice(8)+'</time>'+
+      '<span class="week-date-count">'+(count?count+' 项':"")+'</span></button>';
+  }).join("");
+  return '<div class="week-plan">'+pageHeading("周计划",rangeDate(first)+' 至 '+endDate,
+    '<div class="control-segment week-pager" role="group" aria-label="切换周次">'+arrows("week-prev","上周","left")+
+    '<button type="button" id="week-current">本周</button>'+arrows("week-next","下周","right")+'</div>')+
+    '<div class="week-dates" role="group" aria-label="一周日期">'+dates+'</div>'+
+    '<section class="week-agenda" aria-labelledby="week-agenda-title"><header class="week-agenda-head"><div><h2 id="week-agenda-title">'+
+    esc(dateLabel(selected))+(selected===today?'<span class="week-today">今天</span>':"")+'</h2>'+
+    (items.length?'<p>'+items.length+' 项任务 · '+done+' 项已完成</p>':"")+'</div>'+
+    '<button type="button" class="primary" data-add-day="'+selected+'">'+icon("plus")+'新建任务</button></header>'+
+    (items.length?'<div class="task-group">'+items.map(taskHtml).join("")+'</div>':
+      '<div class="week-empty"><span aria-hidden="true">'+icon("calendar")+'</span><p>当天暂无任务</p></div>')+'</section></div>';
+}
+function matrix() {
+  const quadrants=[
+    [true,true,"立即处理","red","bolt"],[false,true,"安排执行","blue","calendar"],
+    [true,false,"尽快协调","amber","chat"],[false,false,"有空再做","green","clock"]
+  ];
+  const tasks=activeTasks().filter(t=>!t.done).sort(compareTasks), day=currentDay();
+  return pageHeading("四象限","高优先级为重要，今天到期或逾期为紧急。")+
+    '<div class="matrix-grid">'+quadrants.map(([urgent,important,label,color,glyph],i)=>{
+      const items=tasks.filter(t=>Boolean(t.date&&t.date<=day)===urgent&&(t.priority==="high")===important);
+      const heading="matrix-quadrant-"+(i+1);
+      return '<section class="tool-tile matrix-tile" style="--matrix:var(--'+color+')" aria-labelledby="'+heading+'">'+
+        '<header class="matrix-tile-head"><span class="matrix-index" aria-hidden="true">'+icon(glyph)+'</span><div><h3 id="'+heading+'">'+label+
+        '</h3><p>'+(important?"重要":"不重要")+' · '+(urgent?"紧急":"不紧急")+'</p></div><span class="matrix-count">'+items.length+' 项</span></header>'+
+        (items.length?'<div class="matrix-items"'+(items.length>5?' tabindex="0" role="region" aria-labelledby="'+heading+'"':"")+'>'+
+          items.map(t=>'<article class="board-card">'+smallTask(t)+'</article>').join("")+'</div>':
+          '<p class="matrix-empty">暂无任务</p>')+'</section>';
+    }).join("")+'</div>';
+}
+function templateCard(t,isCustom) {
+  const info=[
+    t.list&&activeLists().some(list=>list.id===t.list)&&listName(t.list),
+    projectFor(t.projectId)?.name,
+    t.priority&&t.priority!=="none"&&priorities[t.priority]?.[0],
+    validTemplateDays(t.dueAfter)&&(t.dueAfter===0?"当天截止":"套用后 "+t.dueAfter+" 天截止")
+  ].filter(Boolean);
+  return '<article class="tool-tile template-card"><h3 class="visual-section-title">'+visualMark("layers","project")+esc(t.name)+'</h3>'+
+    (info.length?'<p class="template-meta">'+esc(info.join(" · "))+'</p>':"")+
+    (t.steps.length?'<ul>'+t.steps.slice(0,4).map(step=>'<li>'+esc(step)+'</li>').join("")+'</ul>':"")+
+    (t.steps.length>4?'<p class="template-meta">还有 '+(t.steps.length-4)+' 个子任务</p>':"")+
+    '<div class="tool-controls template-actions"><button type="button" class="secondary"'+attr("data-template",t.id)+'>套用模板</button>'+
+    (isCustom?'<button type="button" class="secondary"'+attr("data-edit-template",t.id)+'>编辑模板</button>':"")+'</div></article>';
+}
+function templatePanel() {
+  const saved=customTemplates();
+  return '<div class="template-section"><h2>我的模板</h2>'+
+    (saved.length?'<div class="template-grid">'+saved.slice().reverse().map(t=>templateCard(t,true)).join("")+'</div>':
+      '<p class="empty">暂无自定义模板</p>')+'</div>'+
+    '<div class="template-section"><h2>内置模板</h2><div class="template-grid">'+builtinTemplates.map(t=>templateCard(t,false)).join("")+'</div></div>';
+}
+function templateTaskPreset(t) {
+  return {title:t.title||t.name,list:activeLists().some(l=>l.id===t.list)?t.list:"",
+    projectId:projectFor(t.projectId)?.id??"",priority:t.priority??"none",tags:t.tags,notes:t.notes??"",
+    date:validTemplateDays(t.dueAfter)?addDays(currentDay(),t.dueAfter):"",
+    steps:t.steps.map(title=>({title,done:false}))};
+}
+function saveTaskTemplates(templates,message,undo) {
+  const next={...data,taskTemplates:templates};
+  try {
+    if(localStorage.getItem(key)!==lastWorkspaceValue) return toast("工作台已在其他标签页更新，请刷新后再保存");
+    saveWorkspace(next);
+  } catch {
+    return toast("浏览器未能保存模板，请重试");
+  }
+  data=next;
+  dialog.close();
+  render();
+  toast(message,undo);
+}
+function editTemplate(template) {
+  const t=template??{};
+  modal(template?"编辑模板":"新建模板",'<form id="template-form"><div class="fields">'+
+    field("模板名称",'<input name="templateName" required maxlength="60"'+attr("value",t.name)+'>',true)+
+    field("默认任务名称",'<input name="taskTitle" maxlength="120" placeholder="留空时使用模板名称"'+attr("value",t.title)+'>',true)+
+    field("默认清单",'<select name="list">'+options(listOptions(),t.list??"")+'</select>')+
+    field("默认项目",'<select name="projectId">'+options(projectOptions(),t.projectId??"")+'</select>')+
+    field("默认优先级",'<select name="priority">'+options(Object.entries(priorities).map(([id,value])=>[id,value[0]]),t.priority??"none")+'</select>')+
+    field("套用后几天截止",'<input name="dueAfter" type="number" min="0" max="365" step="1" placeholder="0 表示当天，可留空"'+attr("value",t.dueAfter)+'>')+
+    field("标签",'<input name="tags" maxlength="100" placeholder="多个标签用逗号分隔"'+attr("value",t.tags)+'>',true)+
+    field("默认备注",'<textarea name="notes" maxlength="3000" placeholder="可填写交付物和检查要求">'+esc(t.notes)+'</textarea>',true)+
+    field("子任务",'<textarea name="steps" maxlength="3630" placeholder="每行一项，最多 30 项">'+esc((t.steps??[]).join("\n"))+'</textarea>',true)+
+    '</div><div class="modal-foot">'+(template?'<button type="button" class="secondary danger" id="delete-template">删除模板</button>':"")+
+    '<button type="submit" class="primary">保存模板</button></div></form>');
+  const form=$("template-form");
+  form.elements.templateName.focus();
+  form.onsubmit=event=>{
+    event.preventDefault();
+    const f=form.elements;
+    const name=f.templateName.value.trim();
+    if(!name) return reportInput(f.templateName,"请输入模板名称");
+    const steps=f.steps.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+    if(steps.length>30||steps.some(s=>s.length>120)) return reportInput(f.steps,"最多 30 项，每项最多 120 个字");
+    const dueAfter=f.dueAfter.value===""?null:Number(f.dueAfter.value);
+    if(dueAfter!==null&&!validTemplateDays(dueAfter)) return reportInput(f.dueAfter,"请输入 0 至 365 的整数");
+    const saved=customTemplates();
+    if(template&&!saved.some(item=>item.id===template.id)) return toast("模板已删除，请重新打开模板页");
+    const next={id:template?.id??uid(),name,title:f.taskTitle.value.trim(),list:f.list.value,projectId:f.projectId.value,
+      priority:f.priority.value,dueAfter,tags:f.tags.value.trim(),notes:f.notes.value.trim(),steps};
+    saveTaskTemplates(template?saved.map(item=>item.id===next.id?next:item):[...saved,next],"已保存模板");
+  };
+  if(template) $("delete-template").onclick=()=>{
+    saveTaskTemplates(customTemplates().filter(item=>item.id!==template.id),"已删除模板",
+      ()=>saveTaskTemplates([...customTemplates(),template],"已恢复模板"));
+  };
+}
+const defaultNoteCategories=[["idea","方案灵感"],["need","客户需求"],["case","技术案例"],["trend","行业观察"],["memo","备忘"]];
+const noteCategoryRows=(workspace=data)=>workspace.noteCategories??defaultNoteCategories;
+const noteCategories=(workspace=data)=>Object.fromEntries([["uncategorized","未分类"],...noteCategoryRows(workspace)]);
+const noteLabels={create:"新建记录",edit:"编辑记录",categories:"管理分类"};
+let noteType="all", noteQuery="", reviewDate=currentDay(), reviewQuery="", reviewType="all", reviewSort="recent";
+const reviewDrafts=new Map();
+
+function commitOrganizer(next,message) {
+  if(localStorage.getItem(key)!==lastWorkspaceValue) {
+    toast("工作台已在其他标签页更新，请刷新后再保存");
+    return false;
+  }
+  try {saveWorkspace(next);}
+  catch {toast("本机存储写入失败，请重试");return false;}
+  data=next;
+  render();
+  if(message) toast(message);
+  return true;
+}
+
+function safeSource(value) {
+  try {
+    const url=new URL(value);
+    return ["http:","https:"].includes(url.protocol)?url.href:"";
+  } catch {return "";}
+}
+function libraryPanel() {
+  const types=noteCategories();
+  if(noteType!=="all"&&!Object.hasOwn(types,noteType)) noteType="all";
+  return pageHeading("灵感与资料库","记录客户需求、技术案例和行业观察，可转成任务继续跟进。",
+    listButton(noteLabels.categories,"note-categories","settings")+listButton(noteLabels.create,"note-add","plus",true))+
+    '<form class="quick" id="note-quick">'+icon("plus")+
+    '<input id="note-quick-title" name="title" aria-label="快速记录" maxlength="120" required placeholder="输入记录标题，回车保存">'+
+    '<button class="secondary" type="submit">快速记录</button></form>'+
+    '<div class="tool-controls notes-controls"><label class="tool-control">分类 <select id="note-type">'+
+    options([["all","全部"],...Object.entries(types)],noteType)+'</select></label>'+
+    '<input type="search" id="note-query" aria-label="搜索记录" placeholder="搜索标题、标签或内容"'+attr("value",noteQuery)+'></div><div id="note-results"></div>';
+}
+function renderNotes() {
+  if(!$("note-results")) return;
+  const q=noteQuery.trim().toLocaleLowerCase();
+  const types=noteCategories();
+  const notes=data.notes.filter(n=>(noteType==="all"||n.type===noteType)&&
+    [n.title,n.text,n.tags,n.url].some(value=>value.toLocaleLowerCase().includes(q))).sort((a,b)=>b.updated-a.updated);
+  $("note-results").innerHTML=notes.map(n=>{
+    const url=safeSource(n.url);
+    const task=data.tasks.find(t=>t.id===n.taskId);
+    return '<article class="tool-tile note-card"><div class="note-title"><span class="tag note-category-tag">'+icon("tag")+esc(types[n.type]??"未分类")+'</span><h3>'+esc(n.title)+'</h3></div>'+
+      (n.tags?'<p class="tool-empty">'+esc(n.tags)+'</p>':"")+(n.text?'<p class="note-text">'+esc(n.text)+'</p>':"")+
+      '<div class="tool-controls">'+(url?'<a class="secondary" target="_blank" rel="noopener noreferrer" href="'+esc(url)+'">'+icon("external")+'打开来源</a>':"")+
+      '<button class="secondary" data-edit-note="'+esc(n.id)+'">'+icon("edit")+noteLabels.edit+'</button>'+
+      (task?'<button class="secondary" data-task="'+esc(task.id)+'">查看关联任务</button>':
+      '<button class="secondary" data-note-task="'+esc(n.id)+'">转为任务</button>')+'</div></article>';
+  }).join("")||'<p class="empty">'+(q||noteType!=="all"?"没有匹配的记录":"还没有记录，先记下一条客户反馈或方案灵感。")+'</p>';
+}
+function saveNote(next) {
+  if(data.notes.some(n=>n.id===next.id)) data.notes=data.notes.map(n=>n.id===next.id?next:n);
+  else data.notes.push(next);
+  noteQuery="";
+  persist("已保存记录");
+}
+function defaultNoteType() {
+  return noteType==="all"?(Object.hasOwn(noteCategories(),"idea")?"idea":"uncategorized"):noteType;
+}
+function addQuickNote(form) {
+  const input=form.elements.title;
+  const title=input.value.trim();
+  if(!title) return reportInput(input,"请输入标题");
+  saveNote({id:uid(),title,type:defaultNoteType(),text:"",tags:"",url:"",updated:Date.now()});
+  $("note-quick-title").focus();
+}
+function editNote(note) {
+  modal(note?noteLabels.edit:noteLabels.create,'<form id="note-form"><div class="fields">'+
+    field("标题",'<input name="title" maxlength="120" required'+attr("value",note?.title??"")+'>',true)+
+    selectField("分类","noteType",noteCategories(),note?.type??defaultNoteType())+
+    field("标签",'<input name="tags" maxlength="100"'+attr("value",note?.tags??"")+'>')+
+    field("来源链接",'<input type="url" name="url" placeholder="https://…"'+attr("value",note?.url??"")+'>',true)+
+    field("内容",'<textarea name="text" maxlength="4000">'+esc(note?.text??"")+'</textarea>',true)+
+    '</div><div class="modal-foot">'+(note?'<button type="button" id="note-delete" class="secondary danger">删除记录</button>':"")+
+    '<button class="primary">保存记录</button></div></form>');
+  $("note-form").onsubmit=event=>{
+    event.preventDefault();
+    const f=event.currentTarget.elements;
+    if(!f.title.value.trim()) return reportInput(f.title,"请输入标题");
+    if(f.url.value&&!safeSource(f.url.value)) return reportInput(f.url,"请输入 HTTP 或 HTTPS 链接");
+    const next={...note,id:note?.id??uid(),title:f.title.value.trim(),type:f.noteType.value,text:f.text.value.trim(),
+      tags:f.tags.value.trim(),url:f.url.value.trim(),updated:Date.now()};
+    noteType=next.type;
+    dialog.close();
+    saveNote(next);
+  };
+  if(note) $("note-delete").onclick=()=>{
+    data.notes=data.notes.filter(n=>n.id!==note.id);
+    dialog.close();
+    persist("已删除记录",()=>{data.notes.push(note);persist("已恢复记录");});
+  };
+}
+function manageNoteCategories() {
+  modal(noteLabels.categories,'<form id="note-category-add" class="tool-controls">'+
+    field("新分类名称",'<input name="categoryName" maxlength="30" required>')+'<button class="primary">新建分类</button></form>'+
+    '<div class="note-category-list">'+noteCategoryRows().map(([id,name])=>{
+      const count=data.notes.filter(note=>note.type===id).length;
+      return '<div class="note-category-row"><span>'+esc(name)+' <small>'+count+' 条</small></span>'+
+        '<div class="tool-controls"><button class="secondary"'+attr("data-edit-note-category",id)+attr("aria-label","重命名分类 "+name)+'>重命名</button>'+
+        '<button class="secondary danger"'+attr("data-delete-note-category",id)+attr("aria-label","删除分类 "+name)+'>删除</button></div></div>';
+    }).join("")+'</div>');
+  $("note-category-add").onsubmit=event=>{
+    event.preventDefault();
+    const input=event.currentTarget.elements.categoryName;
+    const name=readNoteCategoryName(input);
+    if(name&&commitOrganizer({...data,noteCategories:[...noteCategoryRows(),[uid(),name]]},"已新建分类")) manageNoteCategories();
+  };
+}
+function readNoteCategoryName(input,id) {
+  const name=input.value.trim();
+  if(!name) return reportInput(input,"请输入分类名称");
+  if(["全部","未分类"].includes(name)||noteCategoryRows().some(([key,label])=>key!==id&&label.toLowerCase()===name.toLowerCase())) {
+    return reportInput(input,"分类名称已存在");
+  }
+  return name;
+}
+function editNoteCategory(id,remove) {
+  const category=noteCategoryRows().find(([key])=>key===id);
+  if(!category) return;
+  const count=data.notes.filter(note=>note.type===id).length;
+  modal(remove?"删除分类":"重命名分类",'<form id="note-category-edit">'+
+    (remove?'<p>删除「'+esc(category[1])+'」后，'+count+' 条记录将移到「未分类」。</p>':
+      field("分类名称",'<input name="categoryName" maxlength="30" required'+attr("value",category[1])+'>'))+
+    '<div class="modal-foot"><button class="secondary" type="button" id="note-category-back">返回</button>'+
+    '<button class="'+(remove?"secondary danger":"primary")+'">'+(remove?"删除分类":"保存名称")+'</button></div></form>');
+  $("note-category-back").onclick=manageNoteCategories;
+  $("note-category-edit").onsubmit=event=>{
+    event.preventDefault();
+    const name=remove?"":readNoteCategoryName(event.currentTarget.elements.categoryName,id);
+    if(!remove&&!name) return;
+    const rows=remove?noteCategoryRows().filter(([key])=>key!==id):noteCategoryRows().map(row=>row[0]===id?[id,name]:row);
+    const notes=remove?data.notes.map(note=>note.type===id?{...note,type:"uncategorized"}:note):data.notes;
+    const previousType=noteType;
+    if(remove&&noteType===id) noteType="uncategorized";
+    if(commitOrganizer({...data,notes,noteCategories:rows},remove?"分类已删除，记录已移到未分类":"已重命名分类")) manageNoteCategories();
+    else noteType=previousType;
+  };
+}
+function noteToTask(n) {
+  const listByType={idea:"bid",need:"project",case:"knowledge",trend:"knowledge",memo:""};
+  const list=listByType[n.type];
+  taskEditor(null,{title:n.title,tags:n.tags,notes:[n.text,n.url].filter(Boolean).join("\n").slice(0,3000),list:listFor(list)?list:"",sourceNoteId:n.id});
+}
+const reviewFields=[["wins","成果与收获"],["issues","卡点与改进"],["next","下一步"]];
+const reviewValues=(form,trim=false)=>Object.fromEntries(reviewFields.map(([key])=>[key,trim?form[key].value.trim():form[key].value]));
+const reviewHasText=review=>reviewFields.some(([key])=>review[key]);
+const reviewTaskRef=({id,title})=>({id,title});
+function dailySnapshot(day) {
+  return {
+    completed:data.tasks.filter(task=>task.done&&task.completedDate===day).map(reviewTaskRef),
+    focused:data.focusLogs.filter(f=>f.day===day).reduce((sum,f)=>sum+f.minutes,0),
+    habits:data.habits.filter(h=>h.days.includes(day)).length
+  };
+}
+function reviewEditorFields(review,readOnly=false) {
+  return reviewFields.map(([key,label])=>field(label,'<textarea name="'+key+'" maxlength="5000"'+
+    (readOnly?' readonly':"")+'>'+esc(review[key]??"")+'</textarea>',true)).join("");
+}
+const reviewPageSize=8;
+let reviewPage=1, reviewPane="write";
+const projectReviewPages=new Map();
+function reviewHistoryMarkup(records,sort="recent",compactProject=false) {
+  const ordered=[...records].sort((a,b)=>(sort==="oldest"?a.day.localeCompare(b.day):b.day.localeCompare(a.day))||
+    (b.updated??0)-(a.updated??0));
+  return ordered.map(record=>{
+    const project=record.projectId?projectFor(record.projectId):null;
+    const name=record.projectId?(project?.name??record.projectName):"每日复盘";
+    const kind=record.projectId?"项目复盘":"每日记录";
+    const fields=reviewFields.filter(([key])=>record[key]?.trim());
+    const preview=(record.wins||record.issues||record.next||"").replace(/\s+/g," ");
+    const snapshot=record.snapshot;
+    const metric=record.projectId&&snapshot?"完成 "+snapshot.done+" / "+snapshot.total+" 项":
+      snapshot?.completed?.length?"完成 "+snapshot.completed.length+" 项":"";
+    const date='<time'+attr("datetime",record.day)+'>'+esc(record.day)+'</time>';
+    const summary=compactProject
+      ?'<span class="review-record-heading">'+date+(preview?'<small class="review-record-preview">'+esc(preview)+'</small>':"")+'</span>'
+      :'<span class="review-record-heading"><strong>'+esc(name)+'</strong>'+date+'</span>'+
+        '<span class="review-record-meta"><span>'+kind+'</span>'+(metric?'<span>'+esc(metric)+'</span>':"")+'</span>'+
+        (preview?'<small class="review-record-preview">'+esc(preview)+'</small>':"");
+    return '<details class="review-history-row"><summary>'+summary+'</summary>'+
+      '<div class="review-record-content">'+fields.map(([key,label])=>'<section><h4>'+esc(label)+'</h4><p>'+esc(record[key])+
+        '</p></section>').join("")+
+      (record.projectId?(project?'<button type="button" class="secondary"'+attr("data-open-project-review",record.id)+
+        '>编辑项目复盘</button>':""):'<button type="button" class="secondary"'+attr("data-open-daily-review",record.day)+
+        '>打开当日复盘</button>')+'</div></details>';
+  }).join("")||'<p class="tool-empty">暂无符合条件的复盘。</p>';
+}
+function reviewHistoryPage(records,requested,sort="recent",projectId="") {
+  const ordered=[...records].sort((a,b)=>(sort==="oldest"?a.day.localeCompare(b.day):b.day.localeCompare(a.day))||
+    (b.updated??0)-(a.updated??0));
+  const total=records.length, pages=Math.max(1,Math.ceil(total/reviewPageSize)), page=Math.max(1,Math.min(pages,requested));
+  const first=(page-1)*reviewPageSize;
+  const items=reviewHistoryMarkup(ordered.slice(first,first+reviewPageSize),sort,Boolean(projectId));
+  const button=(target,label,disabled)=>'<button type="button" class="secondary"'+attr("data-review-page",target)+
+    attr("data-review-project",projectId)+(disabled?' disabled':"")+'>'+label+'</button>';
+  const controls=pages>1?'<footer class="review-pagination">'+button(page-1,"上一页",page===1)+
+    '<span tabindex="-1" class="review-page-label" aria-live="polite">第 '+page+' / '+pages+' 页 · '+(first+1)+'–'+
+    Math.min(first+reviewPageSize,total)+' 条</span>'+button(page+1,"下一页",page===pages)+'</footer>':"";
+  return {page,markup:items+controls};
+}
+function renderReviewHistory() {
+  const host=$("review-history-results");
+  if(!host) return;
+  const query=reviewQuery.trim().toLocaleLowerCase();
+  const records=[...data.reviews,...data.projectReviews].filter(record=>
+    (reviewType==="all"||reviewType===(record.projectId?"project":"daily"))&&
+    [record.day,record.projectId?"项目复盘":"每日复盘",projectFor(record.projectId)?.name,record.projectName,record.wins,record.issues,record.next]
+      .some(value=>value?.toLocaleLowerCase().includes(query)));
+  const count=$("review-history-count");
+  if(count) count.textContent=records.length+" 条";
+  const page=reviewHistoryPage(records,reviewPage,reviewSort);
+  reviewPage=page.page;
+  host.innerHTML=page.markup;
+}
+function reviewPanel() {
+  const day=reviewDate;
+  const saved=data.reviews.find(r=>r.day===day);
+  const {completed}=saved?.snapshot??dailySnapshot(day);
+  const review=reviewDrafts.get(day)??saved??{};
+  const writing=reviewPane==="write";
+  const tab=(id,label,count="")=>'<button type="button" class="secondary"'+attr("id","review-pane-"+id)+
+    attr("data-review-pane",id)+attr("aria-pressed",String(reviewPane===id))+attr("aria-controls","review-view-"+id)+'>'+
+    icon(id==="write"?"edit":"review")+label+(count?'<small>'+count+'</small>':"")+'</button>';
+  const doneList=completed.length?'<details class="review-completed"><summary>查看已完成任务 '+completed.length+' 项</summary><div class="review-items">'+completed.map(item=>{
+    const task=data.tasks.find(task=>task.id===item.id&&!listFor(task.list)?.deletedAt);
+    return task?'<button class="tile-open" type="button"'+attr("data-task",item.id)+'><strong>'+esc(item.title)+'</strong></button>':
+      '<span>'+esc(item.title)+'</span>';
+  }).join("")+'</div></details>':"";
+  return '<div class="daily-review-page">'+
+    pageHeading("每日复盘","")+
+    '<nav class="control-segment review-pane-switch" aria-label="复盘视图">'+tab("write","写复盘")+
+    tab("history","复盘记录",data.reviews.length+data.projectReviews.length)+'</nav>'+
+    '<section class="tool-tile review-editor-card" id="review-view-write" aria-label="写复盘"'+(writing?"":" hidden")+'>'+
+    '<div class="review-editor-header"><label class="tool-control">复盘日期 <input type="date" id="review-date" required min="1900-01-01" max="9999-12-31" value="'+day+'"></label>'+
+    '<small class="review-save-state" role="status">'+(saved?"已保存":"未保存")+'</small></div>'+
+    '<div class="review-editor-context"'+(saved?.snapshot?' title="统计为保存时快照"':"")+'>'+
+    '<div class="review-stats"><span>'+icon("checkcircle")+'<strong>'+completed.length+'</strong> 项完成</span></div>'+doneList+'</div>'+
+    '<form class="review-form review-composer" id="review-form">'+
+    '<div class="review-compose-grid">'+reviewEditorFields(review)+'</div>'+
+    '<div class="tool-controls review-composer-actions"><button class="primary">'+icon("check")+'保存复盘</button>'+
+    '<button class="secondary" type="button" id="copy-review">'+icon("copy")+'复制复盘</button></div></form></section>'+
+    '<section class="tool-tile review-history review-archive-card" id="review-view-history" aria-label="复盘记录"'+(writing?" hidden":"")+'>'+
+    '<div class="review-archive-top"><h3>所有复盘</h3><small id="review-history-count" role="status"></small></div>'+
+    '<div class="review-history-controls">'+
+    field("搜索记录",'<input type="search" id="review-query" placeholder="日期、项目或关键词"'+attr("value",reviewQuery)+'>')+
+    field("记录类型",'<select id="review-type">'+options([["all","全部记录"],["daily","每日复盘"],["project","项目复盘"]],reviewType)+'</select>')+
+    field("排序",'<select id="review-sort">'+options([["recent","日期从新到旧"],["oldest","日期从旧到新"]],reviewSort)+'</select>')+
+    '</div><div class="review-history-results" id="review-history-results"></div></section></div>';
+}
+const projectReviewAction=existing=>existing?"编辑项目复盘":"新建项目复盘";
+function projectReviewSection(project) {
+  const records=data.projectReviews.filter(record=>record.projectId===project.id);
+  const todayReview=records.find(record=>record.day===currentDay());
+  const page=reviewHistoryPage(records,projectReviewPages.get(project.id)??1,"recent",project.id);
+  projectReviewPages.set(project.id,page.page);
+  return '<section class="tool-tile project-section project-review-section"><div class="task-editor-section-head"><h3 class="visual-section-title">'+visualMark("review","knowledge")+'项目复盘 <small>'+records.length+'</small></h3>'+
+    listButton(projectReviewAction(Boolean(todayReview)),"project-review-add",todayReview?"edit":"plus")+'</div>'+
+    (records.length?'<div class="review-history-results">'+page.markup+'</div>':'<p class="tool-empty">记录阶段成果、风险和后续计划。</p>')+'</section>';
+}
+function editProjectReview(project,record) {
+  const day=record?.day??currentDay();
+  const original=record??data.projectReviews.find(row=>row.projectId===project.id&&row.day===day);
+  const name=project?.name??original.projectName;
+  const snapshot=original?.snapshot;
+  modal(project?projectReviewAction(Boolean(original)):"查看项目复盘",'<form id="project-review-form" class="review-form"><p>'+esc(name)+
+    (snapshot?' · 保存时已完成 '+snapshot.done+' / '+snapshot.total+' 项':"")+'</p>'+
+    field("复盘日期",'<input type="date" name="day" min="1900-01-01" max="9999-12-31" required'+attr("value",day)+(original?' readonly':"")+'>')+
+    reviewEditorFields(original??{},!project)+(project?'<div class="modal-foot"><button class="primary">保存项目复盘</button></div>':"")+'</form>');
+  if(!project) return;
+  $("project-review-form").onsubmit=event=>{
+    event.preventDefault();
+    const live=projectFor(project.id);
+    if(!live) return toast("项目已移除");
+    const fields=event.currentTarget.elements;
+    const values=reviewValues(fields,true);
+    if(!reviewHasText(values)) return toast("请填写至少一项复盘内容");
+    const date=fields.day.value;
+    if(!validDay(date)) return reportInput(fields.day,"请选择复盘日期");
+    if(!original&&data.projectReviews.some(row=>row.projectId===live.id&&row.day===date)) return reportInput(fields.day,"这个日期已有项目复盘，请打开原记录编辑");
+    const tasks=activeTasks().filter(task=>task.projectId===live.id);
+    const next={...values,id:original?.id??uid(),projectId:live.id,projectName:live.name,day:date,updated:Date.now(),
+      snapshot:snapshot??{total:tasks.length,done:tasks.filter(task=>task.done).length}};
+    if(commitOrganizer({...data,projectReviews:[...data.projectReviews.filter(row=>row.id!==next.id),next]},"已保存项目复盘")) dialog.close();
+  };
+}
+function reviewText(f) {
+  const items=(data.reviews.find(row=>row.day===reviewDate)?.snapshot??dailySnapshot(reviewDate)).completed;
+  return [reviewDate+" 每日复盘","完成事项\n"+(items.map(t=>"- "+t.title).join("\n")||"暂无"),
+    "成果与收获\n"+f.wins.value.trim(),"卡点与改进\n"+f.issues.value.trim(),"下一步\n"+f.next.value.trim()].join("\n\n");
+}
+async function copyReview(f) {
+  const text=reviewText(f);
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("已复制复盘");
+  } catch {
+    modal("复制复盘",field("选中文本后复制",'<textarea id="review-copy" readonly>'+esc(text)+'</textarea>',true));
+    $("review-copy").select();
+  }
+}
+toolsNav.push(["notes","灵感与资料库","spark"],["review","每日复盘","note"]);
+const panels={lists:listManagement,projects,board,week,matrix,templates:templatePanel,notes:libraryPanel,review:reviewPanel};
+function renderPanel() {
+  endBoardDrag();
+  const node=$("advanced-panel");
+  node.hidden=!isTool();
+  if(node.hidden) {node.innerHTML="";return false;}
+  $("metrics").hidden=true;
+  if(view==="board"&&boardList&&boardList!=="*"&&(!listFor(boardList)||listState(listFor(boardList))!=="active")) boardList="*";
+  if(view==="board"&&boardProject&&boardProject!=="*"&&!projectFor(boardProject)) boardProject="*";
+  const project=currentProject();
+  const hearingScroll=view==="hearing"?node.querySelector(".hearing-records")?.scrollTop:0;
+  node.innerHTML=project?projectOverview(project):panels[view]();
+  if(hearingScroll) {
+    const records=node.querySelector(".hearing-records");
+    if(records) records.scrollTop=hearingScroll;
+  }
+  if(view==="notes") renderNotes();
+  if(view==="review") {
+    renderReviewHistory();
+    $("review-form").onsubmit=event=>{
+      event.preventDefault();
+      const values=reviewValues(event.currentTarget.elements,true);
+      if(!reviewHasText(values)) return toast("请填写至少一项复盘内容");
+      const previous=data.reviews.find(row=>row.day===reviewDate);
+      const record={...values,day:reviewDate,updated:Date.now(),snapshot:previous?.snapshot??dailySnapshot(reviewDate)};
+      if(commitOrganizer({...data,reviews:[...data.reviews.filter(row=>row.day!==reviewDate),record]},"已保存复盘")) {
+        reviewDrafts.delete(reviewDate);
+        renderPanel();
+      }
+    };
+  }
+  return true;
+}
+function validNotes(d) {
+  const categories=noteCategoryRows(d);
+  if(!Array.isArray(categories)||!categories.every(row=>Array.isArray(row)&&row.length===2&&
+    typeof row[0]==="string"&&row[0]&&!(["uncategorized","all"].includes(row[0]))&&typeof row[1]==="string"&&row[1].trim()&&row[1].length<=30)||
+    new Set(categories.map(([id])=>id)).size!==categories.length) return false;
+  const validReview=r=>r&&validDay(r.day)&&reviewFields.every(([key])=>typeof r[key]==="string")&&
+    (r.updated==null||Number.isFinite(r.updated));
+  const noteTypes=noteCategories(d);
+  const count=value=>Number.isSafeInteger(value)&&value>=0;
+  return Array.isArray(d.notes??[])&&(d.notes??[]).every(n=>n&&typeof n.id==="string"&&Object.hasOwn(noteTypes,n.type)&&
+    ["title","text","tags","url"].every(key=>typeof n[key]==="string")&&(!n.url||safeSource(n.url))&&
+    Number.isFinite(n.updated)&&(n.taskId==null||typeof n.taskId==="string"))&&
+    Array.isArray(d.reviews??[])&&(d.reviews??[]).every(r=>validReview(r)&&(r.snapshot==null||
+      count(r.snapshot.focused)&&count(r.snapshot.habits)&&Array.isArray(r.snapshot.completed)&&
+      r.snapshot.completed.every(task=>task&&typeof task.id==="string"&&typeof task.title==="string")))&&
+    Array.isArray(d.projectReviews??[])&&(d.projectReviews??[]).every(r=>validReview(r)&&
+      ["id","projectId","projectName"].every(key=>typeof r[key]==="string"&&r[key])&&
+      r.snapshot&&count(r.snapshot.done)&&count(r.snapshot.total)&&r.snapshot.done<=r.snapshot.total);
+}
+function hydrate() {
+  ensureAdvanced();
+  data.notes??=[];
+  data.reviews??=[];
+  data.projectReviews??=[];
+  reminderItems=[];
+  reviewDrafts.clear();
+}
+advanced={
+  viewTitle:()=>view==="lists"?"清单管理":toolsNav.find(([id])=>id===view)?.[1],
+  viewEntry:id=>toolsNav.find(([key])=>key===id),
+  renderPanel,taskBadges,taskStatusFields,taskStepFields,bindTaskFields,readTaskFields,editTemplate,
+  taskReminderFields:t=>planner?.reminderFields(t)??selectField("提醒","reminder",reminderOptions,t.reminder??"none"),
+  boardDefaults:()=>({projectId:projectFor(boardProject)?.id??"",list:listFor(boardList)?.id??""}),
+  needsDate:form=>form.elements.repeat.value!=="none"||(planner?.needsDate(form)??form.elements.reminder.value!=="none"),
+  toggleTask:t=>changeStage(t,t.done?t.stage??"todo":"done"),
+  renderReminderButton, validData:(d,files)=>validAdvanced(d)&&validNotes(d)&&(planner?.validData(d,files)??true),
+  afterImport:hydrate,
+  onTaskCreated:t=>{
+    if(view==="week"&&t.date) weekDay=t.date;
+    const record=data.notes.find(n=>n.id===t.sourceNoteId);
+    if(record) record.taskId=t.id;
+  }
+};
+hydrate();
+$("reminder-open").onclick=reminderList;
+document.addEventListener("change",event=>{
+  const node=event.target;
+  if(node.id==="board-project") {setBoardFilters(node.value);renderPanel();$("board-project").focus();}
+  if(node.id==="board-list") {setBoardFilters(boardProject,node.value);renderPanel();$("board-list").focus();}
+  if(node.id==="project-filter") {
+    projectFilter=node.value;changeProjectMetric("@projects",node.value);
+    renderPanel();$("project-filter").focus();
+  }
+  if(node.id==="note-type") {noteType=node.value;renderNotes();}
+  if(node.id==="review-type") {reviewType=node.value;reviewPage=1;renderReviewHistory();}
+  if(node.id==="review-sort") {reviewSort=node.value;reviewPage=1;renderReviewHistory();}
+  if(node.id==="review-date"&&validDay(node.value)) {reviewDate=node.value;renderPanel();$("review-date").focus();}
+  if(node.dataset.taskStage&&Object.hasOwn(stages,node.value)) {
+    const t=data.tasks.find(item=>item.id===node.dataset.taskStage);
+    if(t&&stage(t)!==node.value) {
+      if(globalThis.matchMedia?.("(max-width: 900px)").matches) boardLane=node.value;
+      changeStage(t,node.value);
+      [...$("advanced-panel").querySelectorAll("[data-task-stage]")].find(select=>select.dataset.taskStage===t.id)?.focus();
+    }
+  }
+});
+document.addEventListener("input",event=>{
+  if(event.target.id==="note-query") {noteQuery=event.target.value;renderNotes();}
+  if(event.target.id==="review-query") {reviewQuery=event.target.value;reviewPage=1;renderReviewHistory();}
+  if(event.target.form?.id==="review-form") {
+    const f=event.target.form.elements;
+    reviewDrafts.set(reviewDate,{wins:f.wins.value,issues:f.issues.value,next:f.next.value});
+  }
+});
+document.addEventListener("submit",event=>{
+  const form=event.target;
+  if(view==="notes"&&form.id==="note-quick") {
+    event.preventDefault();
+    addQuickNote(form);
+  }
+  if(view==="board"&&Object.hasOwn(stages,form.dataset.boardAdd)) {
+    event.preventDefault();
+    addBoardTask(form);
+  }
+});
+document.addEventListener("toggle",event=>{
+  const entry=event.target;
+  if(!entry.matches?.(".list-row-actions")) return;
+  entry.removeAttribute("data-up");
+  if(!entry.open) return;
+  const menu=entry.querySelector(".list-row-menu");
+  if(!menu) return;
+  const rect=menu.getBoundingClientRect();
+  if(rect.bottom>globalThis.innerHeight-8&&entry.getBoundingClientRect().top>rect.height+12) entry.setAttribute("data-up","");
+},true);
+document.addEventListener("keydown",event=>{
+  const menu=event.key==="Escape"&&event.target.closest?.(".list-row-actions[open]");
+  if(!menu||view!=="lists") return;
+  event.preventDefault();
+  menu.open=false;
+  menu.querySelector("summary")?.focus();
+});
+document.addEventListener("click",event=>{
+  if(view==="lists") {
+    const current=event.target.closest(".list-row-actions");
+    for(const menu of $("advanced-panel").querySelectorAll(".list-row-actions[open]")) if(menu!==current) menu.open=false;
+  }
+  const b=event.target.closest("button");
+  if(!b) return;
+  const a=b.dataset;
+  if((a.projectMetric||a.projectMetricPage!==undefined||b.id==="project-metric-close")&&b.closest("#advanced-panel")) {
+    if(view!=="projects"&&!currentProject()) return;
+    const scope=metricScope();
+    const panel=$("advanced-panel");
+    const focusMetric=key=>(panel.querySelector('[data-project-metric="'+key+'"]')??panel.querySelector(".workspace-stat"))?.focus({preventScroll:true});
+    if(b.id==="project-metric-close") {
+      const key=projectMetric.key;
+      changeProjectMetric(scope,view==="projects"?projectFilter:"");
+      renderPanel();
+      focusMetric(key);
+      return;
+    }
+    if(a.projectMetricPage!==undefined) {
+      const page=Number(a.projectMetricPage);
+      if(projectMetric.scope!==scope||!Number.isInteger(page)||page<1||b.disabled) return;
+      const direction=page>projectMetric.page?1:-1;
+      projectMetric.page=page;
+      renderPanel();
+      (panel.querySelector('[data-project-metric-page="'+(page+direction)+'"]:enabled')??$("project-metric-range"))?.focus({preventScroll:true});
+      return;
+    }
+    const key=a.projectMetric;
+    const wasOpen=projectMetric.scope===scope&&projectMetric.key===key;
+    if(view==="projects"&&["all","active","completed","late"].includes(key)) {
+      projectFilter=key==="late"?"all":key;
+      changeProjectMetric(scope,wasOpen&&key==="late"?projectFilter:key);
+    } else if(currentProject()&&["open","done","late","milestones","allTasks","risk"].includes(key)) {
+      changeProjectMetric(scope,wasOpen?"":key);
+    } else return;
+    renderPanel();
+    if(b.hasAttribute("data-project-summary")&&!wasOpen) $("project-metric-title")?.focus();
+    else focusMetric(key);
+    return;
+  }
+  if(view==="review"&&["write","history"].includes(a.reviewPane)) {
+    reviewPane=a.reviewPane;
+    renderPanel();
+    $("review-pane-"+reviewPane)?.focus();
+    return;
+  }
+  if(a.reviewPage!==undefined) {
+    const target=Number(a.reviewPage);
+    if(!Number.isInteger(target)||target<1) return;
+    if(a.reviewProject&&currentProject()?.id===a.reviewProject) {
+      projectReviewPages.set(a.reviewProject,target);renderPanel();
+      $("advanced-panel").querySelector(".project-review-section .review-page-label")?.focus();
+    } else if(!a.reviewProject&&view==="review") {
+      reviewPage=target;renderReviewHistory();
+      $("review-history-results").querySelector(".review-page-label")?.focus();
+    }
+  }
+  if(b.id==="manage-list-add") listEditor();
+  if(view==="lists"&&["cards","list"].includes(a.listLayout)) {
+    listLayout=a.listLayout;
+    saveTabState(listLayoutKey,listLayout);
+    renderPanel();
+    $("list-layout-"+listLayout)?.focus();
+    return;
+  }
+  if(["active","archived"].includes(a.listTab)) {
+    listTab=a.listTab;
+    renderPanel();
+    $("advanced-panel").querySelector('[data-list-tab="'+listTab+'"]')?.focus();
+  }
+  if(a.listAction) {
+    const menu=b.closest(".list-row-actions");
+    if(menu) menu.open=false;
+    const list=listFor(a.listId);
+    if(list) {
+      if(a.listAction==="edit") listEditor(list);
+      if(["archive","restore"].includes(a.listAction)) changeListState(list,a.listAction);
+      if(a.listAction==="transfer"||a.listAction==="remove") transferListTasks(list,a.listAction==="remove");
+    }
+  }
+  if(a.openBoard!==undefined) {setBoardFilters(a.openBoard);navigate("board");}
+  if(view==="board"&&b.id==="project-match-unassigned") return matchUnassignedTasks();
+  if(view==="board"&&b.id==="project-ai-classify") return void classifyUnassignedTasks();
+  if(view==="board"&&Object.hasOwn(stages,a.boardLane)) {
+    boardLane=a.boardLane;
+    renderPanel();
+    $("advanced-panel").querySelector('[data-board-lane="'+boardLane+'"]')?.focus();
+  }
+  if(b.id==="board-project-add") projectEditor();
+  if(b.id==="board-project-edit") {
+    const project=currentProject()??projectFor(boardProject);
+    if(project) projectEditor(project);
+  }
+  if(b.id==="project-task-add") taskEditor();
+  if(b.id==="week-prev"||b.id==="week-next"||b.id==="week-current") {
+    weekDay=b.id==="week-current"?"":addDays(weekDay||currentDay(),b.id==="week-prev"?-7:7);
+    renderPanel();
+    $(b.id).focus();
+  }
+  if(view==="week"&&a.weekDay&&validDay(a.weekDay)) {
+    weekDay=a.weekDay;
+    renderPanel();
+    $("advanced-panel").querySelector('[data-week-day="'+weekDay+'"]')?.focus();
+  }
+  if(a.addDay) taskEditor(null,{date:a.addDay});
+  if(a.template) {
+    const t=[...customTemplates(),...builtinTemplates].find(item=>item.id===a.template);
+    if(t) taskEditor(null,templateTaskPreset(t));
+  }
+  if(a.editTemplate) {
+    const t=customTemplates().find(item=>item.id===a.editTemplate);
+    if(t) editTemplate(t);
+  }
+  if(a.readReminder) {
+    Object.defineProperty(data.reminded,a.readReminder,{value:Date.now(),configurable:true,enumerable:true,writable:true});
+    persist();
+    reminderList();
+  }
+  if(b.id==="note-add") editNote();
+  if(b.id==="note-categories") manageNoteCategories();
+  if(a.editNoteCategory) editNoteCategory(a.editNoteCategory,false);
+  if(a.deleteNoteCategory) editNoteCategory(a.deleteNoteCategory,true);
+  if(a.editNote) editNote(data.notes.find(n=>n.id===a.editNote));
+  if(a.noteTask) {
+    const n=data.notes.find(note=>note.id===a.noteTask);
+    if(n) noteToTask(n);
+  }
+  if(b.id==="copy-review") copyReview($("review-form").elements);
+  if(a.openDailyReview&&validDay(a.openDailyReview)) {
+    reviewDate=a.openDailyReview;
+    reviewPane="write";
+    renderPanel();
+    $("review-date")?.focus();
+  }
+  if(b.id==="project-review-add"&&currentProject()) editProjectReview(currentProject());
+  if(a.openProjectReview) {
+    const record=data.projectReviews.find(row=>row.id===a.openProjectReview);
+    if(record) editProjectReview(projectFor(record.projectId),record);
+  }
+});
+function tick() {
+  const day=currentDay();
+  if(day!==lastClockDate) {
+    const previous=lastClockDate;
+    lastClockDate=day;
+    if(reviewDate===previous) reviewDate=day;
+    refreshToday();
+  }
+  if(!tick.checked || Date.now()-tick.checked>=15000) {
+    tick.checked=Date.now();
+    checkReminders();
+  }
+}
+render();
+tick();
+setInterval(tick,1000);

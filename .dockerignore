@@ -1,0 +1,11 @@
+*
+!Dockerfile
+!server.mjs
+!integrations.mjs
+!im-intake.mjs
+!weixin.mjs
+!vendor
+!vendor/QRCode/**
+!private-sync.mjs
+!dist
+!dist/**

@@ -1,0 +1,1100 @@
+"use strict";
+
+const reportDimensions = [
+  ["presales","售前项目支撑","flag",/客户|投标|招标|标书|\bPOC\b|测试|验收|项目跟进|项目支撑/i],
+  ["product","产品需求与迭代","settings",/产品需求|需求反馈|缺陷|使用痛点|产品迭代|功能优化|需求澄清|版本迭代|界面优化|UI优化/i],
+  ["solution","产品方案建设","layers",/方案建设|方案设计|方案编制|方案评审|设计方案|架构设计|配置规划|资源规划/],
+  ["training","内外部赋能／培训","sun",/培训|试讲|分享会|授课|赋能|技术宣讲/],
+  ["knowledge","成果沉淀与复用","note",/知识|沉淀|归档|手册|案例库|操作指南|复用/],
+  ["industry","行业交流与市场","external",/行业洞察|行业交流|行业趋势|行业动态|技术趋势|竞品|市场调研|行业观察/],
+  ["issues","风险与阻塞","flag"],
+  ["next","下一步计划","calendar"],
+  ["other","待归类","inbox"]
+];
+const reportMatchOrder = [1,2,3,4,5,0];
+const reportNames = {day:"日报",week:"周报"};
+const reportFallback = {project:"presales",bid:"presales",poc:"presales",knowledge:"knowledge"};
+const reportActions = {polish:"润色",rewrite:"重写",expand:"扩写"};
+const reportState = {};
+const reportAi = {busy:false,status:"",suggestion:null,availability:"unknown"};
+let reportAiStatusRequest;
+let reportReviewGroup="";
+let reportReviewPage=0;
+const reportPageSize=8;
+let reportHearingSyncNotice="";
+let reportHearingSync;
+let weeklyUpdating=false, weeklyUpdateNotice="";
+let projectAiBusy=false, projectAiNotice="";
+
+const reportInRange = (day,start,end)=>Boolean(day&&day>=start&&day<=end);
+const reportCategory = id=>reportDimensions.some(([key])=>key===id);
+const reportCategoryLabel = (id,type)=>id==="next"&&type==="week"?"下周计划":reportDimensions.find(([key])=>key===id)?.[1];
+const reportDayValid = day=>dateInBounds(day)&&day<="9999-12-24";
+function reportPeriod(type,day) {
+  const start=type==="week"?weekStart(day):day;
+  const end=type==="week"?addDays(start,6):day;
+  return {start,end,nextStart:addDays(end,1),nextEnd:addDays(end,type==="week"?7:1)};
+}
+function reportKey(type,day) {
+  return type+"-"+reportPeriod(type,day).start;
+}
+function reportDraftFor(type,day) {
+  const draft=data.reportDrafts?.[reportKey(type,day)];
+  return {type,day,
+    phase:draft?.phase==="write"||(!draft?.phase&&draft?.text)?"write":"review",
+    text:typeof draft?.text==="string"?draft.text:"",
+    reviewed:typeof draft?.reviewed==="string"?draft.reviewed:"",
+    edits:draft?.edits&&typeof draft.edits==="object"?draft.edits:{},
+    extras:Array.isArray(draft?.extras)?draft.extras:[],
+    reviewedExtras:Array.isArray(draft?.reviewedExtras)?draft.reviewedExtras:[]};
+}
+function restoreReportDraft() {
+  const selection=data.reportSelection;
+  const type=selection?.type==="week"?"week":"day";
+  const day=reportDayValid(selection?.day)?selection.day:currentDay();
+  Object.assign(reportState,reportDraftFor(type,day));
+  reportReviewGroup="";
+  reportReviewPage=0;
+  reportAi.suggestion=null;
+  reportAi.status="";
+}
+function storeReportDraft() {
+  const {type,day,phase,text,reviewed,edits,extras,reviewedExtras}=reportState;
+  data.reportSelection={type,day};
+  data.reportDrafts??={};
+  const key=reportKey(type,day);
+  // Merge with old drafts so their original saved fields remain readable in backups.
+  data.reportDrafts[key]={...data.reportDrafts[key],phase,text,reviewed,edits,extras,reviewedExtras};
+  try {saveWorkspace();return true;}
+  catch {toast("报告草稿写入失败，请检查本机存储空间");return false;}
+}
+function classifyReportLine(text) {
+  return reportMatchOrder.map(i=>reportDimensions[i]).find(([,label,,rx])=>text.includes(label)||rx.test(text))?.[0]??"other";
+}
+function reportLines(value) {
+  return value.split(/\r?\n/).map(line=>line.trim().replace(/^\s*(?:#{1,6}\s*|[-*•●]\s+|\d{1,2}[.、)）]\s*)/,"").trim()).filter(Boolean);
+}
+function isStarterReportTask(t) {
+  if(typeof t.sample==="boolean") return t.sample;
+  return !t.notes&&seedExamples.some(([title,list,,,tag])=>t.title===title&&t.list===list&&t.tags===tag);
+}
+const isHearingReportTask = task=>Boolean(task.hearingRecordId)||task.id.startsWith("hearing-");
+const reportDayOf = time=>Number.isFinite(time)&&time>0?dateKey(new Date(time)):"";
+function tasksForReport() {
+  return data.tasks.filter(task=>{
+    const state=listState(listFor(task.list));
+    return !isPrivateWorkspaceTask(task)&&!isStarterReportTask(task)&&(state==="active"||state==="archived"&&task.done);
+  });
+}
+function reportTaskStatus(task,day) {
+  const current={stage:stage(task),completedDate:task.done?task.completedDate:""};
+  if(!day) return current;
+  const keys=Object.keys(stages);
+  const lookup=label=>keys.find(key=>stages[key]===label);
+  let earlierStage;
+  for(const entry of task.activity??[]) {
+    const match=entry.message.match(/(?:^|；)状态：([^；]+) → ([^；]+)(?:；|$)/);
+    const when=reportDayOf(entry.when);
+    const before=lookup(match?.[1]), after=lookup(match?.[2]);
+    if(!when||!before||!after) continue;
+    if(when<=day) {
+      return {stage:after,completedDate:after==="done"?(current.completedDate&&current.completedDate<=day?current.completedDate:when):""};
+    }
+    earlierStage=before;
+  }
+  if(earlierStage) {
+    return {stage:earlierStage,completedDate:earlierStage==="done"&&current.completedDate<=day?current.completedDate:""};
+  }
+  if(current.completedDate>day) return {stage:"todo",completedDate:""};
+  return current;
+}
+function reportTaskRow(task,period,asOf,historicalDay) {
+  const {start,end,nextStart,nextEnd}=period;
+  const created=reportDayOf(task.created);
+  const inPeriod=day=>reportInRange(day,start,end);
+  const taskStatus=reportTaskStatus(task,historicalDay);
+  const done=taskStatus.stage==="done";
+  const completed=done&&inPeriod(taskStatus.completedDate);
+  if(created>asOf&&!completed&&!inPeriod(task.date)&&!inPeriod(task.startDate)) return null;
+  const active=inPeriod(created)||inPeriod(task.date)||inPeriod(task.startDate)||task.activity?.some(entry=>
+    !/^(?:AI )?自动归入项目：/.test(entry.message)&&inPeriod(reportDayOf(entry.when)));
+  const overdue=!done&&asOf>=start&&task.date&&task.date<asOf;
+  const scheduled=!done&&reportInRange(task.date,nextStart,nextEnd);
+  if(!completed&&!active&&!overdue&&!scheduled) return null;
+  const project=projectFor(task.projectId)?.name??"";
+  const hearing=isHearingReportTask(task);
+  const createdStart=hearing&&typeof hearingTaskStart==="function"?hearingTaskStart(task.created):null;
+  const displayStart=createdStart&&task.startDate===createdStart.startDate&&task.startTime===createdStart.startTime?"":task.startDate;
+  const classification=classifyReportLine([task.title,task.tags,project].join(" "));
+  const category=overdue?"issues":scheduled&&(!active||taskStatus.stage==="todo")?"next":classification==="other"?
+    reportFallback[task.list]??classifyReportLine(listFor(task.list)?.name??""):classification;
+  return {id:"task:"+task.id,taskId:task.id,text:task.title,category,source:hearing?"听记待办":task.imSource==="dingtalk"?"钉钉待办":["wechat","weixin"].includes(task.imSource)?"微信待办":"任务",
+    status:stages[taskStatus.stage],risk:overdue?"已逾期":"",project,projectId:task.projectId||"",nextCandidate:scheduled,dateLabel:taskStatus.completedDate?"完成于":task.date?"截止":"开始",
+    date:taskStatus.completedDate||task.date||displayStart};
+}
+const reportIdentity = text=>text.normalize("NFKC").replace(/^\s*【跟进引导】\s*/,"").replace(/[\s\p{P}]+/gu,"").toLowerCase();
+const validReportExtra = row=>row&&typeof row.id==="string"&&typeof row.text==="string"&&row.text.trim()&&reportCategory(row.category);
+
+function reportRows(state=reportState) {
+  const period=reportPeriod(state.type,state.day);
+  const {start,end}=period;
+  const now=currentDay();
+  const historicalDay=state.type==="day"&&end<now?end:"";
+  const rows=tasksForReport().map(task=>reportTaskRow(task,period,end<now?end:now,historicalDay)).filter(Boolean);
+  const known=new Set(rows.map(row=>reportIdentity(row.text)));
+  const add=row=>{
+    const key=reportIdentity(row.text);
+    if(key&&!known.has(key)) {rows.push(row);known.add(key);}
+  };
+  for(const review of (data.reviews??[]).filter(row=>reportInRange(row.day,start,end)).sort((a,b)=>a.day.localeCompare(b.day))) {
+    for(const [field,category] of [["wins",""],["issues","issues"],["next","next"]]) {
+      for(const line of reportLines(review[field])) {
+        add({id:JSON.stringify(["review",review.day,field,line]),text:line,category:category||classifyReportLine(line),
+          source:"复盘",date:review.day});
+      }
+    }
+  }
+  if(state.type==="week") {
+    const taskRows=new Map(rows.filter(row=>row.taskId).map(row=>[row.taskId,row.id]));
+    for(let day=start;day<=end;day=addDays(day,1)) {
+      const extras=data.reportDrafts?.["day-"+day]?.reviewedExtras;
+      if(!Array.isArray(extras)) continue;
+      for(const row of extras.filter(validReportExtra)) add({id:"daily:"+day+":"+row.id,text:row.text,category:row.category,
+        source:"已校对日报补充",date:day,mergeInto:taskRows.get(row.attachedTaskId)});
+    }
+  }
+  for(const row of state.extras.filter(validReportExtra)) rows.push({...row,source:"手工补充",manual:true});
+  return rows.map(row=>{
+    const edit=Object.hasOwn(state.edits,row.id)?state.edits[row.id]:null;
+    return {...row,
+      original:row.text,
+      text:typeof edit?.text==="string"&&edit.text.trim()?edit.text:row.text,
+      category:reportCategory(edit?.category)?edit.category:row.category,
+      excluded:edit?.excluded===true,
+      mergeInto:typeof edit?.mergeInto==="string"?edit.mergeInto:row.mergeInto??""};
+  });
+}
+function groupReportRows(rows) {
+  const byId=new Map(rows.map(row=>[row.id,row]));
+  const children=new Map();
+  const primary=[];
+  const omitted=[];
+  for(const row of rows) {
+    if(row.excluded) {omitted.push(row);continue;}
+    const target=byId.get(row.mergeInto);
+    if(target&&target!==row&&!target.mergeInto) {
+      if(target.excluded) omitted.push(row);
+      else {
+        if(!children.has(target.id)) children.set(target.id,[]);
+        children.get(target.id).push(row);
+      }
+    } else primary.push(row);
+  }
+  return {included:primary.map(row=>({...row,merged:children.get(row.id)??[]})),omitted};
+}
+function reportMeta(row) {
+  return [row.source,row.risk,row.status,row.project,row.date&&[row.dateLabel,row.date].filter(Boolean).join(" ")].filter(Boolean);
+}
+function reportEntryText(row) {
+  const meta=reportMeta(row).slice(1);
+  const value=row.text.trim().replace(/\r?\n/g,"\n  ");
+  return value+(meta.length?"（"+meta.join(" · ")+"）":"");
+}
+function reportProjectFollowUps(included) {
+  const projects=new Map();
+  const seen=new Set();
+  for(const row of included.flatMap(row=>[row,...row.merged])) {
+    if(!row.taskId||!row.projectId||!row.project||seen.has(row.taskId)||(!row.nextCandidate&&!row.risk)) continue;
+    seen.add(row.taskId);
+    const group=projects.get(row.projectId)??{name:row.project,next:[],risks:[]};
+    if(row.nextCandidate) group.next.push(reportEntryText(row));
+    if(row.risk) group.risks.push(reportEntryText(row));
+    projects.set(row.projectId,group);
+  }
+  if(!projects.size) return "";
+  return "## 项目下一步与风险\n"+[...projects.values()].map(({name,next,risks})=>
+    "### "+name+"\n"+
+      [...next.map(item=>"- 下一步："+item),...risks.map(item=>"- 风险："+item)].join("\n")
+  ).join("\n\n");
+}
+function reportBody(state,included) {
+  const {start,end}=reportPeriod(state.type,state.day);
+  const range=start===end?start:start+" 至 "+end;
+  const groups=reportDimensions.flatMap(([id])=>{
+    const rows=included.filter(row=>row.category===id);
+    if(!rows.length) return [];
+    return ["## "+reportCategoryLabel(id,state.type)+"\n"+rows.map(row=>
+      "- "+reportEntryText(row)+row.merged.map(child=>"\n  - "+reportEntryText(child)).join("")).join("\n")];
+  });
+  const followUp=state.type==="week"?reportProjectFollowUps(included):"";
+  return groups.length?["# "+reportNames[state.type]+"｜"+range,...groups,...(followUp?[followUp]:[])].join("\n\n"):"";
+}
+function reviewReport(state=reportState) {
+  const {included,omitted}=groupReportRows(reportRows(state));
+  return {included,omitted,body:reportBody(state,included)};
+}
+
+function weeklyUpdateButton() {
+  return '<button type="button" class="secondary" id="weekly-update"'+(weeklyUpdating?" disabled":"")+'>'+
+    icon("calendar")+(weeklyUpdating?"正在更新数据…":"更新数据")+'</button>';
+}
+
+const projectMatchText=value=>(value??"").normalize("NFKC").toLowerCase();
+const projectMatchKey=value=>projectMatchText(value).replace(/[^\p{L}\p{N}]/gu,"");
+const genericProjectNames=new Set(["项目","平台","系统","产品","方案","技术","工作","支持","建设","管理","客户","更新","整理","进行","测试","验证","验收"]);
+const projectNameEquivalents=[["四川航空","川航"]];
+function projectAssignmentIndex(projects=data.projects??[]) {
+  return projects.filter(project=>["planned","active"].includes(projectStatus(project))).map(project=>{
+    const bracketNames=[...projectMatchText(project.name).matchAll(/\(([^()]+)\)/g)].map(match=>match[1]);
+    const names=new Set([project.name,...bracketNames,...(project.aliases??"").split(/[,，、;；\n]/)].map(projectMatchKey)
+      .filter(name=>name.length>=2&&!genericProjectNames.has(name)));
+    for(const equivalents of projectNameEquivalents) {
+      if([...names].some(name=>equivalents.some(alias=>name.startsWith(alias)))) {
+        for(const alias of equivalents) names.add(alias);
+      }
+    }
+    const aliases=[...names].map(name=>/^[a-z0-9]+$/.test(name)?new RegExp("(?<![a-z0-9])"+name+"(?![a-z0-9])"):name);
+    return {project,aliases};
+  });
+}
+function findProjectMatches(task,index) {
+  const fields=[task.title,task.notes,task.tags,...(task.steps??[]).map(step=>step.title)];
+  const normalized=fields.map(projectMatchText);
+  const keys=normalized.map(projectMatchKey);
+  return index.filter(({aliases})=>aliases.some(alias=>typeof alias==="string"?
+    keys.some(key=>key.includes(alias)):normalized.some(text=>alias.test(text))));
+}
+function matchTaskProject(task,index) {
+  const direct=findProjectMatches(task,index);
+  return direct.length===1?direct[0].project:null;
+}
+function unassignedWorkTasks() {
+  return activeTasks().filter(task=>!task.projectId&&!isPrivateWorkspaceTask(task)&&!isStarterReportTask(task));
+}
+function projectAssignmentButton() {
+  if(projectAiBusy||!(data.projects??[]).some(p=>["planned","active"].includes(projectStatus(p)))||!unassignedWorkTasks().length) return "";
+  return '<button type="button" class="secondary" id="project-match-unassigned">'+icon("layers")+'归类未分配任务</button>';
+}
+function applyProjectAssignments(matches,originals,label,projects=data.projects??[]) {
+  const updated=new Map();
+  const next=data.tasks.map(task=>{
+    const project=matches.get(task.id);
+    if(!project||!projects.includes(project)||
+      originals.get(task.id)!==task||task.projectId||
+      isPrivateWorkspaceTask(task)||listState(listFor(task.list))!=="active") return task;
+    const value={...task,projectId:project.id};
+    planner.record(value,label+project.name);
+    updated.set(task.id,value);
+    return value;
+  });
+  return {next,updated};
+}
+function assignTasksForSavedProject(project,projects) {
+  const index=projectAssignmentIndex(projects);
+  const tasks=unassignedWorkTasks();
+  const matches=new Map(tasks.filter(task=>matchTaskProject(task,index)===project).map(task=>[task.id,project]));
+  return applyProjectAssignments(matches,new Map(tasks.map(task=>[task.id,task])),"自动归入项目：",projects);
+}
+function saveProjectAssignments(matches,tasks,{ai=false}={}) {
+  const originals=new Map(tasks.map(task=>[task.id,task]));
+  const {next,updated}=applyProjectAssignments(matches,originals,ai?"AI 自动归入项目：":"自动归入项目：");
+  projectAiNotice="已归入项目 "+updated.size+" 项 · "+(tasks.length-updated.size)+" 项保留未分配";
+  if(!updated.size) return toast(projectAiNotice);
+  if(!commitOrganizer({...data,tasks:next})) {
+    projectAiNotice="归类结果未保存，请刷新后重试。";
+    return;
+  }
+  toast(projectAiNotice,()=>{
+    const undone=data.tasks.map(task=>updated.get(task.id)===task?originals.get(task.id):task);
+    if(commitOrganizer({...data,tasks:undone},"已撤销本次未修改的项目归类")) projectAiNotice="";
+    if(view==="board"||view==="projects") renderPanel();
+  });
+}
+function matchUnassignedTasks() {
+  if(projectAiBusy) return;
+  const index=projectAssignmentIndex();
+  const tasks=unassignedWorkTasks();
+  const matches=new Map(tasks.map(task=>[task.id,matchTaskProject(task,index)]));
+  saveProjectAssignments(matches,tasks);
+  renderPanel();
+  if(view==="board") ($("project-ai-classify")??$("board-project"))?.focus({preventScroll:true});
+}
+function projectAiStatus() {
+  if(!projectAiNotice) return "";
+  return '<div class="tool-controls project-ai-status"><span role="status">'+esc(projectAiNotice)+'</span>'+
+    (!projectAiBusy&&unassignedWorkTasks().length?'<button type="button" class="secondary" id="project-ai-classify" title="使用已配置模型分析其余任务及关联纪要">'+
+      icon("spark")+'用 AI 分析其余任务</button>':"")+'</div>';
+}
+async function classifyUnassignedTasks() {
+  if(projectAiBusy) return;
+  const projects=projectAssignmentIndex().map(row=>row.project);
+  const tasks=unassignedWorkTasks();
+  if(!projects.length) return toast("请先创建待启动或进行中的项目");
+  if(!tasks.length) return toast("当前没有待归类的工作任务");
+  if(projects.length>200) return toast("本次最多支持匹配 200 个项目");
+  const index=new Map(projects.map(project=>[project.id,project]));
+  projectAiBusy=true;
+  projectAiNotice="正在分析 "+tasks.length+" 项未分配任务…";
+  renderPanel();
+  try {
+    const matches=new Map();
+    for(let offset=0;offset<tasks.length;offset+=15) {
+      const batch=tasks.slice(offset,offset+15).map(({id,title,notes,tags})=>({id,title,notes,tags}));
+      const {assignments}=await collabApi("projects/ai-classify",{projects,tasks:batch},95000);
+      for(const {taskId,projectId} of assignments) matches.set(taskId,index.get(projectId));
+    }
+    saveProjectAssignments(matches,tasks,{ai:true});
+  } catch(error) {
+    projectAiNotice=([401,404].includes(error.status)&&isPersonalHearing())?
+      "本机服务需要重启以加载 AI 项目归类。":(error.name==="TimeoutError"?"AI 归类超时，请重试。":error.message);
+    toast(projectAiNotice);
+  } finally {
+    projectAiBusy=false;
+    if(view==="projects"||view==="board") renderPanel();
+  }
+}
+
+function saveReportDataUpdate(type,day) {
+  const id=reportKey(type,day);
+  const prior=data.reportDrafts;
+  const previous=prior?.[id]??{};
+  const draft=reportDraftFor(type,day);
+  const review=reviewReport(draft);
+  // Refresh only this report. User-authored text, review decisions and saved daily extras are untouched.
+  const generated=draft.phase==="write"&&(!draft.text.trim()||draft.text===draft.reviewed||draft.text===previous.autoBody);
+  const next={...previous,...draft,autoBody:review.body};
+  if(generated) next.text=review.body;
+  data.reportDrafts={...prior,[id]:next};
+  try {saveWorkspace();}
+  catch(error) {data.reportDrafts=prior;throw error;}
+  return {reportRows:review.included.length,generated};
+}
+
+async function updateReportData() {
+  if(weeklyUpdating||view!=="reports") return;
+  const {type,day}=reportState;
+  const selected=reportKey(type,day);
+  weeklyUpdating=true;
+  weeklyUpdateNotice="";
+  renderPanel();
+  try {
+    await syncReportHearingTasks();
+    if(view!=="reports"||selected!==reportKey(reportState.type,reportState.day)) return;
+    if(localStorage.getItem(key)!==lastWorkspaceValue) return toast("工作台数据刚刚更新，请刷新页面后重试");
+    const result=saveReportDataUpdate(type,day);
+    weeklyUpdateNotice="汇总已更新 · "+result.reportRows+" 条"+(reportHearingSyncNotice?" · 听记未同步":"");
+    restoreReportDraft();
+  } catch {
+    toast("更新未保存，请检查工作台存储后重试");
+  } finally {
+    weeklyUpdating=false;
+    if(view==="reports") {renderPanel();$("weekly-update")?.focus();}
+  }
+}
+
+function renderReportRow(row) {
+  const title=row.text.replace(/^\s*【跟进引导】\s*/,"")||row.text;
+  const source=[row.source,row.project].filter(Boolean).map(value=>'<span>'+esc(value)+'</span>').join("");
+  const status=row.risk?"risk":({"已完成":"done","进行中":"doing","等反馈":"waiting"})[row.status]??"todo";
+  return '<li class="report-entry"><div class="report-entry-content">'+
+    (row.taskId?'<button type="button" class="report-entry-title report-task-link"'+attr("data-task",row.taskId)+
+      attr("aria-label","查看任务 "+title)+attr("title",row.text)+'>'+esc(title)+'</button>':
+      '<p class="report-entry-title"'+attr("title",row.text)+'>'+esc(title)+'</p>')+
+    (source?'<div class="report-entry-meta">'+source+'</div>':"")+'</div>'+
+    '<div class="report-entry-attributes">'+
+    (row.status||row.risk?'<span class="report-status-pill"'+attr("data-tone",status)+'>'+
+      esc([row.risk,row.status].filter(Boolean).join(" · "))+'</span>':'<span class="report-row-spacer"></span>')+
+    (row.date?'<span class="report-entry-date">'+(row.dateLabel?'<span>'+esc(row.dateLabel)+'</span>':"")+reportDateText(row.date)+'</span>':"")+
+    '</div><button type="button" class="report-edit-button"'+attr("data-report-edit",row.id)+
+    attr("aria-label","校对 "+title)+'>'+icon("edit")+'校对</button>'+
+    (row.merged?.length?'<details class="report-merged"><summary>合并条目 '+row.merged.length+'</summary><ul>'+
+      row.merged.map(renderReportRow).join("")+'</ul></details>':"")+'</li>';
+}
+function reportReviewGroups({included,omitted}) {
+  const groups=reportDimensions.map(([id,,glyph])=>({id,glyph,title:reportCategoryLabel(id,reportState.type),
+    rows:included.filter(row=>row.category===id)})).filter(group=>group.rows.length);
+  if(omitted.length) groups.push({id:"excluded",glyph:"inbox",title:"已排除",rows:omitted});
+  return groups;
+}
+function renderReportGroup(group) {
+  const pages=Math.ceil(group.rows.length/reportPageSize);
+  reportReviewPage=Math.min(reportReviewPage,pages-1);
+  const first=reportReviewPage*reportPageSize;
+  const rows=group.rows.slice(first,first+reportPageSize);
+  const pageButton=(value,label,glyph)=>'<button class="secondary" type="button"'+attr("data-report-page",value)+
+    (value<0||value>=pages?" disabled":"")+'>'+icon(glyph)+label+'</button>';
+  return '<section class="report-category"'+attr("data-category",group.id)+' aria-labelledby="report-category-title">'+
+    '<header class="report-category-head"><h3 id="report-category-title" tabindex="-1">'+icon(group.glyph)+
+    group.title+'</h3><span>'+group.rows.length+' 项</span></header>'+
+    '<ul>'+rows.map(renderReportRow).join("")+'</ul>'+
+    (pages>1?'<footer class="report-pagination"><span>第 '+(first+1)+'–'+(first+rows.length)+' 项，共 '+group.rows.length+' 项</span>'+
+      '<div class="report-actions">'+pageButton(reportReviewPage-1,"上一页","left")+pageButton(reportReviewPage+1,"下一页","right")+'</div></footer>':"")+
+    '</section>';
+}
+function renderReportReview({included,omitted,body}) {
+  const groups=reportReviewGroups({included,omitted});
+  const current=groups.find(group=>group.id===reportReviewGroup)??groups.find(group=>group.id==="issues")??groups[0];
+  if(reportReviewGroup!==current?.id) {
+    reportReviewGroup=current?.id??"";
+    reportReviewPage=0;
+  }
+  const tasks=included.flatMap(row=>[row,...row.merged]).filter(row=>row.taskId);
+  const done=tasks.filter(row=>row.status==="已完成").length;
+  const summary='<div class="report-review-summary"><span>'+icon("layers")+'<strong>'+included.length+'</strong> 项纳入报告</span>'+
+    (tasks.length?'<span class="report-overview-done">'+icon("checkcircle")+'<strong>'+done+'</strong> 已完成</span><span><strong>'+
+      (tasks.length-done)+'</strong> 未完成</span>':"")+
+    (omitted.length?'<span><strong>'+omitted.length+'</strong> 已排除</span>':"")+'</div>';
+  return '<section class="report-review" aria-label="分类校对">'+
+    '<header class="report-section-head"><div><h2 class="visual-section-title">'+visualMark("layers","report")+'分类汇总</h2>'+summary+'</div>'+
+    '<div class="report-actions"><button type="button" class="secondary" id="report-add">'+icon("plus")+'添加补充</button>'+
+    '<button type="button" class="primary" id="report-confirm">'+(body||reportState.reviewed?"确认后进入写作":"进入写作")+icon("right")+'</button></div></header>'+
+    (current?'<div class="report-review-layout'+(groups.length===1?' report-review-single':"")+'">'+
+      (groups.length>1?'<div class="report-index" role="group" aria-label="报告分类">'+groups.map(group=>
+        '<button type="button"'+attr("id","report-category-"+group.id)+attr("data-report-group",group.id)+
+        attr("aria-pressed",String(group.id===current.id))+'>'+icon(group.glyph)+
+        '<span>'+group.title+'</span><strong>'+group.rows.length+'</strong></button>').join("")+'</div>':"")+
+      renderReportGroup(current)+'</div>':'<p class="report-empty">本期暂无可汇总的工作记录。</p>')+'</section>';
+}
+function renderReportWriting(review) {
+  const confirmed=reviewIsCurrent(review.body);
+  return '<section class="report-writing" aria-label="报告写作">'+
+    '<header class="report-section-head"><div><h2 class="visual-section-title">'+visualMark("edit","report")+'报告正文</h2><p id="report-writing-hint">'+reportWritingHint(confirmed)+'</p></div>'+
+    '<div class="report-actions"><button type="button" class="secondary" id="copy-report"'+(!reportState.text.trim()?" disabled":"")+'>'+icon("copy")+'复制正文</button>'+
+    '<button type="button" class="primary" id="save-report"'+(!reportState.text.trim()?" disabled":"")+'>'+icon("check")+'保存报告</button></div></header>'+
+    '<div class="report-writing-tools" aria-label="AI 写作助手">'+
+    Object.entries(reportActions).map(([action,label])=>'<button class="secondary" type="button" data-report-ai="'+action+'"'+
+      (reportActionsEnabled()?"":" disabled")+'>'+icon(action==="polish"?"spark":action==="rewrite"?"edit":"plus")+'AI '+label+'</button>').join("")+
+    '<button class="secondary" type="button" id="report-ai-review"'+(currentReportSuggestion()?"":" hidden")+'>查看 AI 建议</button>'+
+    '<div class="report-ai-state"><span id="report-ai-status" role="status">'+esc(reportAiStatusText())+'</span>'+
+    '<button class="secondary" type="button" id="report-ai-connect"'+(reportAi.availability==="owner"?"":" hidden")+'>连接工作台</button>'+
+    '<button class="secondary" type="button" id="report-ai-recheck"'+(reportAiCanRecheck()?"":" hidden")+'>重新检测</button></div></div>'+
+    '<textarea id="report-text" aria-label="报告正文" rows="15">'+esc(reportState.text)+'</textarea></section>';
+}
+function reportWritingHint(confirmed) {
+  const selection="选中文字可针对该段使用 AI。";
+  if(confirmed) return selection;
+  return selection+(reportState.reviewed?"扩写参考上次校对的素材。":"扩写基于当前正文。");
+}
+const reportDateText=date=>'<time datetime="'+esc(date)+'">'+esc(date.replaceAll("-","/"))+'</time>';
+function reportsPanel() {
+  const {type,day}=reportState;
+  const {start,end}=reportPeriod(type,day);
+  const review=reviewReport();
+  const writing=reportState.phase==="write";
+  return '<div class="reports-workspace">'+pageHeading("日报 / 周报","汇总本期工作，校对后整理成报告。",weeklyUpdateButton())+' <div class="report-period-bar">'+
+    '<div class="report-period-fields"><div class="report-period-field"><span>报告类型</span>'+
+    '<div class="control-segment report-type-switch" role="group" aria-label="报告类型">'+Object.entries(reportNames).map(([id,label])=>
+      '<button type="button"'+attr("id","report-type-"+id)+attr("data-report-type",id)+
+      attr("aria-pressed",String(id===type))+'>'+label+'</button>').join("")+'</div></div>'+
+    '<div class="report-period-field"><span>'+(type==="week"?"周内日期":"报告日期")+'</span>'+
+    '<input type="date" id="report-day" aria-label="报告日期" required'+
+    attr("value",day)+attr("min",calendarMin)+attr("max","9999-12-24")+
+    (type==="week"?attr("data-range-start",start)+attr("data-range-end",end)+' data-today-label="本周"':"")+'></div>'+
+    '<p class="report-period-range"><span>统计周期</span><strong>'+reportDateText(start)+(end===start?"":' 至 '+reportDateText(end))+'</strong></p></div>'+
+    '<small id="report-hearing-summary" role="status">'+esc(reportHearingSyncNotice)+'</small>'+
+    (weeklyUpdateNotice?
+      '<p class="weekly-update-note" role="status">'+esc(weeklyUpdateNotice)+'</p>':"")+'</div>'+
+    '<nav class="report-workflow" aria-label="报告流程">'+
+    '<button type="button" id="report-review-step" aria-current="'+(!writing?"step":"false")+'">'+icon("layers")+'汇总与校对</button>'+icon("right")+
+    '<button type="button" id="report-write-step" aria-current="'+(writing?"step":"false")+'"'+
+    (!reportState.text&&!reportState.reviewed?" disabled":"")+'>'+icon("edit")+'写作与保存</button></nav>'+
+    (writing?renderReportWriting(review):renderReportReview(review))+'</div>';
+}
+
+function refreshReportAfterHearingImport() {
+  if(view!=="reports") return;
+  $("report-hearing-summary").textContent=reportHearingSyncNotice;
+  if(reportState.phase==="review") renderPanel();
+  else refreshReportWriting();
+}
+function syncReportHearingTasks() {
+  if(typeof importHearingInbox!=="function"||!isPersonalHearing()&&!collaboration.overview?.features?.hearing) return;
+  reportHearingSync??=importHearingInbox(undefined,4000).then(()=>{
+    if(reportHearingSyncNotice) {
+      reportHearingSyncNotice="";
+      refreshReportAfterHearingImport();
+    }
+  }).catch(()=>{
+    reportHearingSyncNotice="听记暂未同步，正在使用已保存的任务。";
+    if(view==="reports") $("report-hearing-summary").textContent=reportHearingSyncNotice;
+  }).finally(()=>{reportHearingSync=null;});
+  return reportHearingSync;
+}
+function openReportWorkspace() {
+  if(!weeklyUpdating) void syncReportHearingTasks();
+  if(reportState.phase==="write") void checkReportAi();
+}
+function setReportPhase(phase) {
+  reportState.phase=phase;
+  storeReportDraft();
+  renderPanel();
+  $(phase==="write"?"report-text":"report-review-step")?.focus();
+  if(phase==="write") void checkReportAi();
+}
+function confirmReport(review,keepText=false) {
+  reportState.reviewed=review.body;
+  reportState.reviewedExtras=review.included.flatMap(row=>
+    [row,...row.merged].filter(item=>item.manual).map(item=>({id:item.id,text:item.text,category:row.category,attachedTaskId:row.taskId})));
+  if(!keepText) reportState.text=review.body;
+  reportAi.status="";
+  reportAi.suggestion=null;
+  setReportPhase("write");
+}
+function showEditedReportRow(id) {
+  for(const group of reportReviewGroups(reviewReport())) {
+    const index=group.rows.findIndex(row=>row.id===id||row.merged?.some(child=>child.id===id));
+    if(index<0) continue;
+    reportReviewGroup=group.id;
+    reportReviewPage=Math.floor(index/reportPageSize);
+    break;
+  }
+  renderPanel();
+  const button=[...document.querySelectorAll("[data-report-edit]")].find(node=>node.dataset.reportEdit===id);
+  const merged=button?.closest(".report-merged");
+  if(merged) merged.open=true;
+  (button??$("report-add")).focus();
+}
+function openReportEdit(id) {
+  const rows=reportRows();
+  const {included}=groupReportRows(rows);
+  const row=rows.find(item=>item.id===id);
+  if(id&&!row) return;
+  const hasChildren=rows.some(item=>item.mergeInto===id);
+  const targets=included.filter(item=>item.id!==id);
+  const merge=targets.length&&!hasChildren;
+  modal(row?"校对报告条目":"添加补充",'<form class="collab-form" id="report-entry-form">'+
+    (row&&row.original!==row.text?'<p class="tool-empty report-original">原始条目 '+esc(row.original)+'</p>':"")+
+    field("报告中的措辞",'<textarea name="entryText" rows="4" required maxlength="4000">'+esc(row?.text??"")+'</textarea>',true)+
+    field("分类",'<select name="category">'+options(reportDimensions.map(([key])=>[key,reportCategoryLabel(key,reportState.type)]),row?.category??"other")+'</select>',true)+
+    (merge?field("合并到",'<select name="mergeInto">'+options([["","作为独立条目"],...targets.map(item=>[item.id,item.text.slice(0,60)])],row?.mergeInto??"")+'</select>',true):"")+
+    (row?'<label class="toggle-field"><input type="checkbox" name="excluded"'+(row.excluded?" checked":"")+'>从本期报告排除</label>':"")+
+    '<div class="modal-foot"><button type="button" class="secondary" id="report-entry-cancel">取消</button><button class="primary">'+(row?"保存校对":"保存补充")+'</button></div></form>');
+  $("report-entry-cancel").onclick=()=>dialog.close();
+  $("report-entry-form").onsubmit=event=>{
+    event.preventDefault();
+    const fields=event.currentTarget.elements;
+    const text=fields.entryText.value.trim();
+    if(!text) return reportInput(fields.entryText,"请输入条目内容");
+    const category=fields.category.value;
+    const entryId=id??"manual:"+uid();
+    if(row) reportState.edits={...reportState.edits,[id]:{text,category,excluded:fields.excluded.checked,mergeInto:fields.mergeInto?.value??""}};
+    else reportState.extras=[...reportState.extras,{id:entryId,text,category,mergeInto:fields.mergeInto?.value??""}];
+    storeReportDraft();
+    dialog.close();
+    showEditedReportRow(entryId);
+  };
+}
+
+function makeReportJob(action,editor,state) {
+  const snapshot=editor.value;
+  const selected=snapshot.slice(editor.selectionStart,editor.selectionEnd);
+  const range=selected.trim()?
+    [editor.selectionStart+selected.length-selected.trimStart().length,editor.selectionStart+selected.trimEnd().length]:
+    [0,snapshot.length];
+  const {start,end}=reportPeriod(state.type,state.day);
+  return {key:reportKey(state.type,state.day),snapshot,range,
+    payload:{action,type:state.type,start,end,text:snapshot.slice(...range),source:action==="expand"?state.reviewed:""}};
+}
+function reviewIsCurrent(body) {
+  return Boolean(reportState.reviewed&&reportState.reviewed===body);
+}
+function currentReportJob(job) {
+  return job.key===reportKey(reportState.type,reportState.day)&&job.snapshot===reportState.text&&
+    (job.payload.action!=="expand"||job.payload.source===reportState.reviewed);
+}
+function currentReportSuggestion() {
+  const suggestion=reportAi.suggestion;
+  return suggestion&&currentReportJob(suggestion.job)?suggestion:null;
+}
+function reportActionsEnabled() {
+  return reportAi.availability==="ready"&&!reportAi.busy&&Boolean(reportState.text.trim());
+}
+const reportAiCanRecheck=()=>["unconfigured","restart","unavailable"].includes(reportAi.availability);
+function reportAiStatusText() {
+  return reportAi.status||({
+    checking:"正在检查 AI 模型…",
+    unconfigured:isPersonalHearing()?"请在左下角「个人设置 → AI 模型设置」中配置。":"请联系工作台管理员配置 AI 模型。",
+    restart:"本机服务还在运行旧版。请重启听记工作台以启用 AI 写作。",
+    owner:"连接工作台后可使用 AI 写作。",
+    unavailable:"暂时无法检测 AI 模型。"
+  })[reportAi.availability]||"";
+}
+function reportAiAccessError(error) {
+  if([401,404].includes(error.status)&&isPersonalHearing()) return "restart";
+  if(error.status===401) return "owner";
+  if(error.status===503) return "unconfigured";
+  return "unavailable";
+}
+function checkReportAi() {
+  if(reportAiStatusRequest) return reportAiStatusRequest;
+  reportAi.availability="checking";
+  reportAi.status="";
+  refreshReportWriting();
+  const type=reportState.type;
+  reportAiStatusRequest=collabApi("reports/ai/status?type="+(type==="week"?"week":"day"),undefined,5000).then(({configured})=>{
+    reportAi.availability=configured===true?"ready":configured===false?"unconfigured":"unavailable";
+  }).catch(error=>{
+    reportAi.availability=reportAiAccessError(error);
+  }).finally(()=>{
+    reportAiStatusRequest=null;
+    if(reportState.type!==type) {void checkReportAi();return;}
+    refreshReportWriting();
+  });
+  return reportAiStatusRequest;
+}
+function refreshReportWriting() {
+  if(view!=="reports"||reportState.phase!=="write"||!$("report-ai-status")) return;
+  const confirmed=reviewIsCurrent(reviewReport().body);
+  const hasText=Boolean(reportState.text.trim());
+  $("report-writing-hint").textContent=reportWritingHint(confirmed);
+  $("report-ai-status").textContent=reportAiStatusText();
+  $("report-ai-review").hidden=!currentReportSuggestion();
+  $("report-ai-connect").hidden=reportAi.availability!=="owner";
+  $("report-ai-recheck").hidden=!reportAiCanRecheck();
+  $("save-report").disabled=$("copy-report").disabled=!hasText;
+  for(const button of document.querySelectorAll("[data-report-ai]")) button.disabled=!reportActionsEnabled();
+}
+function previewReportSuggestion() {
+  const result=currentReportSuggestion();
+  if(!result) return;
+  const {job,text}=result;
+  const hasSelection=job.range[0]>0||job.range[1]<job.snapshot.length;
+  modal("AI "+reportActions[job.payload.action]+"对比",'<form id="report-ai-preview" class="collab-form">'+
+    '<div class="report-ai-compare">'+field("原文",'<textarea rows="10" readonly>'+esc(job.payload.text)+'</textarea>')+
+    field("AI 建议（可编辑）",'<textarea id="report-ai-output" rows="10" required>'+esc(text)+'</textarea>')+'</div>'+
+    '<p class="tool-empty" id="report-ai-apply-status" role="status"></p>'+
+    '<div class="modal-foot"><button class="secondary" type="button" id="report-ai-cancel">关闭对比</button>'+
+    '<button class="primary">'+(hasSelection?"应用并替换选中段落":"应用并更新正文")+'</button></div></form>');
+  $("report-ai-cancel").onclick=()=>dialog.close();
+  $("report-ai-preview").onsubmit=event=>{
+    event.preventDefault();
+    if(!currentReportJob(job)) {
+      $("report-ai-apply-status").textContent="报告或校对素材已变化，请重新生成建议。";
+      return;
+    }
+    const output=$("report-ai-output").value.trim();
+    if(!output) {
+      $("report-ai-apply-status").textContent="请输入要应用的正文。";
+      return;
+    }
+    const [start,end]=job.range;
+    reportState.text=job.snapshot.slice(0,start)+output+job.snapshot.slice(end);
+    reportAi.suggestion=null;
+    reportAi.status="已应用 AI "+reportActions[job.payload.action]+(hasSelection?" · 已替换选中段落":" · 已更新正文");
+    storeReportDraft();
+    dialog.close();
+    if(view==="reports") {
+      renderPanel();
+      const editor=$("report-text");
+      editor?.focus();
+      if(hasSelection) editor?.setSelectionRange?.(start,start+output.length);
+    }
+  };
+}
+function connectReportOwner() {
+  modal("连接工作台",'<form class="collab-form" id="report-ai-login">'+
+    field("所有者口令",'<input name="key" type="password" required autocomplete="current-password">',true)+
+    '<p class="tool-empty" id="report-ai-login-status" role="status"></p>'+
+    '<button class="primary">连接工作台</button></form>');
+  $("report-ai-login").onsubmit=async event=>{
+    event.preventDefault();
+    const form=event.currentTarget,button=event.submitter;
+    button.disabled=true;
+    try {
+      await collabApi("owner/login",{key:form.elements.key.value});
+      if(!form.isConnected||!dialog.open) return;
+      dialog.close();
+      await checkReportAi();
+    } catch(error) {
+      if(form.isConnected) $("report-ai-login-status").textContent=error.message;
+    } finally {button.disabled=false;}
+  };
+}
+const reportModelFields=[
+  ["im","消息转任务 · AI 补判"],["project","项目归类"],["daily","日报写作"],["weekly","周报写作"],["hearing","听记提炼（手动触发）"]
+];
+const modelSettingsPath="reports/ai/settings?schema=2";
+const modelFormats={openai:"OpenAI 兼容",anthropic:"Anthropic 原生"};
+const anthropicDefaultUrl="https://api.anthropic.com/v1";
+const modelRouteValue=route=>route?JSON.stringify([route.providerId,route.model]):"";
+function reportModelRoutingHtml(draft) {
+  const group=draft.providers.filter(p=>p.models.length);
+  const select=(label,id,route,empty,note)=>{
+    const value=modelRouteValue(route);
+    const exists=group.some(p=>p.id===route?.providerId&&p.models.includes(route.model));
+    const invalid=value&&!exists?options([[value,"原模型不可用，请重新选择"]],value):"";
+    const catalog=group.map(p=>'<optgroup label="'+esc(p.name||"未命名接口")+'">'+options(p.models.map(model=>[
+      modelRouteValue({providerId:p.id,model}),model
+    ]),value)+'</optgroup>').join("");
+    return '<div class="model-route-row"><div class="model-route-copy"><strong>'+esc(label)+'</strong><small>'+esc(note)+'</small></div>'+
+      '<select data-model-route="'+id+'" aria-label="'+esc(label)+'">'+options([["",empty]],value)+invalid+catalog+'</select></div>';
+  };
+  const inherited=group.find(p=>p.id===draft.defaultRoute?.providerId&&p.models.includes(draft.defaultRoute.model));
+  const defaultName=inherited?inherited.name+" · "+draft.defaultRoute.model:"未设置默认模型";
+  const status=(route)=>group.find(p=>p.id===route?.providerId&&p.models.includes(route.model));
+  return '<section class="model-settings-card model-default-card"><h4>默认模型</h4>'+
+    select("系统默认","default",draft.defaultRoute,"不使用默认模型",defaultName)+'</section>'+
+    '<section class="model-settings-card"><h4>按功能分配</h4>'+
+    '<div class="model-routing-grid">'+reportModelFields.map(([id,label])=>{
+      const route=draft.routes[id],p=status(route);
+      const note=p?p.name+" · "+route.model:route?"请重新选择模型":id==="hearing"?"在本机提炼，不调用接口":
+        inherited?"继承 "+defaultName:"未启用";
+      return select(label,id,route,id==="hearing"?"仅本机提炼":"沿用默认",note);
+    }).join("")+'</div><p class="report-model-note">专用接口不可用时，不会切换到其他接口。</p></section>';
+}
+async function openReportModelSettings(backToSettings) {
+  const show=body=>{
+    settingsSubpage("AI 模型设置",body);
+    $("report-model-back").onclick=backToSettings;
+  };
+  const back='<button type="button" class="secondary" id="report-model-back">返回个人设置</button>';
+  if(!isPersonalHearing()) return show('<p>当前工作台的 AI 模型由管理员配置。</p><div class="modal-foot">'+back+'</div>');
+  show('<p id="report-model-loading" role="status">正在读取本机模型配置…</p><div class="modal-foot">'+back+'</div>');
+  const loading=$("report-model-loading");
+  let saved;
+  try {
+    saved=await collabApi(modelSettingsPath,undefined,5000);
+    if(!Array.isArray(saved?.providers)) throw Error("请重启牛马罗盘服务，再打开新版模型设置。");
+  } catch(error) {
+    if(loading.isConnected) loading.textContent=error.message;
+    return;
+  }
+  if(!loading.isConnected||!dialog.open) return;
+  const draftFrom=value=>({providers:value.providers.map(p=>({...p,format:p.format??"openai",modelText:p.models.join("\n"),apiKey:""})),
+    defaultRoute:value.defaultRoute,routes:{...value.routes}});
+  let draft=draftFrom(saved);
+  let viewTab="providers",selected=draft.providers[0]?.id??"",dirty=false,busy=false,removing=false,line="";
+  let testModel="",tone="",saveMessage="";
+  const verified=new Map();
+  const readModels=text=>[...new Set(text.split(/\r?\n/).map(v=>v.trim()).filter(Boolean))];
+  const valueOf=p=>{const {modelText,hasKey,...value}=p;return value;};
+  const isLoopbackUrl=url=>{
+    try {return ["127.0.0.1","localhost","[::1]"].includes(new URL(url.trim()).hostname);}
+    catch {return false;}
+  };
+  const testOptionsFor=p=>options(p.models.map(m=>[m,m]),p.models.includes(testModel)?testModel:p.models[0]);
+  const providerPanel=()=>{
+    const current=draft.providers.find(p=>p.id===selected);
+    const add='<button type="button" class="secondary" id="model-provider-add">'+icon("plus")+'新增接口</button>';
+    if(!current) return '<section class="model-settings-card model-empty"><h4>还没有模型接口</h4>'+
+      '<p class="report-model-note">添加公司网关、云端服务或本机模型，然后为需要的功能选模型。</p>'+add+'</section>';
+    const cards=draft.providers.map(p=>{
+      const isDefault=draft.defaultRoute?.providerId===p.id;
+      const count=p.models.length;
+      const meta=verified.has(p.id)?"测试通过":p.hasKey||p.noKey?count+" 个模型":"待配置";
+      return '<button type="button" class="model-provider-pick"'+attr("data-model-provider",p.id)+
+        ' aria-pressed="'+(p.id===selected)+'"><strong>'+esc(p.name||"未命名接口")+'</strong><small>'+esc(modelFormats[p.format]+" · "+meta)+
+        (isDefault?' <span>默认</span>':'')+'</small></button>';
+    }).join("");
+    const testOptions=testOptionsFor(current);
+    const old=saved.providers.find(p=>p.id===current.id);
+    const canKeep=current.hasKey&&(old?.format??"openai")===current.format&&
+      old?.baseUrl.replace(/\/+$/,"")===current.baseUrl.trim().replace(/\/+$/,"");
+    return '<section class="model-provider-index"><div class="model-index-head"><h4>已添加接口 <small>'+draft.providers.length+'</small></h4>'+add+'</div>'+
+      '<div class="model-provider-cards" aria-label="选择接口">'+cards+'</div></section>'+
+      '<section class="model-settings-card"><h4>接口信息</h4><div class="fields model-provider-fields">'+
+      field("接口名称",'<input id="model-provider-name" maxlength="60" placeholder="例如：本机模型"'+attr("value",current.name)+'>')+
+      field("接口协议",'<select id="model-provider-format">'+options(Object.entries(modelFormats),current.format)+'</select>')+
+      field("接口地址",'<input id="model-provider-url" type="url" maxlength="2048" autocomplete="off" spellcheck="false"'+
+      attr("placeholder",current.format==="anthropic"?anthropicDefaultUrl:"https://服务商地址/v1")+attr("value",current.baseUrl)+'>',true)+
+      field("API Key",'<input id="model-provider-key" type="password" autocomplete="off" maxlength="4096"'+attr("value",current.apiKey)+
+      (current.noKey?' disabled placeholder="本机免密"':canKeep?' placeholder="已保存，留空沿用"':' placeholder="粘贴该地址的密钥"')+'>',true)+
+      '<label class="toggle-field model-no-key" id="model-no-key-wrap"'+(isLoopbackUrl(current.baseUrl)||current.noKey?"":" hidden")+
+      '><input type="checkbox" id="model-provider-nokey"'+(current.noKey?' checked':'')+'> 本机接口免填密钥</label>'+
+      field("模型 ID（每行一个）",'<textarea id="model-provider-models" rows="3" maxlength="5000" placeholder="粘贴服务商给出的模型 ID，可一次粘贴多行" spellcheck="false">'+esc(current.modelText)+'</textarea>',true)+'</div>'+
+      '<div class="model-card-controls model-card-actions">'+field("测试或设为默认",'<select id="model-test-target"'+(testOptions?"":" disabled")+'>'+testOptions+'</select>')+
+      '<button class="secondary" type="button" id="model-test"'+(testOptions?"":" disabled")+'>测试连接</button>'+
+      '<button class="secondary" type="button" id="model-make-default"'+(testOptions?"":" disabled")+'>设为默认</button></div>'+
+      feedback()+'<p class="report-model-note">测试只发送固定短句，不发送业务内容。</p>'+
+      '<div class="model-card-remove"><button class="text-button danger" type="button" id="model-provider-remove">'+(removing?"确认移除此接口":"移除接口")+'</button>'+
+      (removing?'<button type="button" class="text-button" id="model-cancel-remove">取消</button>':'')+'</div></section>';
+  };
+  const feedback=()=>'<p id="report-model-result" role="status"'+attr("data-tone",tone)+'>'+esc(line)+'</p>';
+  function renderModel({focusTab=false}={}) {
+    const host=activeSettingsSubview();
+    const pane=host?$("personal-settings-body"):null;
+    const top=focusTab?0:pane?.scrollTop??0;
+    show('<div id="model-settings-editor">'+
+      (saved.readError?'<p class="report-model-note">旧配置读取失败，未启用模型。恢复本机配置文件后可继续设置。</p>':'')+
+      '<div class="model-settings-tabs" aria-label="模型设置分类">'+[["providers","接口管理"],["routing","功能分配"]]
+        .map(([id,label])=>'<button type="button" class="secondary" data-model-tab="'+id+'" aria-pressed="'+(id===viewTab)+'">'+label+'</button>').join("")+'</div>'+
+      (viewTab==="providers"?providerPanel()+(draft.providers.length?"":feedback()):reportModelRoutingHtml(draft)+feedback())+
+      '<div class="model-footer-fallback">'+back+'<div id="model-footer-actions" class="model-footer-actions">'+
+      '<small id="model-dirty" role="status">'+esc(saveMessage||(dirty?"有未保存的修改":""))+'</small>'+
+      '<button type="button" class="primary" id="model-settings-save"'+(dirty?"":" hidden disabled")+'>保存设置</button></div></div></div>');
+    const root=$("model-settings-editor");
+    const actions=$("model-footer-actions"), save=$("model-settings-save");
+    const close=$("personal-settings-cancel");
+    if(host&&close) {
+      close.before(actions);
+      host.addEventListener("settings-subview-leave",()=>actions.remove(),{once:true});
+    }
+    if(pane) pane.scrollTop=top;
+    if(focusTab) root.querySelector('[aria-pressed="true"]').focus({preventScroll:true});
+    const status=$("report-model-result"), label=$("model-dirty");
+    const say=(text,type="")=>{line=text;tone=type;status.textContent=text;status.dataset.tone=type;};
+    const savedFeedback=text=>{saveMessage=text;label.textContent=text|| (dirty?"有未保存的修改":"");};
+    const current=()=>draft.providers.find(p=>p.id===selected);
+    const touch=()=>{
+      dirty=true;say("");
+      savedFeedback("");
+      save.hidden=false;
+      save.disabled=false;
+    };
+    const refreshTest=()=>{
+      const p=current(),target=$("model-test-target");
+      if(!p||!target) return;
+      target.innerHTML=testOptionsFor(p);
+      target.disabled=$("model-test").disabled=$("model-make-default").disabled=!p.models.length;
+    };
+    const inUse=id=>draft.defaultRoute?.providerId===id||Object.values(draft.routes).some(r=>r?.providerId===id);
+    root.oninput=event=>{
+      const node=event.target,p=current();
+      if(!p||busy) return;
+      if(node.id==="model-provider-name") p.name=node.value;
+      else if(node.id==="model-provider-url") {
+        p.baseUrl=node.value;
+        const local=isLoopbackUrl(p.baseUrl), box=$("model-provider-nokey"),key=$("model-provider-key");
+        $("model-no-key-wrap").hidden=!local;
+        if(!local&&p.noKey) {p.noKey=false;box.checked=false;key.disabled=false;}
+        const original=saved.providers.find(item=>item.id===p.id);
+        key.placeholder=p.noKey?"本机免密":p.hasKey&&(original?.format??"openai")===p.format&&(original?.baseUrl??"").replace(/\/+$/,"")===p.baseUrl.trim().replace(/\/+$/,"")
+          ?"已保存，留空沿用":"粘贴该地址的密钥";
+      }
+      else if(node.id==="model-provider-key") p.apiKey=node.value;
+      else if(node.id==="model-provider-models") {p.modelText=node.value;p.models=readModels(node.value);refreshTest();}
+      else return;
+      verified.delete(p.id);touch();
+    };
+    root.onchange=event=>{
+      const node=event.target,p=current();
+      if(node.id==="model-provider-format"&&p) {
+        p.format=node.value;p.apiKey="";
+        if(p.format==="anthropic"&&!p.baseUrl.trim()) p.baseUrl=anthropicDefaultUrl;
+        else if(p.format==="openai"&&p.baseUrl===anthropicDefaultUrl) p.baseUrl="";
+        verified.delete(p.id);touch();renderModel();$("model-provider-format").focus({preventScroll:true});return;
+      }
+      if(node.id==="model-provider-nokey"&&p) {
+        p.noKey=node.checked;
+        if(p.noKey) p.apiKey="";
+        const key=$("model-provider-key");key.disabled=p.noKey;key.value=p.apiKey;
+        key.placeholder=p.noKey?"本机免密":p.hasKey?"已保存；原地址留空可沿用":"填写此接口对应的密钥";
+        verified.delete(p.id);touch();
+      }
+      if(node.id==="model-test-target") testModel=node.value;
+      if(node.dataset.modelRoute) {
+        const [providerId,model]=node.value?JSON.parse(node.value):[];
+        const route=providerId?{providerId,model}:null;
+        if(node.dataset.modelRoute==="default") {draft.defaultRoute=route;touch();renderModel();return;}
+        if(route) draft.routes[node.dataset.modelRoute]=route;
+        else delete draft.routes[node.dataset.modelRoute];
+        touch();renderModel();$("model-settings-editor").querySelector('[data-model-route="'+node.dataset.modelRoute+'"]')?.focus();
+      }
+    };
+    root.onclick=async event=>{
+      const button=event.target.closest("button");
+      if(!button||busy) return;
+      if(button.dataset.modelTab) {
+        viewTab=button.dataset.modelTab;removing=false;line="";renderModel({focusTab:true});return;
+      }
+      if(button.dataset.modelProvider) {
+        selected=button.dataset.modelProvider;removing=false;testModel="";line="";renderModel();
+        $("model-settings-editor").querySelector('[data-model-provider][aria-pressed="true"]')?.focus();
+        return;
+      }
+      if(button.id==="model-cancel-remove"){removing=false;renderModel();return;}
+      if(button.id==="model-provider-add") {
+        if(draft.providers.length>=12) return say("最多保留 12 个接口。");
+        selected=uid();testModel="";removing=false;
+        draft.providers.push({id:selected,name:"",format:"openai",baseUrl:"",models:[],modelText:"",apiKey:"",noKey:false,hasKey:false});
+        touch();renderModel();$("model-provider-name").focus();return;
+      }
+      if(button.id==="model-provider-remove") {
+        if(inUse(selected)) return say("此接口仍在使用。请先在「功能分配」改选默认或专用模型。");
+        if(!removing) {removing=true;renderModel();return;}
+        draft.providers=draft.providers.filter(p=>p.id!==selected);
+        selected=draft.providers[0]?.id??"";testModel="";removing=false;touch();renderModel();return;
+      }
+      if(button.id==="model-make-default") {
+        const p=current(),model=$("model-test-target").value;
+        if(!p||!model) return;
+        draft.defaultRoute={providerId:p.id,model};
+        touch();line="已选为默认模型，保存后生效。";tone="ok";renderModel();return;
+      }
+      if(button.id==="model-test") {
+        const model=$("model-test-target").value,p=current();
+        if(!p||!model) return;
+        if(!p.name.trim()||!p.baseUrl.trim()) return say("先填写接口名称和地址。","error");
+        busy=true;
+        const controls=[...root.querySelectorAll("button,input,select,textarea")].filter(n=>!n.disabled);
+        controls.forEach(n=>{n.disabled=true;});
+        say("正在测试连接…");
+        let rerender=false;
+        try {
+          await collabApi("reports/ai/settings/test",{providerId:p.id,model,draft:valueOf(p)},16000);
+          if(root.isConnected) {
+            verified.set(p.id,model);line="连接成功："+p.name+" · "+model;tone="ok";rerender=true;
+          }
+        } catch(e) {if(root.isConnected) say(e.message,"error");}
+        finally {busy=false;controls.forEach(n=>{n.disabled=false;});if(rerender)renderModel();}
+        return;
+      }
+      if(button.id==="model-settings-save") {
+        let invalid=draft.providers.find(p=>!p.name.trim()||!p.baseUrl.trim()||!p.models.length);
+        if(invalid) {selected=invalid.id;viewTab="providers";line="请填写接口名称、地址和至少一个模型。";tone="error";saveMessage=line;renderModel({focusTab:true});$("model-provider-name").focus();return;}
+        const hasRoute=r=>!r||draft.providers.some(p=>p.id===r.providerId&&p.models.includes(r.model));
+        if(!hasRoute(draft.defaultRoute)||Object.values(draft.routes).some(r=>!hasRoute(r))) {
+          viewTab="routing";line="有模型已移除，请先重新分配。";tone="error";saveMessage=line;renderModel({focusTab:true});return;
+        }
+        const payload={...draft,providers:draft.providers.map(valueOf)};
+        busy=true;button.disabled=true;
+        const controls=[...root.querySelectorAll("input,select,textarea")].filter(n=>!n.disabled);
+        controls.forEach(n=>{n.disabled=true;});
+        say("");savedFeedback("正在保存…");
+        try {
+          saved=await collabApi(modelSettingsPath,payload,7000);
+          if(!Array.isArray(saved?.providers)) throw Error("请重启服务以使用新版模型设置。");
+          await reportAiStatusRequest;
+          void checkReportAi();
+          if(root.isConnected) {
+            draft=draftFrom(saved);dirty=false;line="";tone="";saveMessage="设置已保存";renderModel();
+          }
+        } catch(e) {if(root.isConnected){say(e.message,"error");savedFeedback(e.message);}}
+        finally {busy=false;button.disabled=false;controls.forEach(n=>{n.disabled=false;});}
+      }
+    };
+    if(!root.contains(save)) save.onclick=root.onclick;
+  }
+  renderModel();
+}
+async function requestReportAi(job) {
+  if(reportAi.busy) return;
+  reportAi.busy=true;
+  reportAi.suggestion=null;
+  const action=reportActions[job.payload.action];
+  const pending="正在生成 AI "+action+"建议…";
+  reportAi.status=pending;
+  refreshReportWriting();
+  const wasHere=()=>view==="reports"&&reportState.phase==="write"&&currentReportJob(job);
+  try {
+    const {text}=await collabApi("reports/ai",job.payload,95000);
+    if(typeof text!=="string"||!text.trim()) throw Error("模型未返回可用正文");
+    if(!currentReportJob(job)) return;
+    if(text.trim().replaceAll("\r\n","\n")===job.payload.text.trim().replaceAll("\r\n","\n")) {
+      reportAi.status="模型返回的"+action+"结果与原文相同。可选中一段后重试。";
+      return;
+    }
+    reportAi.suggestion={job,text};
+    reportAi.status="AI "+action+"建议已生成，可查看对比并应用。";
+    if(wasHere()&&!dialog.open) previewReportSuggestion();
+  } catch(error) {
+    if(!currentReportJob(job)) return;
+    if([401,404,503].includes(error.status)) {
+      reportAi.availability=reportAiAccessError(error);
+      reportAi.status="";
+    } else reportAi.status=error.name==="TimeoutError"?"模型响应超时，请稍后重试。":error.message;
+  } finally {
+    reportAi.busy=false;
+    if(reportAi.status===pending&&!currentReportJob(job)) reportAi.status="";
+    refreshReportWriting();
+  }
+}
+function selectReportPeriod(type,day,focus) {
+  if(!reportDayValid(day)||!Object.hasOwn(reportNames,type)) return;
+  if(reportKey(type,day)!==reportKey(reportState.type,reportState.day)) weeklyUpdateNotice="";
+  if(reportKey(type,day)!==reportKey(reportState.type,reportState.day)) {
+    reportReviewGroup="";
+    reportReviewPage=0;
+  }
+  Object.assign(reportState,reportDraftFor(type,day));
+  reportAi.suggestion=null;
+  reportAi.status="";
+  storeReportDraft();
+  renderPanel();
+  $(focus)?.focus();
+  openReportWorkspace();
+}
+document.addEventListener("change",event=>{
+  if(view==="reports"&&event.target.id==="report-day") selectReportPeriod(reportState.type,event.target.value,"report-day");
+});
+document.addEventListener("input",event=>{
+  if(event.target.id!=="report-text") return;
+  reportState.text=event.target.value;
+  reportAi.suggestion=null;
+  if(!reportAi.busy) reportAi.status="";
+  storeReportDraft();
+  refreshReportWriting();
+});
+document.addEventListener("click",async event=>{
+  const button=event.target.closest("button");
+  if(button?.id==="weekly-update") return updateReportData();
+  if(view!=="reports"||!button) return;
+  if(button.dataset.reportType) return selectReportPeriod(button.dataset.reportType,reportState.day,button.id);
+  if(button.id==="report-review-step") setReportPhase("review");
+  if(button.id==="report-write-step") setReportPhase("write");
+  if(button.id==="report-add") openReportEdit();
+  if(button.dataset.reportEdit) openReportEdit(button.dataset.reportEdit);
+  if(button.dataset.reportGroup) {
+    reportReviewGroup=button.dataset.reportGroup;
+    reportReviewPage=0;
+    renderPanel();
+    $(button.id)?.focus();
+    return;
+  }
+  if(button.dataset.reportPage!==undefined) {
+    reportReviewPage=Number(button.dataset.reportPage);
+    renderPanel();
+    $("report-category-title").focus();
+    return;
+  }
+  if(button.id==="report-confirm") {
+    const key=reportKey(reportState.type,reportState.day);
+    await syncReportHearingTasks();
+    if(view!=="reports"||reportState.phase!=="review"||key!==reportKey(reportState.type,reportState.day)) return;
+    const review=reviewReport();
+    if(reportState.reviewed===review.body) return setReportPhase("write");
+    if(!review.body) return confirmReport(review,true);
+    if(reportState.text.trim()&&reportState.text!==reportState.reviewed) {
+      modal("更新报告素材",'<p class="report-original">正文已有编辑内容。请选择如何处理现有正文。</p>'+
+        '<div class="modal-foot report-rebuild-actions"><button class="secondary" type="button" id="report-rebuild-cancel">取消</button>'+
+        '<button class="secondary" type="button" id="report-rebuild">按汇总重建正文</button>'+
+        '<button class="primary" type="button" id="report-keep-text">保留正文</button></div>');
+      $("report-rebuild-cancel").onclick=()=>dialog.close();
+      $("report-rebuild").onclick=()=>{dialog.close();confirmReport(reviewReport());};
+      $("report-keep-text").onclick=()=>{dialog.close();confirmReport(reviewReport(),true);};
+    } else confirmReport(review);
+  }
+  if(button.id==="save-report"&&reportState.text.trim()&&storeReportDraft()) toast("已保存报告");
+  if(button.id==="copy-report"&&reportState.text.trim()) {
+    const plain=reportState.text.replace(/^#{1,6}\s+/gm,"");
+    try {
+      await navigator.clipboard.writeText(plain);
+      toast("已复制报告正文");
+    } catch {
+      modal("复制正文",field("报告正文",'<textarea id="report-copy" readonly rows="10">'+esc(plain)+'</textarea>',true));
+      $("report-copy").select();
+    }
+  }
+  if(button.id==="report-ai-connect"&&reportAi.availability==="owner"&&!isPersonalHearing()) connectReportOwner();
+  if(button.id==="report-ai-recheck"&&reportAiCanRecheck()) void checkReportAi();
+  if(button.id==="report-ai-review") previewReportSuggestion();
+  const action=button.dataset.reportAi;
+  if(action&&Object.hasOwn(reportActions,action)&&reportActionsEnabled()) {
+    const job=makeReportJob(action,$("report-text"),reportState);
+    if(job.payload.text.trim()) void requestReportAi(job);
+  }
+});
+restoreReportDraft();
+toolsNav.push(["reports","日报 / 周报","note"]);
+panels.reports=reportsPanel;
+render();
+
+
+document.addEventListener("DOMContentLoaded",()=>{
+  if(document.body?.dataset?.niumaDesktop!=="true") return;
+  const url=new URL(globalThis.location.href);
+  if(url.searchParams.get("settings")!=="ai") return;
+  url.searchParams.delete("settings");
+  history.replaceState(history.state,"",url);
+  settings(data.settings,"ai");
+},{once:true});

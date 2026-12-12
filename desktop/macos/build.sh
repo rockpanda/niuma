@@ -1,0 +1,65 @@
+#!/bin/bash
+set -euo pipefail
+
+if [[ $# != 2 ]]; then
+    echo '用法：build.sh 输出目录 Node.js运行时目录（包含 bin/node 和 LICENSE）' >&2
+    exit 2
+fi
+
+project="$(cd "$(dirname "$0")/../.." && pwd)"
+desktop="$project/desktop/macos"
+output="$1"
+runtime="$2"
+if [[ ! -x "$runtime/bin/node" || ! -f "$runtime/LICENSE" ]]; then
+    echo '运行时目录缺少 bin/node 或 LICENSE' >&2
+    exit 2
+fi
+if [[ "$("$runtime/bin/node" -p 'Number(process.versions.node.split(".")[0]) >= 20')" != true ]]; then
+    echo '需要 Node.js 20 或以上的 macOS 运行时' >&2
+    exit 2
+fi
+
+read -r -a architectures <<< "$(/usr/bin/lipo -archs "$runtime/bin/node")"
+case "${#architectures[@]}:${architectures[0]}" in
+    2:*) variant=Universal ;;
+    1:x86_64) variant=Intel ;;
+    1:arm64) variant=AppleSilicon ;;
+    *) echo '运行时采用未支持的 macOS 架构' >&2; exit 2 ;;
+esac
+arch_flags=()
+for arch in "${architectures[@]}"; do arch_flags+=(-arch "$arch"); done
+
+stage="$(mktemp -d)"
+trap 'rm -rf "$stage"' EXIT
+mkdir -p "$output"
+distribution="$stage/distribution"
+app="$distribution/牛马罗盘.app"
+bundle="$app/Contents"
+workbench="$bundle/Resources/workbench"
+mkdir -p "$bundle/MacOS" "$bundle/Helpers" "$workbench"
+install -m 644 "$desktop/Info.plist" "$bundle/Info.plist"
+install -m 755 "$runtime/bin/node" "$bundle/Helpers/node"
+install -m 644 "$runtime/LICENSE" "$bundle/Resources/Node-LICENSE.txt"
+install -m 644 "$project/server.mjs" "$project/private-sync.mjs" "$project/integrations.mjs" "$project/im-intake.mjs" "$project/weixin.mjs" "$project/wechat-reminders.mjs" "$project/archive-search.mjs" "$desktop/desktop-entry.mjs" "$workbench"
+mkdir -p "$workbench/vendor/QRCode"
+install -m 644 "$project"/vendor/QRCode/* "$workbench/vendor/QRCode"
+mkdir "$workbench/dist"
+install -m 644 "$project"/dist/* "$workbench/dist"
+install -m 644 "$desktop/使用说明.txt" "$distribution/使用说明.txt"
+
+/usr/bin/clang "${arch_flags[@]}" -mmacosx-version-min=13.5 -fobjc-arc -Wall \
+    -framework AppKit -framework Security "$desktop/Launcher.m" -o "$bundle/MacOS/NiumaCompass"
+/usr/bin/swift "$desktop/AppIcon.swift" "$stage/AppIcon.iconset"
+/usr/bin/iconutil -c icns "$stage/AppIcon.iconset" -o "$bundle/Resources/AppIcon.icns"
+/usr/bin/plutil -lint "$bundle/Info.plist"
+/usr/bin/codesign --force --sign - "$bundle/Helpers/node"
+/usr/bin/codesign --force --sign - "$app"
+/usr/bin/codesign --verify --deep --strict "$app"
+/usr/bin/env -i PATH=/usr/bin:/bin "$bundle/MacOS/NiumaCompass" --self-test
+
+archive="$stage/desktop.zip"
+/usr/bin/ditto -c -k --sequesterRsrc "$distribution" "$archive"
+version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$bundle/Info.plist")"
+destination="$output/Niuma-Compass-$version-macOS-$variant.zip"
+mv "$archive" "$destination"
+printf '%s\n' "$destination"

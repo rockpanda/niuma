@@ -1,0 +1,56 @@
+name: niuma-collab
+
+services:
+  collab:
+    build: .
+    environment:
+      NIUMA_ORIGIN: "https://${NIUMA_DOMAIN:?请先运行 setup-https.sh}"
+      NIUMA_OWNER_KEY: "${NIUMA_OWNER_KEY:?请先运行 setup-https.sh}"
+      NIUMA_BIND: "0.0.0.0"
+      NIUMA_PORT: "4177"
+      NIUMA_DATA_DIR: /var/lib/niuma
+      NIUMA_HEARING_TOKEN: "${NIUMA_HEARING_TOKEN:-}"
+      NIUMA_AI_API_KEY: "${NIUMA_AI_API_KEY:-}"
+      NIUMA_AI_MODEL: "${NIUMA_AI_MODEL:-}"
+      NIUMA_AI_BASE_URL: "${NIUMA_AI_BASE_URL:-}"
+      NIUMA_FEISHU_APP_ID: "${NIUMA_FEISHU_APP_ID:-}"
+      NIUMA_FEISHU_APP_SECRET: "${NIUMA_FEISHU_APP_SECRET:-}"
+      NIUMA_FEISHU_VERIFICATION_TOKEN: "${NIUMA_FEISHU_VERIFICATION_TOKEN:-}"
+      NIUMA_FEISHU_ENCRYPT_KEY: "${NIUMA_FEISHU_ENCRYPT_KEY:-}"
+      NIUMA_DING_CLIENT_ID: "${NIUMA_DING_CLIENT_ID:-}"
+      NIUMA_DING_CLIENT_SECRET: "${NIUMA_DING_CLIENT_SECRET:-}"
+      NIUMA_DING_CORP_ID: "${NIUMA_DING_CORP_ID:-}"
+      NIUMA_DING_OWNER_USER_ID: "${NIUMA_DING_OWNER_USER_ID:-}"
+    volumes:
+      - collab-data:/var/lib/niuma
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4177/', {signal:AbortSignal.timeout(2000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 10s
+      timeout: 3s
+      retries: 6
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      NIUMA_DOMAIN: "${NIUMA_DOMAIN:?请先运行 setup-https.sh}"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      collab:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  collab-data:
+  caddy-data:
+  caddy-config:
