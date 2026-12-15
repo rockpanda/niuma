@@ -54,10 +54,11 @@ function reportDraftFor(type,day,workspace=data) {
     extras:Array.isArray(draft?.extras)?draft.extras:[],
     reviewedExtras:Array.isArray(draft?.reviewedExtras)?draft.reviewedExtras:[]};
 }
-function restoreReportDraft() {
+function restoreReportDraft(useCurrent=false) {
   const selection=data.reportSelection;
   const type=selection?.type==="week"?"week":"day";
-  const day=reportDayValid(selection?.day)?selection.day:currentDay();
+  const day=!useCurrent&&reportDayValid(selection?.day)?selection.day:currentDay();
+  if(useCurrent&&reportState.type&&reportKey(type,day)!==reportKey(reportState.type,reportState.day)) weeklyUpdateNotice="";
   Object.assign(reportState,reportDraftFor(type,day));
   reportReviewGroup="";
   reportReviewPage=0;
@@ -562,16 +563,18 @@ function reportsPanel() {
   const {start,end}=reportPeriod(type,day);
   const review=reviewReport();
   const writing=reportState.phase==="write";
+  const isCurrent=reportKey(type,day)===reportKey(type,currentDay());
   return '<div class="reports-workspace">'+pageHeading("日报 / 周报")+' <div class="report-period-bar">'+
-    '<div class="report-period-fields"><div class="report-period-field"><span>报告类型</span>'+
+    '<div class="report-period-fields">'+
     '<div class="control-segment report-type-switch" role="group" aria-label="报告类型">'+Object.entries(reportNames).map(([id,label])=>
       '<button type="button"'+attr("id","report-type-"+id)+attr("data-report-type",id)+
-      attr("aria-pressed",String(id===type))+'>'+label+'</button>').join("")+'</div></div>'+
-    '<div class="report-period-field"><span>'+(type==="week"?"周内日期":"报告日期")+'</span>'+
+      attr("aria-pressed",String(id===type))+'>'+label+'</button>').join("")+'</div>'+
+    '<div class="report-period-field">'+
     '<input type="date" id="report-day" aria-label="报告日期" required'+
     attr("value",day)+attr("min",calendarMin)+attr("max","9999-12-24")+
-    (type==="week"?attr("data-range-start",start)+attr("data-range-end",end)+' data-today-label="本周"':"")+'></div>'+
-    '<p class="report-period-range"><span>统计周期</span><strong>'+reportDateText(start)+(end===start?"":' 至 '+reportDateText(end))+'</strong></p></div>'+
+    (type==="week"?attr("data-range-start",start)+attr("data-range-end",end)+' data-today-label="本周"':"")+'>'+
+    (!isCurrent?'<button type="button" class="secondary" id="report-period-current">回到'+(type==="week"?"本周":"今天")+'</button>':"")+'</div>'+
+    (type==="week"?'<p class="report-period-range" aria-label="统计周期"><strong>'+reportDateText(start)+' 至 '+reportDateText(end)+'</strong></p>':"")+'</div>'+
     '<small id="report-hearing-summary" role="status">'+esc(reportHearingSyncNotice)+'</small>'+
     (weeklyUpdateNotice?
       '<p class="weekly-update-note" role="status">'+esc(weeklyUpdateNotice)+'</p>':"")+'</div>'+
@@ -1105,7 +1108,8 @@ document.addEventListener("click",async event=>{
   const button=event.target.closest("button");
   if(button?.id==="weekly-update") return updateReportData();
   if(view!=="reports"||!button) return;
-  if(button.dataset.reportType) return selectReportPeriod(button.dataset.reportType,reportState.day,button.id);
+  if(button.dataset.reportType&&button.dataset.reportType!==reportState.type) return selectReportPeriod(button.dataset.reportType,currentDay(),button.id);
+  if(button.id==="report-period-current") return selectReportPeriod(reportState.type,currentDay(),"report-day");
   if(button.id==="report-review-step") setReportPhase("review");
   if(button.id==="report-write-step") setReportPhase("write");
   if(button.id==="report-week-generate") return openReportGeneration();
@@ -1160,7 +1164,7 @@ document.addEventListener("click",async event=>{
     if(job.payload.text.trim()) void requestReportAi(job);
   }
 });
-restoreReportDraft();
+restoreReportDraft(true);
 toolsNav.push(["reports","日报 / 周报","note"]);
 panels.reports=reportsPanel;
 render();

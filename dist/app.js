@@ -307,6 +307,8 @@ function navigate(next) {
     globalThis.history?.replaceState(globalThis.history.state,"",pathname+search);
   }
   view=next;
+  if(changed&&next==="reports") restoreReportDraft(true);
+  if(changed&&next==="review") resetDailyReview();
   filter="any";
   collapsed.clear();
   taskGroupLimits.clear();

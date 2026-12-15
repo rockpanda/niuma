@@ -870,6 +870,7 @@ test('打开报告即可同步听记待办，日报周报沿用同一任务及�
 
 test('周报复用已校对日报补充，任务按最新状态汇总一次',()=>{
   browser({}).run(String.raw`
+    navigate("reports");
     const day="2026-11-18";
     const task={...defaultRow(),id:"hearing-example",title:"川航验收复测",date:day,created:0,list:"project",notes:"内部备注"};
     data.tasks=[task,{...defaultRow(),id:"review-task",title:"验证告警收敛",date:day,created:0,list:"project",stage:"doing"}];
@@ -884,7 +885,6 @@ test('周报复用已校对日报补充，任务按最新状态汇总一次',()=
       {id:"manual:exclude",text:"排除的补充",category:"other"}
     ];
     reportState.edits={"manual:exclude":{excluded:true},"task:review-task":{text:"复核告警收敛表现",category:"product"}};
-    navigate("reports");
     confirmReport(reviewReport());
     assert.match(reportState.text,/复核告警收敛表现/);
     assert.doesNotMatch(reportState.text,/排除的补充|内部备注/);
@@ -914,6 +914,7 @@ test('周报复用已校对日报补充，任务按最新状态汇总一次',()=
 
 test('报告汇总分页与分类只影响浏览，确认时仍使用全部纳入条目',()=>{
   browser({}).run(String.raw`
+    navigate("reports");
     data.tasks=[];
     reportState.extras=Array.from({length:11},(_,i)=>({id:"presales-"+i,text:"项目交付条目 "+(i+1)+"。",category:"presales"}));
     reportState.extras.push(
@@ -923,7 +924,6 @@ test('报告汇总分页与分类只影响浏览，确认时仍使用全部纳�
     );
     reportState.edits={"omitted-1":{excluded:true}};
     const activate=(id,dataset)=>dispatch("click",{target:{closest:selector=>selector==="button"?{id,dataset}:null}});
-    navigate("reports");
     setReportPhase("review");
     assert.match(reportsPanel(),/data-report-group="issues" aria-pressed="true"/);
     assert.match(reportsPanel(),/验收时间待确认/);
@@ -969,6 +969,7 @@ test('报告 AI 润色、重写和扩写支持预览与选段替换',async t=>{
   assert.equal(prompts.length,0);
   const {run}=browser(owner);
   run(String.raw`
+    navigate("reports");
     Object.assign(reportState,reportDraftFor("week","2026-11-22"));
     data.tasks=[
       {...defaultRow(),id:"project-task",title:"川航高可用验证",list:"project",date:"",created:0,done:true,completedDate:"2026-11-19",notes:"任务备注明细"},
@@ -976,7 +977,6 @@ test('报告 AI 润色、重写和扩写支持预览与选段替换',async t=>{
       {...defaultRow(),id:"personal-task",title:"私人事项",list:"personal",done:true,completedDate:"2026-11-19"}
     ];
     data.reviews=[{day:"2026-11-20",wins:"切换通过",issues:"告警复核待确认",next:"协调回归时间"}];
-    navigate("reports");
     assert.doesNotMatch(reportsPanel(),/AI 续写|导入飞书|IM 纪要|下载 Markdown/);
     const review=reviewReport();
     confirmReport(review);
@@ -1022,8 +1022,8 @@ test('报告模型未配置时提示配置，仍可校对、保存和复制',asy
   assert.match(reply.body.error,/NIUMA_AI_MODEL/);
   const {run}=browser(owner);
   run(String.raw`
-    reportState.extras=[{id:"manual:test",text:"测试通过",category:"presales"}];
     navigate("reports");
+    reportState.extras=[{id:"manual:test",text:"测试通过",category:"presales"}];
     confirmReport(reviewReport(),true);
     assert.match(wechatReportSnapshot("day",reportState.day).text,/测试通过/);
     $("weekly-test-generate").isConnected=true;
@@ -1057,10 +1057,10 @@ test('本机 AI 写作沿用听记工作区权限，检查模型和扩写无需�
   assert.equal(forwarded.status,403);
   const {run}=browser(guest);
   run(String.raw`
+    navigate("reports");
     document.body={dataset:{hearingPersonal:"true"}};
     data.tasks=[];
     reportState.extras=[{id:"manual:test",text:"复核交付数据",category:"presales"}];
-    navigate("reports");
     confirmReport(reviewReport());
   `);
   await run('checkReportAi()');
@@ -1232,8 +1232,8 @@ test('报告唯一更新按钮只刷新所选周期，不重分类或改写手�
     data.reportDrafts={[wk]:{phase:"write",text:"人工周报",reviewed:"原校对",edits:{},extras:[]},
       "day-2026-12-11":{phase:"write",text:"人工日报"}};
     data.reportSelection={type:"week",day:friday};
-    restoreReportDraft();
     navigate("reports");
+    selectReportPeriod("week",friday);
     assert.doesNotMatch(reportsPanel(),/id="weekly-update"/);
     setReportPhase("review");
     assert.equal((reportsPanel().match(/id="weekly-update"/g)||[]).length,1);
@@ -2435,4 +2435,58 @@ test('微信完成指令带结果，已关闭任务直接转为已完成而不�
  assert.equal(result.task.closedAt,undefined);assert.equal(result.task.completionResult,'已经完成部署');
  assert.equal(result.task.activity.filter(r=>r.message.endsWith('完成结果：已经完成部署')).length,1);
  assert.match(result.reported,/已经完成部署.*已完成/);
+});
+
+
+test('日报周报进入和切换时使用当前周期，历史稿仍可按日期打开',()=>{
+  browser({}).run(String.raw`
+    const reference=currentDay(), old=addDays(reference,-21);
+    data.reportSelection={type:"day",day:old};
+    data.reportDrafts={
+      [reportKey("day",old)]:{text:"历史日报"},
+      [reportKey("day",reference)]:{text:"今天的日报"},
+      [reportKey("week",reference)]:{text:"本周的周报"}
+    };
+    restoreReportDraft(true);
+    assert.equal(reportState.text,"今天的日报");
+    navigate("reports");
+    assert.equal(reportState.day,reference);
+    assert.doesNotMatch(reportsPanel(),/report-period-current|report-period-range/);
+    selectReportPeriod("day",old);
+    assert.equal(reportState.text,"历史日报");
+    assert.match(reportsPanel(),/回到今天/);
+    const activate=(id,dataset={})=>dispatch("click",{target:{closest:selector=>selector==="button"?{id,dataset}:null}});
+    activate("report-type-week",{reportType:"week"});
+    assert.equal(reportState.day,reference);
+    assert.equal(reportState.text,"本周的周报");
+    assert.match(reportsPanel(),/data-range-start=/);
+    selectReportPeriod("week",old);
+    assert.match(reportsPanel(),/回到本周/);
+    activate("report-period-current");
+    assert.equal(reportState.text,"本周的周报");
+    selectReportPeriod("day",old);
+    navigate("today");
+    navigate("reports");
+    assert.equal(reportState.text,"今天的日报");
+    assert.equal(data.reportDrafts[reportKey("day",old)].text,"历史日报");
+  `);
+});
+
+test('每日复盘进入时定位今天，少量完成项直显，长清单按需展开',()=>{
+  browser({}).run(String.raw`
+    const reference=currentDay(), old=addDays(reference,-1);
+    reviewDate=old;
+    reviewPane="history";
+    reviewDrafts.set(old,{wins:"保留昨天的草稿"});
+    data.tasks=Array.from({length:2},(_,i)=>({...defaultRow(),id:"review-done-"+i,title:"已完成任务 "+i,done:true,completedDate:reference}));
+    navigate("review");
+    assert.equal(reviewDate,reference);
+    assert.equal(reviewPane,"write");
+    assert.match(reviewPanel(),/data-task="review-done-0"/);
+    assert.doesNotMatch(reviewPanel(),/<details class="review-completed"/);
+    for(let i=2;i<6;i++) data.tasks.push({...defaultRow(),id:"review-done-"+i,title:"已完成任务 "+i,done:true,completedDate:reference});
+    const markup=reviewPanel();
+    assert.match(markup,/data-task="review-done-3"[\s\S]*<details class="review-completed"><summary>其余 2 项<\/summary>[\s\S]*data-task="review-done-5"/);
+    assert.equal(reviewDrafts.get(old).wins,"保留昨天的草稿");
+  `);
 });

@@ -894,6 +894,10 @@ function renderReviewHistory() {
   reviewPage=page.page;
   host.innerHTML=page.markup;
 }
+function resetDailyReview() {
+  reviewDate=currentDay();
+  reviewPane="write";
+}
 function reviewPanel() {
   const day=reviewDate;
   const saved=data.reviews.find(r=>r.day===day);
@@ -903,20 +907,25 @@ function reviewPanel() {
   const tab=(id,label,count="")=>'<button type="button" class="secondary"'+attr("id","review-pane-"+id)+
     attr("data-review-pane",id)+attr("aria-pressed",String(reviewPane===id))+attr("aria-controls","review-view-"+id)+'>'+
     icon(id==="write"?"edit":"review")+label+(count?'<small>'+count+'</small>':"")+'</button>';
-  const doneList=completed.length?'<details class="review-completed"><summary>查看已完成任务 '+completed.length+' 项</summary><div class="review-items">'+completed.map(item=>{
+  const previewLimit=4;
+  const taskRow=item=>{
     const task=data.tasks.find(task=>task.id===item.id&&!listFor(task.list)?.deletedAt);
     return task?'<button class="tile-open" type="button"'+attr("data-task",item.id)+'><strong>'+esc(item.title)+'</strong></button>':
       '<span>'+esc(item.title)+'</span>';
-  }).join("")+'</div></details>':"";
+  };
+  const list=items=>'<ul class="review-task-list">'+items.map(item=>'<li>'+taskRow(item)+'</li>').join("")+'</ul>';
+  const doneList=completed.length?list(completed.slice(0,previewLimit)):'<p class="review-task-empty">这天没有已完成的任务。</p>';
+  const remaining=completed.length>previewLimit?'<details class="review-completed"><summary>其余 '+(completed.length-previewLimit)+' 项</summary>'+list(completed.slice(previewLimit))+'</details>':"";
   return '<div class="daily-review-page">'+
     pageHeading("每日复盘","")+
     '<nav class="control-segment review-pane-switch" aria-label="复盘视图">'+tab("write","写复盘")+
     tab("history","复盘记录",data.reviews.length+data.projectReviews.length)+'</nav>'+
     '<section class="tool-tile review-editor-card" id="review-view-write" aria-label="写复盘"'+(writing?"":" hidden")+'>'+
-    '<div class="review-editor-header"><label class="tool-control">复盘日期 <input type="date" id="review-date" required min="1900-01-01" max="9999-12-31" value="'+day+'"></label>'+
+    '<div class="review-editor-header"><div class="review-editor-date"><label class="tool-control">复盘日期 <input type="date" id="review-date" required min="1900-01-01" max="9999-12-31" value="'+day+'"></label>'+
+    (day!==currentDay()?'<button type="button" class="secondary" id="review-current">回到今天</button>':"")+'</div>'+
     '<small class="review-save-state" role="status">'+(saved?"已保存":"未保存")+'</small></div>'+
     '<div class="review-editor-context"'+(saved?.snapshot?' title="统计为保存时快照"':"")+'>'+
-    '<div class="review-stats"><span>'+icon("checkcircle")+'<strong>'+completed.length+'</strong> 项完成</span></div>'+doneList+'</div>'+
+    '<h3 class="review-completed-title">'+icon("checkcircle")+'已完成任务 <strong>'+completed.length+'</strong></h3>'+doneList+remaining+'</div>'+
     '<form class="review-form review-composer" id="review-form">'+
     '<div class="review-compose-grid">'+reviewEditorFields(review)+'</div>'+
     '<div class="tool-controls review-composer-actions"><button class="primary">'+icon("check")+'保存复盘</button>'+
@@ -1158,8 +1167,12 @@ document.addEventListener("click",event=>{
     else focusMetric(key);
     return;
   }
+  if(view==="review"&&b.id==="review-current") {
+    resetDailyReview();renderPanel();$("review-date")?.focus();return;
+  }
   if(view==="review"&&["write","history"].includes(a.reviewPane)) {
-    reviewPane=a.reviewPane;
+    if(a.reviewPane==="write"&&reviewPane!=="write") resetDailyReview();
+    else reviewPane=a.reviewPane;
     renderPanel();
     $("review-pane-"+reviewPane)?.focus();
     return;
@@ -1264,6 +1277,8 @@ function tick() {
     const previous=lastClockDate;
     lastClockDate=day;
     if(reviewDate===previous) reviewDate=day;
+    if(view==="reports"&&typeof reportState!=="undefined"&&reportState.day===previous&&
+       reportKey(reportState.type,previous)!==reportKey(reportState.type,day)) restoreReportDraft(true);
     refreshToday();
   }
   if(!tick.checked || Date.now()-tick.checked>=15000) {
