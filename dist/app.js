@@ -669,9 +669,15 @@ function reconcileNewTask(t) {
   if(!matchingFilter(t)) filter="any";
   revealTaskInList(t.id);
 }
+function autoListForNewTask(task) {
+  const project=task.projectId || (typeof projectAssignmentIndex==="function"&&intakeRules.matchTaskProject(task,projectAssignmentIndex()));
+  return intakeRules.matchTaskList(task,activeLists(),{hasProject:!!project});
+}
 function taskEditor(existing,preset) {
   const t=existing??{...defaultRow(),...planner?.taskDefaults(),...preset};
   const list=listFor(t.list);
+  const automaticListOption=existing?null:"auto-"+t.id;
+  const editorListOptions=[...(automaticListOption?[[automaticListOption,"自动分配"]]:[]),...listOptions(existing?list:null)];
   const hearingSource=typeof hearingSourceForTask==="function"?hearingSourceForTask(t):null;
   if(list?.deletedAt) return toast("请先到清单管理的「已归档」恢复该清单");
   const referenceButton=existing?'<span id="task-reference-slot"></span>':"";
@@ -683,7 +689,7 @@ function taskEditor(existing,preset) {
           attr("title",hearingSource.title)+'><span>'+esc(hearingSource.title)+'</span>'+icon("right")+'</button>')+'</div>':"")+
     '<div class="task-editor-columns"><div class="task-editor-column">'+
       '<div class="fields" role="group" aria-label="任务信息">'+
-        field("所属清单",'<select name="list">'+options(listOptions(existing?list:null),t.list)+'</select>')+
+        field("所属清单",'<select name="list">'+options(editorListOptions,t.list||automaticListOption||"")+'</select>')+
         field("所属项目",'<select name="projectId">'+options(projectOptions(),t.projectId??"")+'</select>')+
         field("优先级",'<select name="priority">'+options(Object.entries(priorities).map(([id,value])=>[id,value[0]]),t.priority)+'</select>')+
         taskTagFields(t)+
@@ -747,6 +753,7 @@ function taskEditor(existing,preset) {
     const next={...t,title,date,list:form.elements.list.value,priority:form.elements.priority.value,time:form.elements.time.value,
       projectId:form.elements.projectId.value,
       tags:splitTaskTags(form.elements.tags.value).join("，"),notes:form.elements.notes.value.trim(),milestone:form.elements.milestone.checked};
+    if(next.list===automaticListOption) next.list=autoListForNewTask({...next,list:""});
     if(!existing||title!==t.title||next.list!==t.list||next.projectId!==(t.projectId??"")||next.notes!==t.notes||next.tags!==t.tags) next.sample=false;
     if(planner&&!planner.readRange(form,next)) return;
     advanced?.readTaskFields(form,t,next);
@@ -1270,6 +1277,7 @@ $("quick").onsubmit=event=>{
   const title=input.value.trim();
   if(!title) return reportInput(input,"请输入任务名称");
   const t={...defaultRow(),title,sample:false};
+  if(!t.list) t.list=autoListForNewTask(t);
   planner?.recordSave(null,t);
   data.tasks.push(t);
   reconcileNewTask(t);

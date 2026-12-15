@@ -30,29 +30,42 @@ const intakeRules=(()=>{
     const direct=findProjectMatches(task,index);
     return direct.length===1?direct[0].project:null;
   }
+  const listMatchKey=value=>String(value??"").normalize("NFKC").replace(/\s+/g,"").toLowerCase();
+  function matchTaskList(task,lists,{listName="",hasProject=false}={}) {
+    if(task.list) return task.list;
+    const active=lists.filter(list=>!list.archivedAt&&!list.deletedAt);
+    const title=listMatchKey(task.title);
+    const named=name=>active.filter(list=>listMatchKey(list.name)===name);
+    if(listName) {
+      const hinted=named(listMatchKey(listName));
+      return hinted.length===1?hinted[0].id:"";
+    }
+    const prefix=title.split(/[:：]/,1)[0];
+    const explicit=named(prefix);
+    if(explicit.length) return explicit.length===1?explicit[0].id:"";
+    let target="";
+    if(isPrivateWorkspaceTask({title:task.title},active)) target="个人事务";
+    else {
+      const matches=[
+        [/投标|招标|标书|方案|产品资料/, "投标与方案"],
+        [/poc|复测|测试|验收/, "POC 与测试"],
+        [/周报|复盘|培训|知识沉淀/, "周报与知识沉淀"]
+      ].filter(([rule])=>rule.test(title));
+      if(matches.length>1) return "";
+      target=matches[0]?.[1]??(hasProject||/(?:客户|现场|川航|四川航空|(?:^|[^a-z0-9])\d{3,}项目)/.test(title)?"客户项目":"");
+    }
+    if(!target) return "";
+    const candidates=named(listMatchKey(target));
+    return candidates.length===1?candidates[0].id:"";
+  }
   function hearingAssignment(row,lists,index) {
-    const norm=value=>String(value??"").normalize("NFKC").replace(/\s+/g,"").toLowerCase();
-    const title=norm(row.title);
-    const unique=rows=>rows.length===1?rows[0]:null;
-    const projectHint=norm(row.projectName);
-    const prefix=norm(row.title.split(/[：:]/,1)[0]);
+    const projectHint=listMatchKey(row.projectName);
     const direct=index.length?findProjectMatches(row,index):[];
     // The related meeting is provenance, not enough by itself to assign each of its tasks.
-    const hint=projectHint?index.filter(({project})=>norm(project.name)===projectHint):[];
+    const hint=projectHint?index.filter(({project})=>listMatchKey(project.name)===projectHint):[];
     const project=projectHint?hint.length===1&&(!direct.length||direct.length===1&&direct[0]===hint[0])?hint[0].project:null:
       direct.length===1?direct[0].project:null;
-    const listHint=norm(row.listName);
-    const names=[
-      [/投标|招标|标书|方案|产品资料/, "投标与方案"],
-      [/poc|复测|测试|验收/, "POC 与测试"],
-      [/周报|复盘|培训|知识沉淀/, "周报与知识沉淀"],
-      [/客户|现场|川航|四川航空/, "客户项目"]
-    ];
-    const listByName=name=>unique(lists.filter(l=>norm(l.name)===norm(name)));
-    const list=listHint?listByName(listHint):
-      unique(lists.filter(l=>norm(l.name)===prefix))??
-        listByName(names.find(([rule])=>rule.test(title))?.[1]??(project?"客户项目":""));
-    return {list:list?.id??"",projectId:project?.id??""};
+    return {list:matchTaskList(row,lists,{listName:row.listName,hasProject:!!project}),projectId:project?.id??""};
   }
   function isPrivateWorkspaceTask(task,lists) {
     const list=lists.find(item=>item.id===task.list);
@@ -65,7 +78,7 @@ const intakeRules=(()=>{
   function imAssignment(row,lists,index) {
     const title=row.draft.title;
     const project=isPrivateWorkspaceTask({title},lists)?null:matchTaskProject({title,notes:row.text},index);
-    return {projectId:project?.id??"",list:project&&lists.some(item=>item.id==="project")?"project":""};
+    return {projectId:project?.id??"",list:matchTaskList({title},lists,{hasProject:!!project})};
   }
   function taskReference(number) {
     return Number.isSafeInteger(number)&&number>0?"#"+number:"";
@@ -93,7 +106,7 @@ const intakeRules=(()=>{
     const suffix=remaining?"\n另有 "+remaining+" 项，请在罗盘查看。":"";
     return (body+heading+list+suffix).length<=max?body+heading+list+suffix:body;
   }
-  return {taskReference,reportTaskRefs,appendReportTaskRefs,projectAssignmentIndex,findProjectMatches,matchTaskProject,isPrivateWorkspaceTask,hearingAssignment,imAssignment};
+  return {taskReference,reportTaskRefs,appendReportTaskRefs,projectAssignmentIndex,findProjectMatches,matchTaskProject,isPrivateWorkspaceTask,matchTaskList,hearingAssignment,imAssignment};
 })();
 
 if(typeof module==="object") module.exports=intakeRules;
