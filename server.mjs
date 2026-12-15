@@ -1,3 +1,5 @@
+import {harnessEnvironment} from "./harness-token-files.mjs";
+import {createHarnessGateway} from './harness-gateway.mjs';
 import {normalizeArchiveSearch,archiveSearchTerms,matchArchiveFields} from './archive-search.mjs';
 import {createServer} from 'node:http';
 import {createHash, randomBytes, randomUUID, timingSafeEqual} from 'node:crypto';
@@ -247,7 +249,7 @@ const assets = {
   '/':['index.html','text/html'], '/style.css':['style.css','text/css'],
   '/app.js':['app.js','text/javascript'], '/intake-rules.js':['intake-rules.js','text/javascript'], '/advanced.js':['advanced.js','text/javascript'],
   '/planner.js':['planner.js','text/javascript'], '/reports.js':['reports.js','text/javascript'],
-  '/offline.js':['offline.js','text/javascript'], '/private.js':['private.js','text/javascript'], '/collab.js':['collab.js','text/javascript'], '/guest.js':['guest.js','text/javascript'],
+  '/offline.js':['offline.js','text/javascript'], '/private.js':['private.js','text/javascript'], '/collab.js':['collab.js','text/javascript'], '/harness.js':['harness.js','text/javascript'], '/guest.js':['guest.js','text/javascript'],
   '/collaborate.html':['collaborate.html','text/html'], '/hearing.js':['hearing.js','text/javascript']
 };
 
@@ -290,7 +292,7 @@ export function createCollabServer({dir,ownerKey,origin,env={},fetcher=fetch,imS
     syncRemote.username||syncRemote.password||syncRemote.pathname!=='/'||syncRemote.search||syncRemote.hash||!syncLogin||syncLogin.length>254)) {
     throw Error('外出同步必须设置实际的私网 HTTPS 地址和本人 Tailscale 登录名');
   }
-  const remoteAssetNames=new Set(['/','/style.css','/intake-rules.js','/app.js','/advanced.js','/planner.js','/reports.js','/collab.js','/hearing.js','/private.js','/offline.js']);
+  const remoteAssetNames=new Set(['/','/style.css','/intake-rules.js','/app.js','/advanced.js','/planner.js','/reports.js','/collab.js','/harness.js','/hearing.js','/private.js','/offline.js']);
   const remoteApiNames=new Set(['/private/access','/private/head','/private/history','/private/revision','/private/pair/redeem','/private/missing','/private/commit']);
   const isLoopback=address=>['127.0.0.1','::1','::ffff:127.0.0.1'].includes(address);
 
@@ -312,6 +314,7 @@ export function createCollabServer({dir,ownerKey,origin,env={},fetcher=fetch,imS
     dailyReady:()=>writingModel('day').ai,
     polishDaily:input=>writingModel('day').writeWorkReport({...input,type:'day'})
   });
+  const harness=createHarnessGateway({env,store,ownerKey,hearingKey,reminderStatus:device=>wechatReminders.status(device)});
   const hearingView=({id,title,dueDate,assignee,notes,sourceRef,recordId,projectName,listName,status,created,updated,intakeTask})=>({id,title,dueDate,assignee,notes,sourceRef,recordId,projectName,listName,status,created,updated,...(intakeTask?{taskCreated:true}:{})});
   const optionalHearing=(v,n)=>v===undefined||(typeof v==='string'&&v.length<=n);
   function authorizeHearing(req,feature) {
@@ -387,6 +390,10 @@ export function createCollabServer({dir,ownerKey,origin,env={},fetcher=fetch,imS
         return res.end(readFileSync(relative('./dist/'+file)));
       }
       const route=path.slice('/api/collab'.length);
+      if(route.startsWith('/harness/')) {
+        return respond(200,await harness.handle({route:route.slice('/harness'.length),req,query,
+          isLocal:()=>isLocalHearingRequest(req),origin:base.origin,body:limit=>jsonBody(req,limit)}));
+      }
       if(req.method==='POST'&&route==='/workspace/task-numbers') {
         if(!isLocalHearingRequest(req)||req.headers.origin!==base.origin) fail(403,'仅本机工作区可领取任务编号');
         const {tasks}=await jsonBody(req,2*1024*1024);
@@ -1056,7 +1063,8 @@ export function createCollabServer({dir,ownerKey,origin,env={},fetcher=fetch,imS
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) {
   const port=Number(process.env.NIUMA_PORT||4177);
   const origin=process.env.NIUMA_ORIGIN||'http://127.0.0.1:'+port;
-  const server=createCollabServer({ownerKey:process.env.NIUMA_OWNER_KEY,dir:process.env.NIUMA_DATA_DIR||relative('./data'),origin,env:process.env});
+  const dir=process.env.NIUMA_DATA_DIR||relative("./data");
+  const server=createCollabServer({ownerKey:process.env.NIUMA_OWNER_KEY,dir,origin,env:harnessEnvironment(process.env,dir)});
   server.listen(port,process.env.NIUMA_BIND||'127.0.0.1',()=>{console.log('牛马罗盘 '+origin);});
   if(server.syncIngress) {
     const ingressPort=Number(process.env.NIUMA_SYNC_LOCAL_PORT||64035);

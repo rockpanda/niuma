@@ -17,6 +17,8 @@ private/
 *.key
 *.p12
 integration-token
+harness-read-token
+harness-write-token
 pilot-owner-key.txt
 report-ai.json
 workspace.json

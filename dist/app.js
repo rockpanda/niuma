@@ -1092,7 +1092,7 @@ function settings(draft=data.settings,section="workspace") {
   const tabs=[["workspace","工作区","panels"],["notify","消息与通知","bell"],["ai","AI 模型","spark"],["backup","数据与备份","archive"]];
   const routes={
     workspace:[["preferences","基础偏好"],["personal-task-tags","标签管理",manageTaskTags]],
-    notify:[["personal-im-connections","消息接入",openImConnections],["personal-wechat-reminders","微信通知",openWechatReminders]],
+    notify:[["personal-im-connections","消息接入",openImConnections],["personal-wechat-reminders","微信通知",openWechatReminders],...(typeof harnessAvailable==="function"&&harnessAvailable()?[["personal-harness","DeepSeek Harness",openHarnessSettings]]:[])],
     ai:[["personal-model-settings","AI 模型设置",openReportModelSettings]],
     backup:[["local-backup","本地备份"],["open-private-sync","私有同步",openPrivateSettings]]
   };

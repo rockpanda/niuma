@@ -1,3 +1,4 @@
+import {harnessEnvironment} from "./harness-token-files.mjs";
 import {createCollabServer} from './server.mjs';
 import {once} from 'node:events';
 import {mkdtempSync, rmSync} from 'node:fs';
@@ -43,7 +44,7 @@ if(process.argv.includes('--self-test')) {
   const port=Number(process.env.NIUMA_PORT||4177);
   const origin='http://127.0.0.1:'+port;
   const server=createCollabServer({
-    dir:process.env.NIUMA_DATA_DIR,ownerKey:process.env.NIUMA_OWNER_KEY,origin,env:process.env
+    dir:process.env.NIUMA_DATA_DIR,ownerKey:process.env.NIUMA_OWNER_KEY,origin,env:harnessEnvironment(process.env,process.env.NIUMA_DATA_DIR)
   });
   server.once('error',error=>{
     console.error(error.code==='EADDRINUSE'?'端口已被占用：'+port:error.message);
