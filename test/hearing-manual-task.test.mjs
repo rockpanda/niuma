@@ -25,7 +25,7 @@ function setup(storage=new Map()) {
     location:{hash:"",pathname:"/hearing-workbench"},clearTimeout(){},setTimeout(){},setInterval(){}});
   const run=code=>runInContext(code,ctx);
   let hearingClicks=[];
-  for(const name of ['app.js','advanced.js','planner.js','reports.js','collab.js','hearing.js','private.js']) {
+  for(const name of ['intake-rules.js','app.js','advanced.js','planner.js','reports.js','collab.js','hearing.js','private.js']) {
     const from=handlers.length;
     run(readFileSync(new URL('../dist/'+name,import.meta.url),'utf8'));
     if(name==="hearing.js") hearingClicks=handlers.slice(from).filter(x=>x.type==="click");
@@ -47,6 +47,7 @@ test('会议待办手动创建、保存并跨刷新保留双向关联，不发�
     .map(([key,value])=>[key,{value,checked:false,focus(){}}]));
   click("hearing-manual-task");
   const draft=elements.get("dialog-body").innerHTML;
+  assert.doesNotMatch(draft,/id="task-reference"/);
   assert.match(draft,/关联听记.*样例会议/);
   assert.match(draft,/name="projectId"><option value="" selected>未分配项目/);
   assert.match(draft,/name="tags"[^>]*value=""/);
@@ -90,6 +91,7 @@ test('旧任务刷新后从未加载页面按任务 ID 找到同一条听记，�
   const {run,click,requests,elements}=setup(storage);
   run('planner.bindTaskFields=()=>{}; $("task-form").elements={title:{focus(){}}}; taskEditor(data.tasks[0]);');
   const markup=elements.get("dialog-body").innerHTML;
+  assert.match(markup,/id="task-reference-slot"/);
   assert.match(markup,/data-task-hearing-lookup="remote-a"/);
   assert.match(markup,/name="tags"[^>]*value="听记,客户"/);
   click("",{taskHearingLookup:"remote-a"});

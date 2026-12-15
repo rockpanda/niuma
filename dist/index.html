@@ -7,6 +7,7 @@
   <meta name="description" content="管理任务、项目排程和个人事务的工作台">
   <title>牛马罗盘</title>
   <link rel="stylesheet" href="style.css">
+  <script defer src="intake-rules.js"></script>
   <script defer src="app.js"></script>
   <script defer src="advanced.js"></script>
   <script defer src="planner.js"></script>
@@ -45,7 +46,17 @@
         </details>
       </nav>
       <div class="sidebar-foot">
-        <button id="settings" class="profile" aria-label="个人设置"><span id="avatar" class="avatar">工</span><span class="profile-text"><strong id="profile-name">我的工作空间</strong><small>个人设置</small></span><span data-icon="settings" class="settings-icon"></span></button>
+        <button id="settings" class="profile" aria-label="个人设置" aria-describedby="sidebar-version">
+          <span id="avatar" class="avatar">工</span>
+          <span class="profile-text">
+            <strong id="profile-name">我的工作空间</strong>
+            <span class="profile-meta">
+              <small>个人设置</small>
+              <span class="sidebar-version" id="sidebar-version" title="当前版本">v1.2.2</span>
+            </span>
+          </span>
+          <span data-icon="settings" class="settings-icon"></span>
+        </button>
       </div>
     </aside>
     <main class="main">

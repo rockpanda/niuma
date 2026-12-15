@@ -54,7 +54,7 @@ function browser(client) {
   const localStorage={getItem:k=>stored.get(k)??null,setItem:(k,value)=>stored.set(k,value)};
   const context=createContext({document,localStorage,crypto:webcrypto,fetch:client.fetch,TextEncoder,TextDecoder,Blob,URLSearchParams,files,dispatch,
     clearTimeout(){},setTimeout(){},setInterval(){},assert});
-  for(const name of ['app.js','advanced.js','planner.js','reports.js','collab.js','hearing.js','private.js']) {
+  for(const name of ['intake-rules.js','app.js','advanced.js','planner.js','reports.js','collab.js','hearing.js','private.js']) {
     runInContext(readFileSync(new URL('../dist/'+name,import.meta.url),'utf8'),context);
   }
   const run=code=>runInContext(code,context);
@@ -130,9 +130,57 @@ test('微信消息核对后只入账一次，按原文归项目并进入日报�
   assert.equal(task.reminders[0].at,day+'T16:40');
   assert.match(task.notes,/微信粘贴原文\n审批验收用例\n补充川航的抽测范围/);
   assert.equal((await owner.api('im/inbox?device='+device)).body.items[0].status,'imported');
+  const recovery='im/task-source?id='+id+'&device=';
+  assert.equal((await owner.api(recovery+device)).body.id,id);
+  assert.equal((await owner.api(recovery+'another-valid-device')).status,403);
   for(const type of ['day','week']) {
     assert.match(app.run(`reviewReport({type:${JSON.stringify(type)},day:${JSON.stringify(day)},edits:{},extras:[]}).body`),/审批验收用例/);
   }
+});
+
+test('本机服务在网页关闭时持久化听记和消息任务，浏览器恢复后各入库一次',async t=>{
+  const token='test-background-hearing-token-01234567890123456789';
+  const {client,dir}=await start(t,{env:{NIUMA_DESKTOP_PERSONAL:'1',NIUMA_HEARING_TOKEN:token}});
+  const local=client();
+  const device='test-background-device';
+  const context={device,projects:[{id:'airline',name:'四川航空',aliases:'川航',status:'active'}],
+    lists:[{id:'project',name:'客户项目'}]};
+  assert.equal((await local.api('workspace/intake-context',context)).body.active,true);
+  assert.equal((await local.api('workspace/intake-context',{...context,device:'different-test-device'})).body.active,false);
+  const push=async(path,body)=>local.send('/api/collab/hearing/'+path,{method:'POST',
+    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const recordResponse=await push('records',{idempotencyKey:'background-record',title:'客户验收会',
+    summary:'内部纪要原文',recordedAt:new Date().toISOString()});
+  assert.equal(recordResponse.status,201);
+  const record=await recordResponse.json();
+  const taskInput={idempotencyKey:'background-hearing-task',recordId:record.id,confirmed:true,title:'川航验收范围核对'};
+  const hearingResponse=await push('tasks',taskInput);
+  assert.equal(hearingResponse.status,201);
+  const hearing=await hearingResponse.json();
+  assert.equal(hearing.taskCreated,true);
+  assert.equal((await (await push('tasks',taskInput)).json()).id,hearing.id);
+  const message=await local.api('im/paste',{clientId:'background-message',text:'川航：补齐测试报告'});
+  assert.equal(message.status,201);
+  assert.equal((await local.api('im/confirm',{id:message.body.id,title:'补齐测试报告'})).status,200);
+  const state=JSON.parse(readFileSync(join(dir,'collab.json'),'utf8'));
+  assert.equal(state.hearing.length,1);
+  assert.equal(state.hearing[0].intakeTask.projectId,'airline');
+  assert.equal(state.imIntake[0].intakeTask.projectId,'airline');
+  assert.equal(state.imIntake[0].status,'ready');
+  const pending=await local.api('hearing/inbox');
+  assert.equal(pending.body.items[0].taskCreated,true);
+  const app=browser(local);
+  app.run(`data.projects=[{id:"airline",name:"四川航空",aliases:"川航"}];localStorage.setItem(imDeviceKey,"${device}");`);
+  assert.equal(await app.run('importHearingInbox()'),1);
+  assert.equal(await app.run('importImInbox()'),1);
+  assert.equal(await app.run('importHearingInbox()'),0);
+  assert.equal(await app.run('importImInbox()'),0);
+  assert.equal(app.run('data.tasks.filter(task=>task.projectId==="airline").length'),2);
+  assert.equal((await local.api('hearing/status',{id:hearing.id,status:'completed'})).status,200);
+  assert.equal((await (await push('tasks',taskInput)).json()).status,'completed');
+  assert.equal(await app.run('importHearingInbox()'),0);
+  assert.equal((await local.api('hearing/records/delete',{id:record.id})).status,200);
+  assert.equal((await push('tasks',{...taskInput,idempotencyKey:'deleted-hearing-task'})).status,410);
 });
 
 test('模块标题区移除日期，首页和日期任务页保留各自日期入口',()=>{
@@ -173,7 +221,7 @@ test('模块标题区移除日期，首页和日期任务页保留各自日期�
       assert.doesNotMatch($("advanced-panel").innerHTML,/管理筛选器/);
     }
     navigate("reports");
-    assert.match($("advanced-panel").innerHTML,/汇总与校对/);
+    assert.match($("advanced-panel").innerHTML,/工作素材/);
     navigate("today");
     assert.match($("hero").innerHTML,/class="hero-date"/);
   `);
@@ -876,6 +924,7 @@ test('报告汇总分页与分类只影响浏览，确认时仍使用全部纳�
     reportState.edits={"omitted-1":{excluded:true}};
     const activate=(id,dataset)=>dispatch("click",{target:{closest:selector=>selector==="button"?{id,dataset}:null}});
     navigate("reports");
+    setReportPhase("review");
     assert.match(reportsPanel(),/data-report-group="issues" aria-pressed="true"/);
     assert.match(reportsPanel(),/验收时间待确认/);
     assert.doesNotMatch(reportsPanel(),/项目交付条目 1。/);
@@ -888,11 +937,12 @@ test('报告汇总分页与分类只影响浏览，确认时仍使用全部纳�
     assert.doesNotMatch(reportsPanel(),/项目交付条目 1。/);
     activate("report-category-excluded",{reportGroup:"excluded"});
     assert.match(reportsPanel(),/未纳入的记录/);
-    confirmReport(reviewReport());
-    assert.match(reportState.text,/项目交付条目 1。/);
-    assert.match(reportState.text,/项目交付条目 11。/);
-    assert.match(reportState.text,/版本优化记录/);
-    assert.doesNotMatch(reportState.text,/未纳入的记录/);
+    confirmReport(reviewReport(),true);
+    const material=wechatReportSnapshot("day",reportState.day).text;
+    assert.match(material,/项目交付条目 1。/);
+    assert.match(material,/项目交付条目 11。/);
+    assert.match(material,/版本优化记录/);
+    assert.doesNotMatch(material,/未纳入的记录/);
   `);
 });
 
@@ -927,13 +977,11 @@ test('报告 AI 润色、重写和扩写支持预览与选段替换',async t=>{
     ];
     data.reviews=[{day:"2026-11-20",wins:"切换通过",issues:"告警复核待确认",next:"协调回归时间"}];
     navigate("reports");
-    assert.doesNotMatch(reportsPanel(),/按模板整理|AI 生成|AI 续写|导入飞书|IM 纪要|下载 Markdown/);
+    assert.doesNotMatch(reportsPanel(),/AI 续写|导入飞书|IM 纪要|下载 Markdown/);
     const review=reviewReport();
     confirmReport(review);
-    assert.match(reportsPanel(),/AI 润色/);
-    assert.match(reportsPanel(),/AI 重写/);
-    assert.match(reportsPanel(),/AI 扩写/);
-    assert.match(reportsPanel(),/保存报告/);
+    assert.doesNotMatch(reportsPanel(),/AI 润色|AI 重写|AI 扩写|保存报告|测试发微信/);
+    assert.match(reportsPanel(),/生成周报/);
     assert.match(reportsPanel(),/复制正文/);
     const editor={value:"第一段\n\n验证通过\n\n最后一段",selectionStart:5,selectionEnd:9};
     reportState.text=editor.value;
@@ -976,12 +1024,16 @@ test('报告模型未配置时提示配置，仍可校对、保存和复制',asy
   run(String.raw`
     reportState.extras=[{id:"manual:test",text:"测试通过",category:"presales"}];
     navigate("reports");
-    confirmReport(reviewReport());
-    assert.match(reportDraftFor("day",reportState.day).text,/测试通过/);
-    assert.match(reportsPanel(),/复制正文/);
+    confirmReport(reviewReport(),true);
+    assert.match(wechatReportSnapshot("day",reportState.day).text,/测试通过/);
+    $("weekly-test-generate").isConnected=true;
   `);
-  await run('checkReportAi()');
-  run('assert.match(reportsPanel(),/请联系工作台管理员配置 AI 模型/); assert.equal(reportActionsEnabled(),false);');
+  await run('openReportGeneration()');
+  run(`assert.match($("weekly-test-status").textContent,/配置日报写作模型/);
+    assert.match($("dialog-body").innerHTML,/id="weekly-test-generate" disabled/);
+    dispatch("input",{target:{id:"report-text",value:"测试通过"}});
+    assert.equal(reportDraftFor("day",reportState.day).text,"测试通过");
+    assert.match(reportsPanel(),/复制正文/);`);
 });
 
 test('本机 AI 写作沿用听记工作区权限，检查模型和扩写无需所有者会话',async t=>{
@@ -1182,8 +1234,10 @@ test('报告唯一更新按钮只刷新所选周期，不重分类或改写手�
     data.reportSelection={type:"week",day:friday};
     restoreReportDraft();
     navigate("reports");
+    assert.doesNotMatch(reportsPanel(),/id="weekly-update"/);
+    setReportPhase("review");
     assert.equal((reportsPanel().match(/id="weekly-update"/g)||[]).length,1);
-    assert.match(reportsPanel(),/>更新数据</);
+    assert.match(reportsPanel(),/>更新素材</);
     assert.doesNotMatch(reportsPanel(),/AI 归类未分配任务/);
     assert.equal(isHearingReportTask(data.tasks[0]),true);
     saveWorkspace();
@@ -1491,6 +1545,17 @@ test('消息详情按任务存在与同步状态提供直达或查找入口',()=
     data.tasks=[];
     assert.match(imDetail({...row,status:"imported"}),/按标题查找任务/);
     imInbox.canImport=true;
+    imInbox.canRecoverTasks=true;
+    assert.match(imDetail({...row,status:"imported"}),/补建任务/);
+    data.imDeletedTaskIds=["jump"];
+    assert.doesNotMatch(imDetail({...row,status:"imported"}),/补建任务/);
+    assert.match(imDetail({...row,status:"imported"}),/任务已删除/);
+    data.imDeletedTaskIds=[];
+    const saved={...data,tasks:[{...defaultRow(),id:"im-jump",title:"其他标签页同步的任务"}]};
+    localStorage.setItem(key,JSON.stringify(saved));
+    assert.equal(refreshImWorkspace(),true);
+    assert.match(imDetail({...row,status:"imported"}),/跳转到任务/);
+    data.tasks=[];
     assert.match(imDetail({...row,status:"ready"}),/同步并定位/);
     imInbox.canImport=false;
     assert.match(imDetail({...row,status:"ready"}),/查看接收设置/);
@@ -1511,6 +1576,7 @@ test('可独立归档已转任务的消息，恢复仍已转，永久删除不�
   const archived=await owner.api('im/archive',{id});
   assert.equal(archived.body.archivedFrom,'imported');
   assert.equal((await owner.api('im/inbox?group=tasks')).body.total,0);
+  assert.equal((await owner.api('im/task-source?id='+id+'&device='+device)).status,409);
   assert.equal((await owner.api('im/restore',{id})).body.status,'imported');
   assert.equal((await owner.api('im/inbox?pending=1&device='+device)).body.items.length,0);
   assert.equal((await owner.api('im/archive',{id})).body.status,'archived');
@@ -1784,6 +1850,34 @@ test('个人待办不混进日报和周报，未分配的真实工作保留',()=
     assert.equal(advanced.imNavCount(),undefined);
     setImNavCount(2,4);
     assert.equal(advanced.imNavCount(),2);
+  `);
+});
+
+test('微信周报快照沿用当前周汇总，保留周报手写正文与已校对日报补充',()=>{
+  browser({}).run(`
+    const day="2026-12-13";
+    data.projects=[{id:"site-1",name:"演示交付项目"}];
+    data.tasks=[
+      {...defaultRow(),id:"delivery",projectId:"site-1",title:"核对云平台交付检查单",date:"2026-12-10",created:0},
+      {...defaultRow(),id:"home",title:"周末安排家宴",date:"2026-12-12",created:0}
+    ];
+    data.reportDrafts={
+      "week-2026-12-07":{text:"客户已确认交付范围",edits:{}},
+      "day-2026-12-11":{reviewedExtras:[{id:"d1",text:"补充演示记录",category:"knowledge"}]}
+    };
+    const snap=wechatReportSnapshot("week",day);
+    assert.equal(snap.end,day);
+    assert.deepEqual([...snap.projectNames],["演示交付项目"]);
+    assert.equal(snap.text,"客户已确认交付范围");
+    assert.match(snap.source,/核对云平台交付检查单/);
+    assert.match(snap.source,/补充演示记录/);
+    assert.doesNotMatch(snap.source,/家宴/);
+    assert.equal(data.reportDrafts["week-2026-12-07"].text,"客户已确认交付范围");
+    const updated={...data,tasks:[...data.tasks,{...defaultRow(),id:"im-message",imSource:"weixin",
+      title:"补齐项目方案",date:day,created:0,projectId:"site-1"}]};
+    assert.doesNotMatch(wechatReportSnapshot("day",day).text,/补齐项目方案/);
+    assert.match(wechatReportSnapshot("day",day,day,updated).text,/补齐项目方案.*演示交付项目/);
+    assert.match(wechatReportSnapshot("week",day,day,updated).source,/补齐项目方案/);
   `);
 });
 
@@ -2063,4 +2157,282 @@ test('Anthropic 原生 Messages 可试连、路由并持久化；不混用 OpenA
   assert.equal((await next.api(settings,{...draft,providers:blank,routes:{weekly:{...route,model:'incomplete'}}})).status,200);
   assert.equal((await next.api('reports/ai',week)).status,502);
   assert.equal(requests.length,4);
+});
+
+test('日报和周报按各自模板生成并保存草稿，预览不会调用微信发送',async t=>{
+  const modelCalls=[];
+  const {client}=await start(t,{env:{NIUMA_AI_MODEL:'weekly-fixture',NIUMA_AI_API_KEY:'fixture-secret'},
+    fetcher:async(url,req)=>{
+      assert.match(String(url),/chat\/completions$/);
+      modelCalls.push(JSON.parse(req.body));
+      const {material,type}=JSON.parse(modelCalls.at(-1).messages.at(-1).content);
+      const project=material.startsWith('模拟省略')?'':material.startsWith('模拟虚构')?'无依据项目':'南区平台试点';
+      const summary=material.startsWith('模拟模型照抄')?'【跟进引导】演示项目（待处理）':'南区平台试点：完成演示方案校对。';
+      const sections=[
+        {name:type==='day'?'下一步安排':'下周计划',items:[{project,summary:'确认方案评审时间。'}]},
+        {name:'售前项目支撑',items:[{project,summary},{project,summary:'已整理环境检查清单。'}]}
+      ];
+      return Response.json({choices:[{message:{content:JSON.stringify({sections})}}]});
+    }});
+  const owner=client();
+  const path='im/weixin/weekly-preview';
+  assert.equal((await owner.api(path)).status,401);
+  await owner.api('owner/login',{key:ownerKey});
+  const meta=await owner.api(path);
+  assert.equal(meta.body.model.label,'weekly-fixture');
+  assert.doesNotMatch(JSON.stringify(meta.body),/fixture-secret/);
+  assert.equal(modelCalls.length,0);
+  const week={end:'2026-12-13',text:'南区平台试点：完成演示方案校对，整理环境检查清单，评审时间待确认。',source:'',
+    projectNames:['南区平台试点'],tooLong:false};
+  assert.equal((await owner.api(path,{target:'stale',week})).status,409);
+  const preview=await owner.api(path,{target:meta.body.model.target,week});
+  assert.equal(preview.status,200);
+  assert.match(preview.body.text,/周报发送测试】\n周报｜2026-12-07 至 2026-12-13/);
+  assert.match(preview.body.text,/一、售前项目支撑[\s\S]*八、下周计划/);
+  assert.match(preview.body.text,/• 南区平台试点：完成演示方案校对。 已整理环境检查清单。/);
+  assert.doesNotMatch(preview.body.text,/南区平台试点：南区平台试点/);
+  assert.equal((preview.body.text.match(/• 南区平台试点：/g)||[]).length,2);
+  assert.match(meta.body.template,/项目名称：本周行动/);
+  assert.equal(modelCalls.length,1);
+  assert.equal(modelCalls[0].model,'weekly-fixture');
+  assert.equal(JSON.parse(modelCalls[0].messages.at(-1).content).template,meta.body.template);
+  assert.equal((await owner.api(path+'?end='+week.end)).body.draft,null);
+  const saved=await owner.api(path,{target:meta.body.model.target,week,saveDraft:true});
+  assert.equal(saved.status,200);
+  assert.match(saved.body.draft.body,/完成演示方案校对/);
+  assert.deepEqual((await owner.api(path+'?end='+week.end)).body.draft,saved.body.draft);
+  for(const text of ['模拟模型照抄原始任务','模拟省略项目','模拟虚构项目']) {
+    const invalid=await owner.api(path,{target:meta.body.model.target,week:{...week,text},saveDraft:true});
+    assert.equal(invalid.status,502);
+  }
+  assert.deepEqual((await owner.api(path+'?end='+week.end)).body.draft,saved.body.draft);
+  const app=browser(owner);
+  app.run(`
+    data.reportDrafts={"week-2026-12-07":{phase:"write",text:"测试任务（待处理）",reviewed:"测试任务（待处理）"}};
+    Object.assign(reportState,reportDraftFor("week","2026-12-13"));
+    assert.equal(reportState.text,"");
+    assert.match(reportsPanel(),/生成周报/);
+    assert.doesNotMatch(reportsPanel(),/测试任务（待处理）/);
+  `);
+  await app.run('view="reports"; saveWorkspace(); loadGeneratedReportDraft()');
+  assert.match(app.run('reportState.text'),/完成演示方案校对/);
+  app.run('reportState.text="使用者已修改的正文";storeReportDraft()');
+  await app.run('loadGeneratedReportDraft()');
+  assert.equal(app.run('reportState.text'),'使用者已修改的正文');
+  const state=await owner.api('im/weixin/reminders');
+  assert.equal(state.body.weekly,false);
+  assert.equal(state.body.weeklyLast,null);
+  const dailyPath='im/weixin/daily-preview';
+  const dailyMeta=await owner.api(dailyPath);
+  assert.equal(dailyMeta.status,200);
+  assert.match(dailyMeta.body.template,/日报｜报告日期[\s\S]*下一步安排/);
+  assert.equal(dailyMeta.body.draft,null);
+  assert.equal((await owner.api(dailyPath,{target:meta.body.model.target,report:week})).status,409);
+  const daily=await owner.api(dailyPath,{target:dailyMeta.body.model.target,report:week,saveDraft:true});
+  assert.equal(daily.status,200);
+  assert.match(daily.body.draft.body,/^日报｜2026-12-13[\s\S]*八、下一步安排/);
+  assert.doesNotMatch(daily.body.draft.body,/下周计划/);
+  assert.deepEqual((await owner.api(dailyPath+'?end='+week.end)).body.draft,daily.body.draft);
+  assert.deepEqual((await owner.api(path+'?end='+week.end)).body.draft,saved.body.draft);
+  assert.equal((await owner.api('im/weixin/reminders')).body.last,null);
+});
+
+test('手动发微信日报时从关联任务添加编号，不改变日报正文',()=>{
+  const b=browser({fetch:async()=>Response.json({})});
+  const result=b.run(`(() => {
+    const id="manual-daily-ref";
+    const body="四川航空：客户已确认范围。";
+    const rows=dailyReportTaskRefs([{taskId:id,text:"核对范围",merged:[{taskId:id,text:"重复"},{text:"人工补充"}]}]);
+    return {text:intakeRules.appendReportTaskRefs(body,rows,1970,()=>12), ref:intakeRules.taskReference(12),body,snapshot:rows.length};
+  })()`);
+  assert.equal(result.snapshot,1);
+  assert.equal(result.text,result.body+'\n\n本期关联任务（编号）\n• '+result.ref+' 核对范围');
+});
+
+test('本机任务编号接口按创建时间编号，并在服务重启后继续递增',async t=>{
+  const env={NIUMA_DESKTOP_PERSONAL:'1'};
+  const first=await start(t,{env});
+  const payload={tasks:[{id:'later',created:20},{id:'earlier',created:10}]};
+  assert.deepEqual(await first.client().api('workspace/task-numbers',payload),{status:200,body:{numbers:{earlier:1,later:2}}});
+  const reopened=await start(t,{dir:first.dir,env});
+  assert.deepEqual(await reopened.client().api('workspace/task-numbers',{tasks:[{id:'next',created:30},{id:'later',created:20}]}),
+    {status:200,body:{numbers:{later:2,next:3}}});
+  const invalid=await reopened.client().send('/api/collab/workspace/task-numbers',{
+    method:'POST',headers:{origin:'https://other.invalid','Content-Type':'application/json'},body:JSON.stringify(payload)});
+  assert.equal(invalid.status,403);
+});
+
+test('微信写回保留原描述与日期，实际进展自动推进，日报读取进展',()=>{
+ const app=browser({fetch:async()=>Response.json({})});
+ const result=JSON.parse(app.run(`JSON.stringify((()=>{
+   const day=currentDay();
+   const workspace={...data,tasks:[{...defaultRow(),id:"target",title:"样例跟进",list:"project",notes:"原要求",date:day,stage:"todo"}]};
+   const target=workspace.tasks[0];
+   applyWechatTaskUpdate(workspace,{taskId:"target",progress:"已完成需求核对"});
+   const before={stage:target.stage,notes:target.notes,date:target.date,done:target.done};
+   applyWechatTaskUpdate(workspace,{taskId:"target",stage:"waiting",progress:"待客户反馈"});
+   applyWechatTaskUpdate(workspace,{taskId:"target",notes:"新版要求"});
+   const missing=applyWechatTaskUpdate(workspace,{taskId:"not-found",progress:"进展"});
+   const report=reviewReport({type:"day",day,edits:{},extras:[]},workspace).body;
+   return {day,before,after:target,missing,report,total:workspace.tasks.length};
+ })())`));
+ assert.deepEqual(result.before,{stage:'doing',notes:'原要求',date:result.day,done:false});
+ assert.equal(result.after.stage,'waiting');
+ assert.equal(result.after.notes,'新版要求');
+ assert.equal(result.after.date,result.day);
+ assert.equal(result.total,1);
+ assert.equal(result.missing.result,'missing');
+ assert.match(result.report,/进展：待客户反馈/);
+ assert.equal(result.after.activity.filter(row=>row.message.startsWith('微信进展：')).length,2);
+});
+
+test('微信更新队列只交给本机接收设备，回执重复提交不会二次发送',async t=>{
+ const first=await start(t,{env:{NIUMA_DESKTOP_PERSONAL:'1'}});
+ const device='browser-task-updates';
+ const account={bot:'fixture-bot',user:'fixture-owner',token:'fixture-token'};
+ const binding=hash(JSON.stringify([account.bot,account.user,account.token]));
+ const id='weixin:'+hash('fixture-message');
+ writeFileSync(join(first.dir,'collab.json'),JSON.stringify({members:[],invites:[],requests:[],sessions:[],
+   intakeContext:{device,lists:[],projects:[]},weixin:account,
+   weixinTaskUpdates:[{id,account:binding,number:12,taskId:'existing-task',progress:'已核对'},
+     {id:'query-new',account:binding,action:'query-all',page:1,taskId:null}]}));
+ const service=await start(t,{env:{NIUMA_DESKTOP_PERSONAL:'1'},dir:first.dir,fetcher:async()=>{throw Error('test blocks network');}});
+ const local=service.client();
+ assert.equal((await local.api('im/weixin/task-updates?device=different-browser-device')).status,403);
+ const todo=await local.api('im/weixin/task-updates?device='+device);
+ assert.equal(todo.body.items[0].taskId,'existing-task');
+ assert.equal(todo.body.items.length,1);
+ const compatible=await local.api('im/weixin/task-updates?protocol=2&device='+device);
+ assert.equal(compatible.body.items[1].action,'query-all');
+ assert.equal((await local.api('im/weixin/task-updates',{device,id:'query-new',result:'missing'})).status,409);
+ assert.equal((await local.api('im/weixin/task-updates',{device,protocol:2,id:'query-new',result:'listed',summary:'当前任务 1 项'})).body.ok,true);
+ const receipt={device,id,result:'applied',title:'验收任务'};
+ assert.equal((await local.api('im/weixin/task-updates',receipt)).body.ok,true);
+ assert.equal((await local.api('im/weixin/task-updates',receipt)).body.ok,true);
+ assert.deepEqual((await local.api('im/weixin/task-updates?device='+device)).body.items,[]);
+ const persisted=JSON.parse(readFileSync(join(first.dir,'collab.json'),'utf8'));
+ assert.equal(persisted.weixinTaskUpdates[0].result,'applied');
+ assert.equal(persisted.weixinTaskUpdates[0].progress,undefined);
+});
+
+
+test('关闭任务不删除或计入已完成，仍可单独查询；默认查询跨清单列当前任务',()=>{
+ const result=JSON.parse(browser({fetch:async()=>Response.json({})}).run(`JSON.stringify((()=>{
+  const task={...defaultRow(),id:"task12",title:"交验收清单",notes:"私密原文",date:"2026-12-30",time:"15:30",stage:"doing"};
+  const other={...defaultRow(),id:"task13",title:"另一个清单",list:"personal",date:""};
+  const already={...defaultRow(),id:"task14",title:"已完成任务",done:true};
+  const ws={...data,tasks:[task,other,already]};
+  workspaceTaskNumbers.set("task12",12);workspaceTaskNumbers.set("task13",13);
+  const list=applyWechatTaskUpdate(ws,{action:"query-all"});
+  const base={taskId:task.id,number:12};
+  const wrong=applyWechatTaskUpdate(ws,{...base,action:"close",copiedTitle:"不对应的任务"});
+  const closed=applyWechatTaskUpdate(ws,{...base,action:"close",copiedTitle:"交验收清单"});
+  const closedAgain=applyWechatTaskUpdate(ws,{...base,action:"close"});
+  const summary=applyWechatTaskUpdate(ws,{...base,action:"query"});
+  const after=applyWechatTaskUpdate(ws,{action:"query-all"});
+  return {list,closed,closedAgain,wrong,summary,after,task,total:ws.tasks.length,completed:completedInWorkspace(task)};
+ })())`));
+ assert.match(result.list.summary,/#12.*截止 2026-12-30 15:30\n#13.*未设截止/);
+ assert.doesNotMatch(result.list.summary,/已完成任务|私密原文/);
+ assert.equal(result.wrong.result,'title-mismatch');
+ assert.equal(result.closed.result,'closed');assert.equal(result.closedAgain.result,'closed');
+ assert.equal(result.task.done,false);assert.equal(result.completed,false);
+ assert.equal(result.task.notes,'私密原文');assert.equal(result.total,3);
+ assert.equal(result.task.activity.filter(row=>row.message.includes('关闭任务')).length,1);
+ assert.match(result.summary.summary,/已关闭/);assert.doesNotMatch(result.after.summary,/#12/);
+});
+
+test('微信实际跟进只从待处理推进到进行中，不把计划、描述或完成误作推进',()=>{
+ const app=browser({fetch:async()=>Response.json({})});
+ const result=JSON.parse(app.run(`JSON.stringify((()=>{
+   const cases=[
+     ["已跟客户交流云平台国产数据库，等客户反馈","todo"],
+     ["可观测方案：前端看到要到明年1月份了","todo"],
+     ["已联系客户","waiting"],["已跟进","done"],
+     ["明天计划跟进，今天还没联系上","todo"],
+     ["确认是否已完成？","todo"],
+     ["修改说明，不算跟进","todo"],
+     ["已跟进","todo","waiting"]
+   ];
+   return cases.map(([progress,stage,explicit],i)=>{
+     const task={...defaultRow(),id:"case"+i,title:"测试",stage,done:stage==="done"};
+     const ws={...data,tasks:[task]};
+     const receipt=applyWechatTaskUpdate(ws,{taskId:task.id,progress,...(explicit?{stage:explicit}:{})});
+     return [task.stage,task.done,Boolean(receipt.autoAdvanced)];
+   });
+ })())`));
+ assert.deepEqual(result,[['doing',false,true],['doing',false,true],['waiting',false,false],['done',true,false],
+   ['todo',false,false],['todo',false,false],['todo',false,false],['waiting',false,false]]);
+});
+
+test('另一标签页的任务状态改动刷新看板，与任务详情用同一状态',()=>{
+ const app=browser({fetch:async()=>Response.json({})});
+ const r=JSON.parse(app.run(`JSON.stringify((()=>{
+   const task={...defaultRow(),id:"state-demo",title:"样例任务",stage:"todo",done:false};
+   data.tasks=[task]; view="board"; boardProject="*"; boardList="*"; saveWorkspace();
+   const before=board();
+   localStorage.setItem(key,JSON.stringify({...data,tasks:[{...task,stage:"doing"}]}));
+   dialog.open=true;
+   const held=refreshOpenWorkspaceView();
+   dialog.open=false;
+   const refreshed=refreshOpenWorkspaceView(), live=data.tasks[0];
+   return {before,after:board(),selected:taskStatusFields(live),held,refreshed};
+ })())`));
+ const lane=(markup,id)=>markup.split('data-board-stage="'+id+'"')[1].split('</section>')[0];
+ assert.match(lane(r.before,'todo'),/样例任务/);
+ assert.equal(r.held,false);
+ assert.equal(r.refreshed,true);
+ assert.doesNotMatch(lane(r.after,'todo'),/样例任务/);
+ assert.match(lane(r.after,'doing'),/样例任务/);
+ assert.match(r.selected,/<option value="doing" selected>进行中/);
+});
+
+test('微信关闭结果写入任务动态和当期报告，不算完成不重复',()=>{
+ const app=browser({fetch:async()=>Response.json({})});
+ const r=JSON.parse(app.run(`JSON.stringify((()=>{
+  const task={...defaultRow(),id:"task15",title:"容器部署测试",list:"project",notes:"原任务描述",stage:"doing",done:false,date:currentDay()};
+  const ws={...data,tasks:[task]}, cmd={action:"close",taskId:task.id,closeNote:"已经完成部署"};
+  const ack=applyWechatTaskUpdate(ws,cmd);
+  applyWechatTaskUpdate(ws,cmd);
+  const query=applyWechatTaskUpdate(ws,{action:"query",taskId:task.id});
+  const report=reviewReport({type:"day",day:currentDay(),edits:{},extras:[]},ws);
+  return {ack,task,query,report:report.body,completed:completedInWorkspace(task)};
+ })())`));
+ assert.equal(r.ack.resultRecorded,true);assert.equal(r.completed,false);
+ assert.equal(r.task.notes,'原任务描述');
+ assert.equal(r.task.activity.filter(row=>row.message==='微信关闭结果：已经完成部署').length,1);
+ assert.match(r.query.summary,/关闭结果：已经完成部署/);
+ assert.match(r.report,/容器部署测试.*进展：已经完成部署.*已关闭/);
+});
+
+test('已关闭任务只进入已关闭分组，列表不混用旧状态，详情不可误改旧状态',()=>{
+ const app=browser({fetch:async()=>Response.json({})});
+ const r=JSON.parse(app.run(`JSON.stringify((()=>{
+   view="all";filter="any";
+   const task={...defaultRow(),id:"closed-demo",title:"容器测试环境部署",closedAt:Date.now(),stage:"doing",date:"2000-01-01"};
+   const groups=taskGroups([task]).map(([id,,rows])=>[id,rows.length]);
+   const html=taskHtml(task), detail=taskStatusFields(task), oldStage=task.stage;
+   filter="closed";
+   return {groups,html,detail,oldStage,closedFilter:taskGroups([task]).find(x=>x[0]==="closed")[2].length};
+ })())`));
+ assert.deepEqual(r.groups,[['overdue',0],['open',0],['done',0],['closed',1]]);
+ assert.equal(r.closedFilter,1);
+ assert.match(r.html,/已关闭/);assert.doesNotMatch(r.html,/进行中|已逾期/);
+ assert.match(r.detail,/value="已关闭" readonly/);assert.doesNotMatch(r.detail,/name="stage"/);
+ assert.equal(r.oldStage,'doing');
+});
+
+test('微信完成指令带结果，已关闭任务直接转为已完成而不重复录入',()=>{
+ const app=browser({fetch:async()=>Response.json({})});
+ const result=JSON.parse(app.run(`JSON.stringify((()=>{
+  const task={...defaultRow(),id:"task15",title:"容器部署",list:"project",stage:"doing",closedAt:Date.now(),closureResult:"已经完成部署"};
+  const ws={...data,tasks:[task]};
+  const receipt=applyWechatTaskUpdate(ws,{taskId:"task15",action:"finish"});
+  applyWechatTaskUpdate(ws,{taskId:"task15",action:"finish",finishNote:"已经完成部署"});
+  return {task,receipt,reported:reviewReport({type:"day",day:currentDay(),edits:{},extras:[]},ws).body};
+ })())`));
+ assert.equal(result.receipt.result,'finished');assert.equal(result.task.done,true);
+ assert.equal(result.task.closedAt,undefined);assert.equal(result.task.completionResult,'已经完成部署');
+ assert.equal(result.task.activity.filter(r=>r.message.endsWith('完成结果：已经完成部署')).length,1);
+ assert.match(result.reported,/已经完成部署.*已完成/);
 });

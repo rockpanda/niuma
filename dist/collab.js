@@ -27,30 +27,7 @@ async function refreshCollab() {
   if(view==="reports"&&collaboration.overview?.features?.hearing) void syncReportHearingTasks();
 }
 function hearingAssignment(row) {
-  const norm=value=>String(value??"").normalize("NFKC").replace(/\s+/g,"").toLowerCase();
-  const title=norm(row.title);
-  const unique=rows=>rows.length===1?rows[0]:null;
-  const projectHint=norm(row.projectName);
-  const prefix=norm(row.title.split(/[：:]/,1)[0]);
-  const index=typeof projectAssignmentIndex==="function"?projectAssignmentIndex():[];
-  const direct=index.length?findProjectMatches(row,index):[];
-  // The related meeting is provenance, not enough by itself to assign each of its tasks.
-  const hint=projectHint?index.filter(({project})=>norm(project.name)===projectHint):[];
-  const project=projectHint?hint.length===1&&(!direct.length||direct.length===1&&direct[0]===hint[0])?hint[0].project:null:
-    direct.length===1?direct[0].project:null;
-  const listHint=norm(row.listName);
-  const names=[
-    [/投标|招标|标书|方案|产品资料/, "投标与方案"],
-    [/poc|复测|测试|验收/, "POC 与测试"],
-    [/周报|复盘|培训|知识沉淀/, "周报与知识沉淀"],
-    [/客户|现场|川航|四川航空/, "客户项目"]
-  ];
-  const lists=activeLists();
-  const listByName=name=>unique(lists.filter(l=>norm(l.name)===norm(name)));
-  const list=listHint?listByName(listHint):
-    unique(lists.filter(l=>norm(l.name)===prefix))??
-      listByName(names.find(([rule])=>rule.test(title))?.[1]??(project?"客户项目":""));
-  return {list:list?.id??"",projectId:project?.id??""};
+  return intakeRules.hearingAssignment(row,activeLists(),projectAssignmentIndex());
 }
 const isHearingRecordDeleted=id=>Boolean(id&&Object.hasOwn(data.hearingDeletedRecords??{},id));
 function missingHearingTask(row) {
@@ -464,12 +441,12 @@ let imImportRequest,imInboxRequest,imCompletionTimer,imCompletionRequest,imCompl
 function imSourceId(task) {
   return imSources[task?.imSource]&&/^im-[a-f0-9-]{36}$/.test(task.id)?task.id.slice(3):"";
 }
-function setImTaskDeleted(task,deleted) {
+function setImTaskDeleted(task,deleted,workspace=data) {
   const id=imSourceId(task);
   if(!id) return;
-  const known=new Set(data.imDeletedTaskIds??[]);
+  const known=new Set(workspace.imDeletedTaskIds??[]);
   if(deleted) known.add(id);else known.delete(id);
-  data.imDeletedTaskIds=[...known];
+  workspace.imDeletedTaskIds=[...known];
 }
 function imTaskStates(tasks,deleted=[]) {
   const states=new Map();
@@ -513,13 +490,69 @@ function imTaskFromRow(row) {
   const {title,date,time,remindAt}=row.draft;
   const source=imSources[row.source];
   const notes=source+"原文\n"+row.text+(row.draft.period&&!row.draft.time&&!row.draft.remindAt?"\n时段："+row.draft.period+"（未指定具体时间）":"");
-  const project=isPrivateWorkspaceTask({title})?null:matchTaskProject({title,notes},projectAssignmentIndex());
-  const list=project?activeLists().find(item=>item.id==="project")?.id??"":"";
-  const task={...defaultRow(),id:"im-"+row.id,title,date,time,list,projectId:project?.id??"",notes,
+  const assignment=intakeRules.imAssignment(row,activeLists(),projectAssignmentIndex());
+  const task={...defaultRow(),id:"im-"+row.id,title,date,time,...assignment,notes,
     sample:false,tags:"",imSource:row.source,created:Date.parse(row.created)};
   if(remindAt) task.reminders=[{id:"im",kind:"at",at:remindAt}];
   planner.record(task,"从"+source+"记录任务",{initial:true});
   return task;
+}
+function refreshImWorkspace() {
+  const stored=localStorage.getItem(key);
+  if(!stored||stored===lastWorkspaceValue) return false;
+  try {
+    const workspace=JSON.parse(stored);
+    if(!validBackup(workspace)) return false;
+    data={...workspace,settings:{...defaults,...workspace.settings}};
+    lastWorkspaceValue=stored;
+    imCompletionStamp="";
+    return true;
+  } catch {return false;}
+}
+function refreshOpenWorkspaceView() {
+  if(dialog.open||!refreshImWorkspace()) return false;
+  if(view==="reports") {renderNav();refreshReportAfterHearingImport();}
+  else render();
+  return true;
+}
+globalThis.addEventListener?.("storage",event=>{
+  if(event.key===key) refreshOpenWorkspaceView();
+});
+dialog.addEventListener?.("close",refreshOpenWorkspaceView);
+document.addEventListener("visibilitychange",()=>{
+  if(document.visibilityState==="visible") refreshOpenWorkspaceView();
+});
+function canRecoverImTask(row) {
+  return imInbox.canImport&&imInbox.canRecoverTasks&&row.status==="imported"&&
+    !data.imDeletedTaskIds?.includes(row.id)&&!data.tasks.some(task=>task.id==="im-"+row.id);
+}
+function openImTaskRecovery(row) {
+  refreshImWorkspace();
+  const id="im-"+row.id;
+  if(data.tasks.some(task=>task.id===id)) return locateWorkspaceTask(id);
+  if(!canRecoverImTask(row)) return toast("这条消息已归档、任务已删除，或当前工作区不是任务接收端");
+  modal("补建任务",'<p class="settings-note">当前工作区缺少「'+esc(row.draft.title)+'」。如果其他浏览器或设备已有这条任务，请先在那里查看或使用私有同步。</p>'+
+    '<div class="modal-foot"><button class="secondary" id="im-recovery-cancel">取消</button>'+
+    '<button class="primary" id="im-recovery-confirm">在此补建</button></div>');
+  $("im-recovery-cancel").onclick=()=>dialog.close();
+  $("im-recovery-confirm").onclick=event=>void runCollabAction(event.currentTarget,async()=>{
+    const device=imDevice();
+    const latest=await collabApi("im/task-source?"+new URLSearchParams({id:row.id,device}));
+    refreshImWorkspace();
+    if(data.tasks.some(task=>task.id===id)) {
+      dialog.close();
+      locateWorkspaceTask(id);
+      return;
+    }
+    if(!canRecoverImTask(latest)||localStorage.getItem(key)!==lastWorkspaceValue) throw Error("工作区状态已变化，请刷新后重试");
+    const task=imTaskFromRow(latest);
+    const next={...data,tasks:[...data.tasks,task],imImportReceipts:[...new Set([...(data.imImportReceipts??[]),row.id])]};
+    saveWorkspace(next);
+    data=next;
+    dialog.close();
+    locateWorkspaceTask(task.id);
+    toast("已按原消息补建任务");
+  });
 }
 function importImInbox() {
   imImportRequest??=pullImInbox().finally(()=>{imImportRequest=null;});
@@ -554,12 +587,109 @@ async function pullImInbox() {
     if(items.length<50) return added+(canImport&&canSyncCompleted?await syncImCompletion(device).catch(()=>0):0);
   }
 }
+let wechatTaskUpdateRequest;
+function wechatTaskDeadline(task) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(task.date??"")?
+    task.date+(/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(task.time??"")?" "+task.time:""):"";
+}
+function wechatProgressShowsWork(value) {
+  if(typeof value!=="string") return false;
+  const actual=/已(?:经)?\s*(?:开始|启动|跟进|推进|联系|沟通|对接|约|发|提交|同步|确认|核对|验证|测试|完成|处理|排查|收到|回复|安排|整理|更新)|(?:开始|启动|跟进|联系|沟通|对接|确认|核对|验证|测试|发给|发出|提交|回复|处理|讨论|查看|看到|交流)(?:过|完|了)|(?:看到|收到|拿到)(?:了)?(?:对方|客户|前端|研发|产品|通知|回复|反馈|结果|排期|要到)|(?:客户|对方|产品|研发|前端)(?:已)?(?:反馈|回复|确认|给出|告知)/u;
+  const planned=/计划|打算|准备|预计|拟于|尚未|还没|没有|未开始|未跟进|未沟通|未发送|未确认|待开始|后再|之后再|再跟进|将(?:要|于|跟进|沟通|联系|提交|发)|如果|假如|确认是否|是否已|[？?]/u;
+  return value.split(/[，,。；;\n]/u).some(clause=>actual.test(clause)&&!planned.test(clause));
+}
+function applyWechatTaskUpdate(workspace,row) {
+  if(row.error||["delete-request","delete-confirm"].includes(row.action)) return {result:"invalid"};
+  if(row.action==="query-all") {
+    const tasks=workspace.tasks.filter(task=>!task.sample&&!task.done&&!task.closedAt&&
+      !workspace.lists.some(list=>list.id===task.list&&(list.deletedAt||list.archivedAt)));
+    const rows=tasks.map(task=>({task,number:workspaceTaskNumber(task.id)}))
+      .sort((a,b)=>(a.number??Infinity)-(b.number??Infinity)||a.task.created-b.task.created);
+    if(rows.some(row=>!row.number)) return {result:"numbers-pending"};
+    const perPage=15,pages=Math.max(1,Math.ceil(rows.length/perPage));
+    const page=Math.min(pages,Math.max(1,row.page||1));
+    const text=rows.slice((page-1)*perPage,page*perPage).map(({task,number})=>
+      "#"+number+"｜"+task.title.replace(/[\r\n]/g," ").slice(0,55).replace(/[\uD800-\uDBFF]$/,"")+"｜"+stages[stage(task)]+
+      "｜"+(wechatTaskDeadline(task)?"截止 "+wechatTaskDeadline(task):"未设截止")).join("\n");
+    return {result:"listed",summary:"当前任务 "+rows.length+" 项 · 第 "+page+"/"+pages+" 页\n"+(text||"暂无待办")+
+      (page<pages?"\n下一页：查询 第"+(page+1)+"页":"")};
+  }
+  const target=workspace.tasks.find(task=>task.id===row.taskId);
+  if(!target||target.sample||workspace.lists.some(list=>list.id===target.list&&list.deletedAt)) return {result:"missing"};
+  if(row.action==="query") {
+    const latest=(target.activity??[]).find(entry=>entry.message.startsWith("微信进展："));
+    const due=wechatTaskDeadline(target);
+    return {result:"queried",title:target.title,summary:["状态："+(target.closedAt?"已关闭":stages[stage(target)]),"截止："+(due||"未设置"),
+      ...(target.closedAt&&target.closureResult?["关闭结果："+target.closureResult.slice(0,600)]:target.done&&target.completionResult?["完成结果："+target.completionResult.slice(0,600)]:latest?["最近进展："+latest.message.slice(5,605)]:[])].join("\n")};
+  }
+  if(row.action==="close") {
+    const normalizeTitle=value=>value.normalize("NFKC").replace(/\s+/gu," ").trim();
+    if(row.copiedTitle&&normalizeTitle(row.copiedTitle)!==normalizeTitle(target.title.replace(/[\r\n]/g," "))) return {result:"title-mismatch"};
+    if(!target.closedAt) {
+      target.closedAt=Date.now();
+      if(row.closeNote) {
+        target.closureResult=row.closeNote;
+        planner?.record(target,"微信关闭结果："+row.closeNote);
+      } else {
+        delete target.closureResult;
+        planner?.record(target,"已通过微信关闭任务");
+      }
+    }
+    return {result:"closed",title:target.title,...(row.closeNote&&target.closureResult===row.closeNote?{resultRecorded:true}:{})};
+  }
+  if(row.action==="finish") {
+    const normalizeTitle=value=>value.normalize("NFKC").replace(/\s+/gu," ").trim();
+    if(row.copiedTitle&&normalizeTitle(row.copiedTitle)!==normalizeTitle(target.title)) return {result:"title-mismatch"};
+    const resultRecorded=finishTaskWithResult(target,row.finishNote,workspace,"微信");
+    return {result:"finished",title:target.title,resultRecorded};
+  }
+  if(target.closedAt) return {result:"already-closed"};
+  const autoAdvanced=!row.stage&&stage(target)==="todo"&&wechatProgressShowsWork(row.progress);
+  if(row.stage&&Object.hasOwn(stages,row.stage)) completeTask(target,row.stage,workspace);
+  else if(autoAdvanced) completeTask(target,"doing",workspace);
+  if(typeof row.notes==="string") {
+    target.notes=row.notes;
+    planner?.record(target,"微信：已更新任务描述");
+  }
+  if(row.progress) planner?.record(target,"微信进展："+row.progress);
+  return {result:"applied",title:target.title,...(autoAdvanced?{autoAdvanced:true}:{})};
+}
+function syncWechatTaskUpdates() {
+  if(!isPersonalHearing()||dialog.open||localStorage.getItem(key)!==lastWorkspaceValue) return;
+  if(wechatTaskUpdateRequest) return wechatTaskUpdateRequest;
+  const device=imDevice();
+  wechatTaskUpdateRequest=collabApi("im/weixin/task-updates?protocol=4&device="+encodeURIComponent(device),undefined,8000)
+    .then(async({items})=>{
+      if(items?.some(row=>row.action==="query-all")) await syncWorkspaceTaskNumbers();
+      let edited=false;
+      for(const row of items??[]) {
+        if(dialog.open||localStorage.getItem(key)!==lastWorkspaceValue) break;
+        let receipt=(data.wechatTaskUpdateReceipts??[]).find(item=>item.id===row.id);
+        if(!receipt) {
+          const next=structuredClone(data);
+          receipt={id:row.id,...applyWechatTaskUpdate(next,row)};
+          next.wechatTaskUpdateReceipts=[...(next.wechatTaskUpdateReceipts??[]).slice(-1999),receipt];
+          saveWorkspace(next);
+          data=next;
+          edited||=["applied","closed","finished"].includes(receipt.result);
+          if(edited) {
+            if(view==="reports") {renderNav();refreshReportAfterHearingImport();}
+            else render();
+            edited=false;
+          }
+        }
+        await collabApi("im/weixin/task-updates",{device,protocol:4,...receipt},16000);
+      }
+    }).catch(()=>{}).finally(()=>{wechatTaskUpdateRequest=null;});
+  return wechatTaskUpdateRequest;
+}
 function refreshImInbox(afterChange=false,background=false) {
   if(imInboxRequest) return afterChange?imInboxRequest.then(()=>refreshImInbox()):imInboxRequest;
   imInboxRequest=readImInbox(background).finally(()=>{imInboxRequest=null;});
   return imInboxRequest;
 }
 async function readImInbox(background) {
+  const workspaceChanged=!dialog.open&&refreshImWorkspace();
   let redraw=true,stamp=++imNavIssued;
   const {group,page,search,source,month}=imInbox;
   const current=()=>group===imInbox.group&&page===imInbox.page&&search===imInbox.search&&source===imInbox.source&&month===imInbox.month;
@@ -578,8 +708,8 @@ async function readImInbox(background) {
     if(!current()) {redraw=false;return;}
     const {items,counts,pages,canImport,dingtalk}=result;
     const update={items,counts,pages,months:result.months??[],page:result.page,total:result.total??counts[group],canImport,
-      status:dingtalk,weixin:result.weixin,autoCreate:result.autoCreate,autoAi:result.autoAi,canDeleteArchive:result.canDeleteArchive===true,canArchiveImported:result.canArchiveImported===true,aiConfigured:result.imAiConfigured===true,error:""};
-    if(background&&Object.keys(update).every(key=>JSON.stringify(update[key])===JSON.stringify(imInbox[key]))) {
+      status:dingtalk,weixin:result.weixin,autoCreate:result.autoCreate,autoAi:result.autoAi,canDeleteArchive:result.canDeleteArchive===true,canArchiveImported:result.canArchiveImported===true,canRecoverTasks:result.canRecoverTasks===true,aiConfigured:result.imAiConfigured===true,error:""};
+    if(background&&!workspaceChanged&&Object.keys(update).every(key=>JSON.stringify(update[key])===JSON.stringify(imInbox[key]))) {
       redraw=false;
       return;
     }
@@ -709,9 +839,13 @@ function imDetail(row) {
   }
   else {
     const ready=row.status==="ready", canSync=ready&&imInbox.canImport;
-    const caption=task?(task.done?"已完成":"待完成"):ready?"待同步":"当前工作区未找到任务";
+    const canRecover=!task&&canRecoverImTask(row);
+    const deleted=data.imDeletedTaskIds?.includes(row.id);
+    const caption=task?(task.done?"已完成":"待完成"):ready?"待同步":deleted?"任务已删除":"当前工作区未找到任务";
     const context=task?listName(task.list)+(task.projectId?" · "+projectName(task.projectId):""):
-      ready?(canSync?"任务已识别，可以同步到当前工作区。":"请在原接收设备打开牛马罗盘同步。"):
+      ready?(canSync?(row.taskCreated?"任务已由本机服务创建，可以同步到当前工作区。":"任务已识别，可以同步到当前工作区。"):"请在原接收设备打开牛马罗盘同步。"):
+      deleted?"任务已从当前工作区删除。":
+      canRecover?"可按标题查找，确认缺失后也可按原消息补建。":
       "消息已转过任务。可在当前工作区按标题查找，或回原接收工作区查看。";
     const actionKind=task?"locate":canSync?"sync":ready?"settings":"search";
     const label=task?"跳转到任务":canSync?"同步并定位":ready?"查看接收设置":"按标题查找任务";
@@ -723,6 +857,7 @@ function imDetail(row) {
       '<span class="im-task-status'+(task?.done?" is-done":ready?" is-pending":"")+'">'+icon(task?.done?"checkcircle":ready?"clock":task?"layers":"search")+caption+'</span>'+
       '<div class="im-task-buttons">'+
       (row.status==="imported"&&imInbox.canArchiveImported?listButton("归档消息","im-archive","archive"):"")+
+      (canRecover?'<button class="secondary" type="button" data-im-task-action="recover"'+attr("data-im-row",row.id)+'>'+icon("restore")+'补建任务</button>':"")+
       '<button class="'+(task||canSync?"primary":"secondary")+'" type="button"'+attr("data-im-task-action",actionKind)+
       attr("data-im-row",row.id)+'>'+icon(actionKind==="search"?"search":"right")+label+'</button></div></div></div>';
   }
@@ -761,13 +896,15 @@ function imInboxPanel() {
     '<button class="icon-btn" id="im-refresh" aria-label="刷新消息" title="刷新消息">'+icon("restore")+'</button></div>'+
     (counts[group]||imInbox.search||imInbox.source||imInbox.month?imSearchForm():"")+(row?'<div class="im-columns'+(showDetail?" im-show-detail":"")+'">'+imMessageList()+imDetail(row)+'</div>':imEmptyState())+'</div>';
 }
-function openWeixinComposer(prefill="") {
-  modal("发到我的微信",'<form class="collab-form" id="im-weixin-send"><p class="settings-note">只发送给当前绑定的本人微信，不发群、不发给联系人。</p>'+
-    field("消息内容",'<textarea name="text" rows="4" maxlength="2000" disabled>'+esc(prefill)+'</textarea>',true)+
+function openWeixinComposer(prefill="",{report=false}={}) {
+  modal(report?"发"+report+"到微信":"发到我的微信",'<form class="collab-form" id="im-weixin-send"><p class="settings-note">只发送给当前绑定的本人微信，不发群、不发给联系人。</p>'+
+    field("消息内容",'<textarea name="text"'+(report?' rows="12" readonly':' rows="4"')+' maxlength="2000" disabled>'+esc(prefill)+'</textarea>',true)+
     '<p role="status" id="im-send-status" class="settings-note">正在检查微信连接…</p>'+
-    '<div class="modal-foot"><button type="button" class="secondary" id="im-send-test" disabled>发送测试</button>'+
+    '<div class="modal-foot">'+(report?'<label class="toggle-field"><input type="checkbox" name="markTest" disabled>标记为测试</label>':
+      '<button type="button" class="secondary" id="im-send-test" disabled>发送测试</button>')+
     '<button class="primary" type="submit" disabled>'+icon("chat")+'发送到微信</button></div></form>');
   const form=$("im-weixin-send"), notice=$("im-send-status"), input=form.elements.text;
+  const marker=form.elements.markTest;
   const test=$("im-send-test"), submit=form.querySelector('[type="submit"]');
   const active=()=>dialog.open&&form.isConnected;
   const availability={
@@ -782,17 +919,28 @@ function openWeixinComposer(prefill="") {
     expired:"微信授权已失效，请在个人设置的「消息接入」重新扫码。",
     rejected:"微信拒绝了这次发送。请先在 ClawBot 对话发一条新消息，再重试。"
   };
+  function setSendDisabled(disabled) {
+    if(test) test.disabled=disabled;
+    if(marker) marker.disabled=disabled;
+    submit.disabled=input.disabled=disabled;
+  }
   async function send(testOnly) {
-    if(test.disabled||submit.disabled) return;
-    const text=input.value.trim();
-    if(!testOnly&&!text) return reportInput(input,"请输入消息内容");
-    test.disabled=submit.disabled=input.disabled=true;
+    if(submit.disabled) return;
+    const content=input.value.trim();
+    if(!testOnly&&!content) return reportInput(input,"请输入消息内容");
+    const text=marker?.checked?"【"+report+"发送测试】\n"+content:content;
+    if(text.length>2000) {notice.textContent="正文加测试标记后超过 2000 字，请缩短正文后再发送。";return;}
+    setSendDisabled(true);
     notice.textContent="正在发送…";
     const id=uid();
     try {
       const result=await collabApi("im/weixin/send",testOnly?{id,test:true}:{id,text},16000);
       if(!active()) return;
       notice.textContent=output[result.status]??output.unknown;
+      if(result.status==="accepted"&&report) {
+        input.disabled=false;
+        return;
+      }
       if(result.status==="accepted"&&!testOnly) input.value="";
       if(!["accepted","rejected"].includes(result.status)) return;
     } catch(error) {
@@ -800,28 +948,83 @@ function openWeixinComposer(prefill="") {
       notice.textContent=error.status>=400&&error.status<500?error.message:output.unknown;
       return;
     }
-    test.disabled=submit.disabled=input.disabled=false;
+    setSendDisabled(false);
   }
   form.onsubmit=event=>{event.preventDefault();void send(false);};
-  test.onclick=()=>void send(true);
+  if(test) test.onclick=()=>void send(true);
   void collabApi("im/weixin/outbound",undefined,8000).then(result=>{
     if(!active()) return;
     if(result.outbound!=="ready") {
       notice.textContent=availability[result.outbound]??"当前版本暂未启用微信发送。";
       return;
     }
-    notice.textContent=prefill?"确认下方内容后发送，不会附带任务备注或听记原文。":"可以先发一条不含工作内容的测试消息。";
-    test.disabled=submit.disabled=input.disabled=false;
+    notice.textContent=report?"请确认这份"+report+"正文。勾选测试后，微信消息会加上测试标记。":prefill?
+      "确认内容后发送，不会附带任务备注或听记原文。":"可以先发一条不含工作内容的测试消息。";
+    setSendDisabled(false);
     input.focus();
   }).catch(()=>{if(active())notice.textContent="暂时无法读取微信连接，请稍后重试。";});
 }
+const workspaceTaskNumbers=new Map();
+let workspaceNumberRequest;
+function workspaceTaskNumber(id) {return workspaceTaskNumbers.get(id);}
+async function syncWorkspaceTaskNumbers(workspace=data) {
+  if(!isPersonalHearing()) return;
+  if(workspaceNumberRequest) await workspaceNumberRequest;
+  if(workspaceNumberRequest) return syncWorkspaceTaskNumbers(workspace);
+  const tasks=workspace.tasks.filter(task=>!task.sample&&task.id&&task.id.length<=240&&!workspaceTaskNumbers.has(task.id))
+    .map(task=>({id:task.id,created:Number.isSafeInteger(task.created)&&task.created>=0?task.created:0}));
+  if(!tasks.length) return;
+  const request=collabApi("workspace/task-numbers",{tasks},8000).then(({numbers})=>{
+    for(const [id,number] of Object.entries(numbers??{})) workspaceTaskNumbers.set(id,number);
+  }).catch(()=>{}).finally(()=>{if(workspaceNumberRequest===request) workspaceNumberRequest=null;});
+  workspaceNumberRequest=request;
+  return request;
+}
+let intakeCatalogSignature="",intakeCatalogRequest,intakeCatalogQueued=false;
+function syncIntakeCatalog(workspace=data) {
+  if(!isPersonalHearing()||localStorage.getItem(key)!==lastWorkspaceValue) return;
+  if(intakeCatalogRequest) {intakeCatalogQueued=true;return intakeCatalogRequest;}
+  const lists=workspace.lists.filter(list=>listState(list)==="active").map(({id,name})=>({id,name}));
+  const projects=(workspace.projects??[]).filter(project=>["active","planned"].includes(projectStatus(project))).map(project=>({
+    id:project.id,name:project.name,aliases:project.aliases??"",status:projectStatus(project)
+  }));
+  const catalog={device:imDevice(),lists,projects};
+  const signature=JSON.stringify(catalog);
+  if(signature!==intakeCatalogSignature) {
+    intakeCatalogRequest=collabApi("workspace/intake-context",catalog,5000)
+      .then(({active})=>{if(active) intakeCatalogSignature=signature;})
+      .catch(()=>{}).finally(()=>{
+        intakeCatalogRequest=null;
+        if(intakeCatalogQueued) {intakeCatalogQueued=false;void syncIntakeCatalog();}
+      });
+  }
+  return intakeCatalogRequest;
+}
+function startWorkspaceIntake() {
+  if(!isPersonalHearing()) return;
+  const check=async()=>{
+    await Promise.allSettled([syncIntakeCatalog(),syncWorkspaceTaskNumbers()]);
+    await Promise.allSettled([importImInbox(),syncHearingDeletions().then(()=>importHearingInbox(undefined,5000))]);
+    await syncWechatTaskUpdates();
+  };
+  void check();
+  setInterval(check,60000);
+  document.addEventListener("visibilitychange",()=>{
+    if(document.visibilityState==="visible") void check();
+  });
+}
+const isIntakeTaskId=id=>/^(?:hearing|im)-[a-f0-9-]{36}$/i.test(id);
+function workspaceIntakeTaskIds(workspace) {
+  const imIds=(workspace.imDeletedTaskIds??[]).map(id=>"im-"+id);
+  return [...new Set([...workspace.tasks.map(task=>task.id),...imIds].filter(isIntakeTaskId))];
+}
 const wechatDay=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Shanghai",year:"numeric",month:"2-digit",day:"2-digit"});
-let wechatReminderSource=false,wechatReminderSignature="",wechatReminderSync,needsWechatReminderSync=false;
+let wechatReminderSource=false,wechatWeeklyEnabled=false,wechatDailyEnabled=false,wechatReminderSignature="",wechatReminderSync,needsWechatReminderSync=false;
 function wechatReminderRows(workspace=data) {
   const todayChina=wechatDay.format(Date.now());
   return workspace.tasks.flatMap(task=>{
     const list=workspace.lists.find(item=>item.id===task.list);
-    if(task.sample||isStarterReportTask(task)||list?.deletedAt||(list?.archivedAt&&!task.done)||
+    if(task.closedAt||task.sample||isStarterReportTask(task)||list?.deletedAt||(list?.archivedAt&&!task.done)||
       (task.done&&task.completedDate!==todayChina)) return [];
     if(!task.title?.trim()||!task.id||task.id.length>240) return [];
     const personal=isPrivateWorkspaceTask(task,workspace);
@@ -833,21 +1036,30 @@ function wechatReminderRows(workspace=data) {
       completed:task.completedDate||"",time:/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(task.time)?task.time:"",done:Boolean(task.done),work,touched}];
   });
 }
-async function enableWechatReminderSync() {
+async function enableWechatReminderSync(sync=true) {
   const result=await collabApi("im/weixin/reminders?device="+encodeURIComponent(imDevice()),undefined,8000);
   wechatReminderSource=result.enabled===true&&result.source===true;
-  if(wechatReminderSource) scheduleWechatReminderSync(); else wechatReminderSignature="";
+  wechatWeeklyEnabled=result.weekly===true;
+  wechatDailyEnabled=result.daily===true;
+  if(!wechatReminderSource) wechatReminderSignature="";
+  else if(sync) scheduleWechatReminderSync();
   return result;
 }
 function scheduleWechatReminderSync(workspace=data) {
   if(!wechatReminderSource||localStorage.getItem(key)!==lastWorkspaceValue) return;
   if(wechatReminderSync) {needsWechatReminderSync=true;return;}
   const rows=wechatReminderRows(workspace);
-  const signature=JSON.stringify([wechatDay.format(Date.now()),rows]);
+  const todayChina=wechatDay.format(Date.now());
+  const week=wechatWeeklyEnabled?wechatReportSnapshot("week",todayChina,todayChina,workspace):null;
+  const dailyReport=wechatDailyEnabled?wechatReportSnapshot("day",todayChina,todayChina,workspace):null;
+  const taskIds=workspaceIntakeTaskIds(workspace);
+  const signature=JSON.stringify([todayChina,rows,week,dailyReport,taskIds]);
   if(signature===wechatReminderSignature) return;
-  wechatReminderSync=collabApi("im/weixin/reminders/sync",{device:imDevice(),rows},12000)
+  wechatReminderSync=collabApi("im/weixin/reminders/sync",{device:imDevice(),rows,week,dailyReport,taskIds},12000)
     .then(result=>{
       wechatReminderSource=result.enabled===true&&result.source===true;
+      wechatWeeklyEnabled=result.weekly===true;
+      wechatDailyEnabled=result.daily===true;
       if(wechatReminderSource) wechatReminderSignature=signature;
     }).catch(()=>{}).finally(()=>{
       wechatReminderSync=null;
@@ -858,23 +1070,61 @@ function openWechatReminders(back) {
   settingsSubpage("微信通知",'<div id="wechat-reminders-host"><p role="status" class="settings-note">正在读取通知设置…</p></div>');
   const host=$("wechat-reminders-host"), active=()=>dialog.open&&host.isConnected;
   const goBack=back?'<button type="button" class="secondary" id="wechat-notification-back">返回</button>':"";
+  const checked=value=>value?" checked":"";
+  const sendStates={accepted:"微信接口已接收",unknown:"送达未确认，请在微信查看",rejected:"微信拒绝发送",expired:"微信授权失效",
+    "awaiting-sync":"等待本期素材与新待办同步",empty:"本期暂无工作素材","too-long":"本期素材过长",
+    "model-unconfigured":"未配置写作模型","model-failed":"模型生成失败"};
+  const notificationTime=new Intl.DateTimeFormat("zh-CN",{timeZone:"Asia/Shanghai",month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+  const formatTime=value=>notificationTime.format(value);
+  const sendStatus=record=>sendStates[record.status]??"状态待确认";
+  const numberInput=(name,value)=>'<input name="'+name+'" type="number" min="1" max="168" step="1" required'+attr("value",value)+'>';
+  const timeInput=(name,value)=>'<input name="'+name+'" type="time" required'+attr("value",value)+'>';
+  const toggle=(name,label,value)=>'<label class="toggle-field"><input type="checkbox" name="'+name+'"'+checked(value)+'>'+label+'</label>';
+  function reportStatus(cfg,kind) {
+    const label=kind==="daily"?"日报":"周报";
+    const next=cfg[kind+"NextAt"], last=cfg[kind+"Last"];
+    return [
+      next?"下次发送 "+formatTime(next):"",
+      last?last.end+" · "+sendStatus(last):"暂无发送记录",
+      cfg[kind+"ModelConfigured"]?"":"请在 AI 模型设置中配置"+label+"写作模型。"
+    ].filter(Boolean).join("　");
+  }
+  function reportFields(cfg,kind) {
+    if(!cfg[kind+"Clock"]) return "";
+    const daily=kind==="daily", label=daily?"日报":"周报";
+    const weeklyDay=!daily&&Number.isInteger(cfg.weeklyDay)?field("发送星期",'<select name="weeklyDay">'+
+      options(["周日","周一","周二","周三","周四","周五","周六"].map((name,day)=>[String(day),name]),String(cfg.weeklyDay))+
+      '</select>'):"";
+    return '<section class="wechat-weekly-settings">'+toggle(kind,daily?"每天发送 AI 日报":"每周发送 AI 周报",cfg[kind])+
+      '<div class="fields">'+weeklyDay+field("发送时间",timeInput(kind+"Clock",cfg[kind+"Clock"]))+'</div>'+
+      '<p class="settings-note" id="wechat-'+kind+'-status">'+esc(reportStatus(cfg,kind))+'</p><details>'+
+      '<summary>'+label+'模板</summary>'+field(label+"栏目和写法",'<textarea name="'+kind+
+        'Template" rows="7" maxlength="4000">'+esc(cfg[kind+"Template"])+'</textarea>',true)+'</details></section>';
+  }
+  function syncStatus(cfg) {
+    if(!cfg.enabled) return "自动通知已关闭。";
+    const sync=cfg.lastSync?"素材快照更新于 "+formatTime(cfg.lastSync):"等待同步任务和报告素材";
+    const source=cfg.source?"当前浏览器同步":cfg.boundSource?"由其他设备同步，保存后切换到这里":"等待设置同步来源";
+    const connection={unbound:"微信未绑定","needs-message":"请在微信给机器人发一条消息",connecting:"微信正在连接"}[cfg.outbound];
+    const kinds={weekly:"周报",daily:"日报",brief:"简报",deadline:"截止提醒"};
+    const last=cfg.last?"最近发送："+(kinds[cfg.last.kind]??"通知")+" · "+sendStatus(cfg.last):"";
+    return [source,sync,connection,last].filter(Boolean).join("　");
+  }
   void enableWechatReminderSync().then(cfg=>{
     if(!active()) return;
-    const checked=value=>value?" checked":"";
-    const state={accepted:"微信已接收",unknown:"送达未确认，不自动重发",rejected:"微信拒绝发送",expired:"微信授权失效"};
-    const recent=cfg.last?"最近一次："+imDate.format(cfg.last.at)+" · "+(state[cfg.last.status]??"状态待确认"):"还没有自动发送记录";
-    const source=cfg.enabled?(cfg.source?"本浏览器是任务同步来源。":"自动通知正在使用另一台设备的数据；在这里保存将切换同步来源。"):"目前未开启自动发送。";
     host.innerHTML='<form id="wechat-reminders-form" class="collab-form">'+
-      '<p class="settings-note">北京时间，只发到你已绑定的微信。关浏览器后仍可按已同步任务发送，Mac 需保持开机、联网，且罗盘服务在运行。</p>'+
-      '<label class="toggle-field"><input type="checkbox" name="enabled"'+checked(cfg.enabled)+'>开启微信自动通知</label>'+
-      '<label class="toggle-field"><input type="checkbox" name="deadline"'+checked(cfg.deadline)+'>任务截止提醒</label>'+
-      '<div class="fields">'+field("第一次提前（小时）",'<input name="first" type="number" min="1" max="168" step="1" required'+attr("value",cfg.first)+'>')+
-      field("第二次提前（小时）",'<input name="second" type="number" min="1" max="168" step="1" required'+attr("value",cfg.second)+'>')+'</div>'+
-      '<p class="settings-note">仅提醒填写了截止日期和具体时间、且尚未完成的任务。</p>'+
-      '<label class="toggle-field"><input type="checkbox" name="brief"'+checked(cfg.brief)+'>每日工作简报</label>'+
-      field("每天发送时间",'<input name="clock" type="time" required'+attr("value",cfg.clock)+'>',true)+
-      '<p class="settings-note">简报列今日完成、今日未完成和明日安排，只统计归入工作清单或项目的任务。不发送备注或听记。</p>'+
-      '<p role="status" id="wechat-reminders-status" class="settings-note">'+esc(source+" "+recent)+'</p>'+
+      '<p class="settings-note">按北京时间发给已绑定的本人微信。'+(cfg.backgroundIntake?
+        "Mac 服务运行时，新听记和明确的消息待办会自动入库。":"Mac 服务在线时可用已同步的素材发送。")+'</p>'+
+      toggle("enabled","开启微信自动通知",cfg.enabled)+
+      reportFields(cfg,"daily")+reportFields(cfg,"weekly")+
+      '<section class="wechat-weekly-settings">'+toggle("deadline","任务截止提醒",cfg.deadline)+
+      '<div class="fields">'+field("第一次提前（小时）",numberInput("first",cfg.first))+
+      field("第二次提前（小时）",numberInput("second",cfg.second))+'</div>'+
+      '<p class="settings-note">适用于填写了截止日期和时间的未完成任务。</p></section>'+
+      '<section class="wechat-weekly-settings">'+toggle("brief","每日任务简报",cfg.brief)+
+      '<div class="fields">'+field("发送时间",timeInput("clock",cfg.clock))+'</div>'+
+      '<p class="settings-note">汇总今日完成、待办与明日安排。启用 AI 日报时，简报暂停发送。</p></section>'+
+      '<p role="status" id="wechat-reminders-status" class="settings-note">'+esc(syncStatus(cfg))+'</p>'+
       '<div class="modal-foot">'+goBack+'<button class="primary" type="submit">保存通知设置</button></div></form>';
     if(back) $("wechat-notification-back").onclick=back;
     const form=$("wechat-reminders-form"), status=$("wechat-reminders-status");
@@ -885,12 +1135,29 @@ function openWechatReminders(back) {
       button.disabled=true;
       try {
         if(wechatReminderSync) await wechatReminderSync;
-        const rows=f.enabled.checked?wechatReminderRows():[];
-        const result=await collabApi("im/weixin/reminders",{device:imDevice(),enabled:f.enabled.checked,deadline:f.deadline.checked,
-          brief:f.brief.checked,first:Number(f.first.value),second:Number(f.second.value),clock:f.clock.value,rows},15000);
+        if(localStorage.getItem(key)!==lastWorkspaceValue) throw Error("其他标签页刚更新了任务，请先刷新再保存。");
+        const enabled=f.enabled.checked;
+        const rows=enabled?wechatReminderRows():[];
+        const day=wechatDay.format(Date.now());
+        const weekly=f.weekly?.checked, daily=f.daily?.checked;
+        const result=await collabApi("im/weixin/reminders",{device:imDevice(),enabled,deadline:f.deadline.checked,
+          brief:f.brief.checked,first:Number(f.first.value),second:Number(f.second.value),clock:f.clock.value,rows,
+          taskIds:enabled?workspaceIntakeTaskIds(data):[],
+          weekly,weeklyDay:f.weeklyDay?Number(f.weeklyDay.value):undefined,
+          weeklyClock:f.weeklyClock?.value,weeklyTemplate:f.weeklyTemplate?.value,
+          week:enabled&&weekly?wechatReportSnapshot("week",day):null,
+          daily,dailyClock:f.dailyClock?.value,dailyTemplate:f.dailyTemplate?.value,
+          dailyReport:enabled&&daily?wechatReportSnapshot("day",day):null},15000);
         wechatReminderSource=result.enabled&&result.source;
+        wechatWeeklyEnabled=result.weekly===true;
+        wechatDailyEnabled=result.daily===true;
         wechatReminderSignature="";
-        if(active()) status.textContent=result.enabled?"已启用，任务已同步。不会补发开启前的通知。":"已关闭自动通知。";
+        if(!active()) return;
+        for(const kind of ["daily","weekly"]) {
+          const summary=$("wechat-"+kind+"-status");
+          if(summary) summary.textContent=reportStatus(result,kind);
+        }
+        status.textContent="设置已保存。"+syncStatus(result);
       } catch(error) {
         if(active()) status.textContent=error.message;
       } finally {
@@ -905,8 +1172,15 @@ function openWechatReminders(back) {
 }
 function startWechatReminderSync() {
   if(!isPersonalHearing()&&localStorage.getItem(imReceiverKey)!=="1") return;
-  const check=()=>void enableWechatReminderSync().catch(()=>{});
-  check();
+  const check=async()=>{
+    try {
+      const cfg=await enableWechatReminderSync(false);
+      if(!cfg.source||!cfg.enabled) return;
+      if(!isPersonalHearing()&&(cfg.daily||cfg.weekly)) await importImInbox().catch(()=>{});
+      scheduleWechatReminderSync();
+    } catch { /* The next check retries when the local service becomes available. */ }
+  };
+  void check();
   setInterval(check,60000);
 }
 function weixinStatus() {
@@ -1128,6 +1402,7 @@ document.addEventListener("click",event=>{
     if(!row) return;
     const id="im-"+row.id;
     if(button.dataset.imTaskAction==="locate") {
+      refreshImWorkspace();
       if(!locateWorkspaceTask(id)&&!data.tasks.some(task=>task.id===id)) search(row.draft.title);
       return;
     }
@@ -1139,7 +1414,12 @@ document.addEventListener("click",event=>{
       }
     });
     if(button.dataset.imTaskAction==="settings") return void openImConnections();
-    if(button.dataset.imTaskAction==="search") return search(row.draft.title);
+    if(button.dataset.imTaskAction==="recover") return openImTaskRecovery(row);
+    if(button.dataset.imTaskAction==="search") {
+      refreshImWorkspace();
+      if(data.tasks.some(task=>task.id===id)) return locateWorkspaceTask(id);
+      return search(row.draft.title);
+    }
     return;
   }
   if(button.dataset.imGroup) return void showImGroup(button.dataset.imGroup);

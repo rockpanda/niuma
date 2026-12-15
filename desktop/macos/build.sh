@@ -37,10 +37,16 @@ app="$distribution/牛马罗盘.app"
 bundle="$app/Contents"
 workbench="$bundle/Resources/workbench"
 mkdir -p "$bundle/MacOS" "$bundle/Helpers" "$workbench"
+version="$(sed -nE 's/^[[:space:]]*<span class="sidebar-version"[^>]*>v([0-9]+\.[0-9]+\.[0-9]+)<\/span>$/\1/p' "$project/dist/index.html")"
+if [[ -z "$version" ]]; then
+    echo '工作台页面缺少版本号' >&2
+    exit 1
+fi
 install -m 644 "$desktop/Info.plist" "$bundle/Info.plist"
+/usr/libexec/PlistBuddy -c "Set CFBundleShortVersionString $version" "$bundle/Info.plist"
 install -m 755 "$runtime/bin/node" "$bundle/Helpers/node"
 install -m 644 "$runtime/LICENSE" "$bundle/Resources/Node-LICENSE.txt"
-install -m 644 "$project/server.mjs" "$project/private-sync.mjs" "$project/integrations.mjs" "$project/im-intake.mjs" "$project/weixin.mjs" "$project/wechat-reminders.mjs" "$project/archive-search.mjs" "$desktop/desktop-entry.mjs" "$workbench"
+install -m 644 "$project/server.mjs" "$project/private-sync.mjs" "$project/integrations.mjs" "$project/im-intake.mjs" "$project/weixin.mjs" "$project/wechat-reminders.mjs" "$project/background-intake.mjs" "$project/archive-search.mjs" "$desktop/desktop-entry.mjs" "$workbench"
 mkdir -p "$workbench/vendor/QRCode"
 install -m 644 "$project"/vendor/QRCode/* "$workbench/vendor/QRCode"
 mkdir "$workbench/dist"
@@ -59,7 +65,6 @@ install -m 644 "$desktop/使用说明.txt" "$distribution/使用说明.txt"
 
 archive="$stage/desktop.zip"
 /usr/bin/ditto -c -k --sequesterRsrc "$distribution" "$archive"
-version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$bundle/Info.plist")"
 destination="$output/Niuma-Compass-$version-macOS-$variant.zip"
 mv "$archive" "$destination"
 printf '%s\n' "$destination"

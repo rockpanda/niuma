@@ -38,11 +38,17 @@ function reportPeriod(type,day) {
 function reportKey(type,day) {
   return type+"-"+reportPeriod(type,day).start;
 }
-function reportDraftFor(type,day) {
-  const draft=data.reportDrafts?.[reportKey(type,day)];
+function reportDraftFor(type,day,workspace=data) {
+  const draft=workspace.reportDrafts?.[reportKey(type,day)];
+  const storedText=typeof draft?.text==="string"?draft.text:"";
+  const generatedBody=typeof draft?.generatedBody==="string"?draft.generatedBody:"";
+  const generatedAt=Number.isFinite(draft?.generatedAt)?draft.generatedAt:0;
+  const materialBody=value=>value?.replace(/^#\s*[日周]报[^\r\n]*[\r\n]+/,"").trim();
+  const rawReport=!generatedBody&&[draft?.reviewed,draft?.autoBody].some(value=>
+    typeof value==="string"&&materialBody(storedText)===materialBody(value));
   return {type,day,
-    phase:draft?.phase==="write"||(!draft?.phase&&draft?.text)?"write":"review",
-    text:typeof draft?.text==="string"?draft.text:"",
+    phase:draft?.phase==="review"?"review":"write",
+    text:rawReport?"":storedText,generatedBody,generatedAt,
     reviewed:typeof draft?.reviewed==="string"?draft.reviewed:"",
     edits:draft?.edits&&typeof draft.edits==="object"?draft.edits:{},
     extras:Array.isArray(draft?.extras)?draft.extras:[],
@@ -59,12 +65,12 @@ function restoreReportDraft() {
   reportAi.status="";
 }
 function storeReportDraft() {
-  const {type,day,phase,text,reviewed,edits,extras,reviewedExtras}=reportState;
+  const {type,day,phase,text,reviewed,edits,extras,reviewedExtras,generatedBody,generatedAt}=reportState;
   data.reportSelection={type,day};
   data.reportDrafts??={};
   const key=reportKey(type,day);
   // Merge with old drafts so their original saved fields remain readable in backups.
-  data.reportDrafts[key]={...data.reportDrafts[key],phase,text,reviewed,edits,extras,reviewedExtras};
+  data.reportDrafts[key]={...data.reportDrafts[key],phase,text,reviewed,edits,extras,reviewedExtras,generatedBody,generatedAt};
   try {saveWorkspace();return true;}
   catch {toast("报告草稿写入失败，请检查本机存储空间");return false;}
 }
@@ -80,10 +86,10 @@ function isStarterReportTask(t) {
 }
 const isHearingReportTask = task=>Boolean(task.hearingRecordId)||task.id.startsWith("hearing-");
 const reportDayOf = time=>Number.isFinite(time)&&time>0?dateKey(new Date(time)):"";
-function tasksForReport() {
-  return data.tasks.filter(task=>{
-    const state=listState(listFor(task.list));
-    return !isPrivateWorkspaceTask(task)&&!isStarterReportTask(task)&&(state==="active"||state==="archived"&&task.done);
+function tasksForReport(workspace=data) {
+  return workspace.tasks.filter(task=>{
+    const state=listState(workspace.lists.find(list=>list.id===task.list));
+    return !isPrivateWorkspaceTask(task,workspace)&&!isStarterReportTask(task)&&(state==="active"||state==="archived"&&task.done);
   });
 }
 function reportTaskStatus(task,day) {
@@ -108,8 +114,17 @@ function reportTaskStatus(task,day) {
   if(current.completedDate>day) return {stage:"todo",completedDate:""};
   return current;
 }
-function reportTaskRow(task,period,asOf,historicalDay) {
+function reportTaskRow(task,period,asOf,historicalDay,workspace) {
   const {start,end,nextStart,nextEnd}=period;
+  const closedDay=reportDayOf(task.closedAt);
+  if(closedDay&&closedDay<=asOf) {
+    if(!task.closureResult||!reportInRange(closedDay,start,end)) return null;
+    const project=workspace.projects?.find(item=>item.id===task.projectId)?.name??"";
+    const classification=classifyReportLine([task.title,task.tags,project].join(" "));
+    const category=classification==="other"?(reportFallback[task.list]??classification):classification;
+    return {id:"task:"+task.id,taskId:task.id,text:task.title,progress:task.closureResult,
+      source:"任务",status:"已关闭",category,project,projectId:task.projectId||"",nextCandidate:false,risk:"",dateLabel:"关闭于",date:closedDay};
+  }
   const created=reportDayOf(task.created);
   const inPeriod=day=>reportInRange(day,start,end);
   const taskStatus=reportTaskStatus(task,historicalDay);
@@ -121,32 +136,33 @@ function reportTaskRow(task,period,asOf,historicalDay) {
   const overdue=!done&&asOf>=start&&task.date&&task.date<asOf;
   const scheduled=!done&&reportInRange(task.date,nextStart,nextEnd);
   if(!completed&&!active&&!overdue&&!scheduled) return null;
-  const project=projectFor(task.projectId)?.name??"";
+  const project=workspace.projects?.find(item=>item.id===task.projectId)?.name??"";
   const hearing=isHearingReportTask(task);
   const createdStart=hearing&&typeof hearingTaskStart==="function"?hearingTaskStart(task.created):null;
   const displayStart=createdStart&&task.startDate===createdStart.startDate&&task.startTime===createdStart.startTime?"":task.startDate;
   const classification=classifyReportLine([task.title,task.tags,project].join(" "));
   const category=overdue?"issues":scheduled&&(!active||taskStatus.stage==="todo")?"next":classification==="other"?
-    reportFallback[task.list]??classifyReportLine(listFor(task.list)?.name??""):classification;
-  return {id:"task:"+task.id,taskId:task.id,text:task.title,category,source:hearing?"听记待办":task.imSource==="dingtalk"?"钉钉待办":["wechat","weixin"].includes(task.imSource)?"微信待办":"任务",
+    reportFallback[task.list]??classifyReportLine(workspace.lists.find(list=>list.id===task.list)?.name??""):classification;
+  const progress=(completed&&task.completionResult)|| (task.activity??[]).find(entry=>inPeriod(reportDayOf(entry.when))&&(!historicalDay||reportDayOf(entry.when)<=historicalDay)&&entry.message.startsWith("微信进展："))?.message.slice(5);
+  return {id:"task:"+task.id,taskId:task.id,text:task.title,progress,category,source:hearing?"听记待办":task.imSource==="dingtalk"?"钉钉待办":["wechat","weixin"].includes(task.imSource)?"微信待办":"任务",
     status:stages[taskStatus.stage],risk:overdue?"已逾期":"",project,projectId:task.projectId||"",nextCandidate:scheduled,dateLabel:taskStatus.completedDate?"完成于":task.date?"截止":"开始",
     date:taskStatus.completedDate||task.date||displayStart};
 }
 const reportIdentity = text=>text.normalize("NFKC").replace(/^\s*【跟进引导】\s*/,"").replace(/[\s\p{P}]+/gu,"").toLowerCase();
 const validReportExtra = row=>row&&typeof row.id==="string"&&typeof row.text==="string"&&row.text.trim()&&reportCategory(row.category);
 
-function reportRows(state=reportState) {
+function reportRows(state=reportState,workspace=data) {
   const period=reportPeriod(state.type,state.day);
   const {start,end}=period;
-  const now=currentDay();
+  const now=state.asOf??currentDay();
   const historicalDay=state.type==="day"&&end<now?end:"";
-  const rows=tasksForReport().map(task=>reportTaskRow(task,period,end<now?end:now,historicalDay)).filter(Boolean);
+  const rows=tasksForReport(workspace).map(task=>reportTaskRow(task,period,end<now?end:now,historicalDay,workspace)).filter(Boolean);
   const known=new Set(rows.map(row=>reportIdentity(row.text)));
   const add=row=>{
     const key=reportIdentity(row.text);
     if(key&&!known.has(key)) {rows.push(row);known.add(key);}
   };
-  for(const review of (data.reviews??[]).filter(row=>reportInRange(row.day,start,end)).sort((a,b)=>a.day.localeCompare(b.day))) {
+  for(const review of (workspace.reviews??[]).filter(row=>reportInRange(row.day,start,end)).sort((a,b)=>a.day.localeCompare(b.day))) {
     for(const [field,category] of [["wins",""],["issues","issues"],["next","next"]]) {
       for(const line of reportLines(review[field])) {
         add({id:JSON.stringify(["review",review.day,field,line]),text:line,category:category||classifyReportLine(line),
@@ -157,7 +173,7 @@ function reportRows(state=reportState) {
   if(state.type==="week") {
     const taskRows=new Map(rows.filter(row=>row.taskId).map(row=>[row.taskId,row.id]));
     for(let day=start;day<=end;day=addDays(day,1)) {
-      const extras=data.reportDrafts?.["day-"+day]?.reviewedExtras;
+      const extras=workspace.reportDrafts?.["day-"+day]?.reviewedExtras;
       if(!Array.isArray(extras)) continue;
       for(const row of extras.filter(validReportExtra)) add({id:"daily:"+day+":"+row.id,text:row.text,category:row.category,
         source:"已校对日报补充",date:day,mergeInto:taskRows.get(row.attachedTaskId)});
@@ -197,7 +213,7 @@ function reportMeta(row) {
 }
 function reportEntryText(row) {
   const meta=reportMeta(row).slice(1);
-  const value=row.text.trim().replace(/\r?\n/g,"\n  ");
+  const value=(row.text.trim()+(row.progress?"｜进展："+row.progress:"")).replace(/\r?\n/g,"\n  ");
   return value+(meta.length?"（"+meta.join(" · ")+"）":"");
 }
 function reportProjectFollowUps(included) {
@@ -229,45 +245,111 @@ function reportBody(state,included) {
   const followUp=state.type==="week"?reportProjectFollowUps(included):"";
   return groups.length?["# "+reportNames[state.type]+"｜"+range,...groups,...(followUp?[followUp]:[])].join("\n\n"):"";
 }
-function reviewReport(state=reportState) {
-  const {included,omitted}=groupReportRows(reportRows(state));
+function reviewReport(state=reportState,workspace=data) {
+  const {included,omitted}=groupReportRows(reportRows(state,workspace));
   return {included,omitted,body:reportBody(state,included)};
+}
+
+function dailyReportTaskRefs(included) {
+  if(typeof intakeRules==="undefined"||!intakeRules.reportTaskRefs) return [];
+  return intakeRules.reportTaskRefs(included.flatMap(row=>[row,...row.merged]).map(row=>({id:row.taskId,title:row.text})));
+}
+function wechatReportSnapshot(type,day,asOf=day,workspace=data) {
+  const draft=reportDraftFor(type,day,workspace);
+  const {start,end}=reportPeriod(type,day);
+  const {body:source,included}=reviewReport({...draft,asOf},workspace);
+  const projectNames=[...new Set(included.flatMap(row=>[row,...row.merged])
+    .map(row=>row.project?.trim()).filter(name=>name&&name.length<=100&&!/[\r\n]/.test(name)))].slice(0,200);
+  const saved=workspace.reportDrafts?.[type+"-"+start];
+  const manual=draft.text.trim()&&draft.text!==draft.reviewed&&draft.text!==saved?.autoBody&&draft.text!==draft.generatedBody;
+  const text=(manual?draft.text:source).trim();
+  const tooLong=text.length>20000||Boolean(manual&&source.length>80000);
+  return {end,text:tooLong?"":text,source:!tooLong&&manual?source:"",tooLong,taskIds:workspaceIntakeTaskIds(workspace),...(type==="day"?{taskRefs:dailyReportTaskRefs(included).slice(0,500)}:{}),...(projectNames.length?{projectNames}:{})};
+}
+
+function useGeneratedReportDraft(draft) {
+  if(!draft?.body||!Number.isFinite(draft.generatedAt)) return false;
+  Object.assign(reportState,{phase:"write",text:draft.body,generatedBody:draft.body,generatedAt:draft.generatedAt});
+  reportAi.suggestion=null;
+  reportAi.status="";
+  const saved=storeReportDraft();
+  renderPanel();
+  return saved;
+}
+const reportPreviewPath=type=>"im/weixin/"+(type==="week"?"weekly":"daily")+"-preview";
+async function loadGeneratedReportDraft() {
+  const {type,day}=reportState;
+  const {start,end}=reportPeriod(type,day);
+  try {
+    const {draft}=await collabApi(reportPreviewPath(type)+"?end="+encodeURIComponent(end),undefined,8000);
+    if(view!=="reports"||reportState.type!==type||start!==reportPeriod(type,reportState.day).start||
+      !draft?.body||draft.generatedAt<=reportState.generatedAt||localStorage.getItem(key)!==lastWorkspaceValue) return;
+    if(reportState.text!==reportState.generatedBody&&reportState.text.trim()) return;
+    useGeneratedReportDraft(draft);
+  } catch { /* Saved local text remains editable while the service is unavailable. */ }
+}
+async function openReportGeneration() {
+  if(localStorage.getItem(key)!==lastWorkspaceValue) return toast("其他标签页已更新工作区，请刷新后重试");
+  const {type,day}=reportState;
+  const label=reportNames[type];
+  const {start,end}=reportPeriod(type,day);
+  modal("生成"+label,'<div class="collab-form"><p class="settings-note">'+esc(start===end?start:start+" 至 "+end)+'</p>'+
+    '<p class="settings-note" role="status" id="weekly-test-status">正在读取模型与模板…</p>'+
+    '<div id="weekly-test-template"></div><div class="modal-foot">'+
+    '<button class="primary" type="button" id="weekly-test-generate" disabled>'+icon("spark")+
+    (reportState.text.trim()?"生成并替换正文":"生成正文")+'</button></div></div>');
+  const status=$("weekly-test-status"),button=$("weekly-test-generate");
+  const active=()=>dialog.open&&button.isConnected&&
+    reportKey(reportState.type,reportState.day)===reportKey(type,day);
+  try {
+    const [settings]=await Promise.all([
+      collabApi(reportPreviewPath(type),undefined,8000),
+      syncReportHearingTasks(),
+      isPersonalHearing()?importImInbox().catch(()=>{}):undefined
+    ]);
+    if(!active()) return;
+    const report=wechatReportSnapshot(type,day,wechatDay.format(Date.now()));
+    if(report.tooLong||!report.text) {
+      status.textContent="本期素材为空或过长，请检查工作素材。";
+      return;
+    }
+    if(!Object.hasOwn(settings,"draft")) {
+      status.textContent="请重启本机罗盘服务以启用新版"+label+"生成。";
+      return;
+    }
+    const {model,template}=settings;
+    if(!model) {status.textContent="请先在「AI 模型设置」中配置"+label+"写作模型。";return;}
+    status.textContent="本期工作素材将提交给 "+model.label+"（"+model.host+"）按模板生成"+label+"。"+
+      "生成后可直接修改和复制正文。";
+    $("weekly-test-template").innerHTML='<details class="weekly-test-template"><summary>查看已保存的'+label+'模板</summary><pre>'+esc(template)+'</pre></details>';
+    button.disabled=false;
+    button.onclick=event=>void runCollabAction(event.currentTarget,async()=>{
+      status.textContent="正在按模板撰写"+label+"…";
+      try {
+        const result=await collabApi(reportPreviewPath(type),{target:model.target,report,saveDraft:true},95000);
+        if(!active()) return;
+        if(localStorage.getItem(key)!==lastWorkspaceValue) {
+          status.textContent=label+"已生成。工作区在其他标签页更新了，请刷新后查看。";
+          return;
+        }
+        dialog.close();
+        if(useGeneratedReportDraft(result.draft)) toast(label+"已生成，可以直接修改或复制");
+      } catch(error) {
+        if(active()) status.textContent=error.message||"生成"+label+"失败，请稍后重试。";
+      }
+    });
+  } catch(error) {
+    if(active()) status.textContent=error.status===404?"请重启本机罗盘服务以启用"+label+"生成。":error.message;
+  }
 }
 
 function weeklyUpdateButton() {
   return '<button type="button" class="secondary" id="weekly-update"'+(weeklyUpdating?" disabled":"")+'>'+
-    icon("calendar")+(weeklyUpdating?"正在更新数据…":"更新数据")+'</button>';
+    icon("calendar")+(weeklyUpdating?"正在更新…":"更新素材")+'</button>';
 }
 
-const projectMatchText=value=>(value??"").normalize("NFKC").toLowerCase();
-const projectMatchKey=value=>projectMatchText(value).replace(/[^\p{L}\p{N}]/gu,"");
-const genericProjectNames=new Set(["项目","平台","系统","产品","方案","技术","工作","支持","建设","管理","客户","更新","整理","进行","测试","验证","验收"]);
-const projectNameEquivalents=[["四川航空","川航"]];
-function projectAssignmentIndex(projects=data.projects??[]) {
-  return projects.filter(project=>["planned","active"].includes(projectStatus(project))).map(project=>{
-    const bracketNames=[...projectMatchText(project.name).matchAll(/\(([^()]+)\)/g)].map(match=>match[1]);
-    const names=new Set([project.name,...bracketNames,...(project.aliases??"").split(/[,，、;；\n]/)].map(projectMatchKey)
-      .filter(name=>name.length>=2&&!genericProjectNames.has(name)));
-    for(const equivalents of projectNameEquivalents) {
-      if([...names].some(name=>equivalents.some(alias=>name.startsWith(alias)))) {
-        for(const alias of equivalents) names.add(alias);
-      }
-    }
-    const aliases=[...names].map(name=>/^[a-z0-9]+$/.test(name)?new RegExp("(?<![a-z0-9])"+name+"(?![a-z0-9])"):name);
-    return {project,aliases};
-  });
-}
-function findProjectMatches(task,index) {
-  const fields=[task.title,task.notes,task.tags,...(task.steps??[]).map(step=>step.title)];
-  const normalized=fields.map(projectMatchText);
-  const keys=normalized.map(projectMatchKey);
-  return index.filter(({aliases})=>aliases.some(alias=>typeof alias==="string"?
-    keys.some(key=>key.includes(alias)):normalized.some(text=>alias.test(text))));
-}
-function matchTaskProject(task,index) {
-  const direct=findProjectMatches(task,index);
-  return direct.length===1?direct[0].project:null;
-}
+const {findProjectMatches,matchTaskProject}=intakeRules;
+const projectAssignmentIndex=(projects=data.projects??[])=>intakeRules.projectAssignmentIndex(projects);
 function unassignedWorkTasks() {
   return activeTasks().filter(task=>!task.projectId&&!isPrivateWorkspaceTask(task)&&!isStarterReportTask(task));
 }
@@ -361,9 +443,8 @@ function saveReportDataUpdate(type,day) {
   const draft=reportDraftFor(type,day);
   const review=reviewReport(draft);
   // Refresh only this report. User-authored text, review decisions and saved daily extras are untouched.
-  const generated=draft.phase==="write"&&(!draft.text.trim()||draft.text===draft.reviewed||draft.text===previous.autoBody);
   const next={...previous,...draft,autoBody:review.body};
-  if(generated) next.text=review.body;
+  const generated=false;
   data.reportDrafts={...prior,[id]:next};
   try {saveWorkspace();}
   catch(error) {data.reportDrafts=prior;throw error;}
@@ -447,7 +528,8 @@ function renderReportReview({included,omitted,body}) {
   return '<section class="report-review" aria-label="分类校对">'+
     '<header class="report-section-head"><div><h2 class="visual-section-title">'+visualMark("layers","report")+'分类汇总</h2>'+summary+'</div>'+
     '<div class="report-actions"><button type="button" class="secondary" id="report-add">'+icon("plus")+'添加补充</button>'+
-    '<button type="button" class="primary" id="report-confirm">'+(body||reportState.reviewed?"确认后进入写作":"进入写作")+icon("right")+'</button></div></header>'+
+    weeklyUpdateButton()+(reportState.type==="day"&&reportState.extras.length?
+      '<button type="button" class="secondary" id="report-confirm">保存补充到周报</button>':"")+'</div></header>'+
     (current?'<div class="report-review-layout'+(groups.length===1?' report-review-single':"")+'">'+
       (groups.length>1?'<div class="report-index" role="group" aria-label="报告分类">'+groups.map(group=>
         '<button type="button"'+attr("id","report-category-"+group.id)+attr("data-report-group",group.id)+
@@ -455,25 +537,24 @@ function renderReportReview({included,omitted,body}) {
         '<span>'+group.title+'</span><strong>'+group.rows.length+'</strong></button>').join("")+'</div>':"")+
       renderReportGroup(current)+'</div>':'<p class="report-empty">本期暂无可汇总的工作记录。</p>')+'</section>';
 }
-function renderReportWriting(review) {
-  const confirmed=reviewIsCurrent(review.body);
-  return '<section class="report-writing" aria-label="报告写作">'+
-    '<header class="report-section-head"><div><h2 class="visual-section-title">'+visualMark("edit","report")+'报告正文</h2><p id="report-writing-hint">'+reportWritingHint(confirmed)+'</p></div>'+
-    '<div class="report-actions"><button type="button" class="secondary" id="copy-report"'+(!reportState.text.trim()?" disabled":"")+'>'+icon("copy")+'复制正文</button>'+
-    '<button type="button" class="primary" id="save-report"'+(!reportState.text.trim()?" disabled":"")+'>'+icon("check")+'保存报告</button></div></header>'+
-    '<div class="report-writing-tools" aria-label="AI 写作助手">'+
-    Object.entries(reportActions).map(([action,label])=>'<button class="secondary" type="button" data-report-ai="'+action+'"'+
-      (reportActionsEnabled()?"":" disabled")+'>'+icon(action==="polish"?"spark":action==="rewrite"?"edit":"plus")+'AI '+label+'</button>').join("")+
-    '<button class="secondary" type="button" id="report-ai-review"'+(currentReportSuggestion()?"":" hidden")+'>查看 AI 建议</button>'+
-    '<div class="report-ai-state"><span id="report-ai-status" role="status">'+esc(reportAiStatusText())+'</span>'+
-    '<button class="secondary" type="button" id="report-ai-connect"'+(reportAi.availability==="owner"?"":" hidden")+'>连接工作台</button>'+
-    '<button class="secondary" type="button" id="report-ai-recheck"'+(reportAiCanRecheck()?"":" hidden")+'>重新检测</button></div></div>'+
-    '<textarea id="report-text" aria-label="报告正文" rows="15">'+esc(reportState.text)+'</textarea></section>';
+function reportWritingToolbar(writing) {
+  const hasText=Boolean(reportState.text.trim());
+  return '<div class="weekly-toolbar"><nav class="report-workflow" aria-label="报告视图">'+
+    '<button type="button" id="report-write-step" aria-current="'+(writing?"step":"false")+'">'+icon("edit")+'正文</button>'+
+    '<button type="button" id="report-review-step" aria-current="'+(!writing?"step":"false")+'">'+icon("layers")+'工作素材</button></nav>'+
+    (writing?'<div class="report-actions weekly-actions" aria-label="报告操作">'+
+      '<button type="button" class="'+(hasText?"secondary":"primary")+'" id="report-week-generate">'+
+      icon("spark")+'<span>'+(hasText?"重新生成":"生成"+reportNames[reportState.type])+'</span></button>'+
+      '<button class="secondary" type="button" id="report-week-send"'+(hasText?"":" hidden")+'>'+icon("chat")+'发到微信</button>'+
+      '<button class="primary" type="button" id="copy-report"'+(hasText?"":" hidden")+'>'+icon("copy")+'复制正文</button></div>':"")+'</div>';
 }
-function reportWritingHint(confirmed) {
-  const selection="选中文字可针对该段使用 AI。";
-  if(confirmed) return selection;
-  return selection+(reportState.reviewed?"扩写参考上次校对的素材。":"扩写基于当前正文。");
+function renderReportWriting() {
+  const label=reportNames[reportState.type];
+  return '<section class="report-writing weekly-editor" aria-label="'+label+'正文"><textarea id="report-text" aria-label="报告正文"'+
+    attr("placeholder","点击「生成"+label+"」，按模板整理"+(reportState.type==="day"?"当日":"本周")+"工作。生成后可直接修改。")+
+    ' rows="14">'+esc(reportState.text)+'</textarea>'+
+    '<footer class="weekly-editor-foot"><span id="weekly-save-status" role="status">'+(reportState.text.trim()?"已自动保存":"待生成")+
+    '</span></footer></section>';
 }
 const reportDateText=date=>'<time datetime="'+esc(date)+'">'+esc(date.replaceAll("-","/"))+'</time>';
 function reportsPanel() {
@@ -481,7 +562,7 @@ function reportsPanel() {
   const {start,end}=reportPeriod(type,day);
   const review=reviewReport();
   const writing=reportState.phase==="write";
-  return '<div class="reports-workspace">'+pageHeading("日报 / 周报","汇总本期工作，校对后整理成报告。",weeklyUpdateButton())+' <div class="report-period-bar">'+
+  return '<div class="reports-workspace">'+pageHeading("日报 / 周报")+' <div class="report-period-bar">'+
     '<div class="report-period-fields"><div class="report-period-field"><span>报告类型</span>'+
     '<div class="control-segment report-type-switch" role="group" aria-label="报告类型">'+Object.entries(reportNames).map(([id,label])=>
       '<button type="button"'+attr("id","report-type-"+id)+attr("data-report-type",id)+
@@ -494,11 +575,7 @@ function reportsPanel() {
     '<small id="report-hearing-summary" role="status">'+esc(reportHearingSyncNotice)+'</small>'+
     (weeklyUpdateNotice?
       '<p class="weekly-update-note" role="status">'+esc(weeklyUpdateNotice)+'</p>':"")+'</div>'+
-    '<nav class="report-workflow" aria-label="报告流程">'+
-    '<button type="button" id="report-review-step" aria-current="'+(!writing?"step":"false")+'">'+icon("layers")+'汇总与校对</button>'+icon("right")+
-    '<button type="button" id="report-write-step" aria-current="'+(writing?"step":"false")+'"'+
-    (!reportState.text&&!reportState.reviewed?" disabled":"")+'>'+icon("edit")+'写作与保存</button></nav>'+
-    (writing?renderReportWriting(review):renderReportReview(review))+'</div>';
+    reportWritingToolbar(writing)+(writing?renderReportWriting():renderReportReview(review))+'</div>';
 }
 
 function refreshReportAfterHearingImport() {
@@ -522,20 +599,20 @@ function syncReportHearingTasks() {
 }
 function openReportWorkspace() {
   if(!weeklyUpdating) void syncReportHearingTasks();
-  if(reportState.phase==="write") void checkReportAi();
+  if(reportState.phase==="write") void loadGeneratedReportDraft();
 }
 function setReportPhase(phase) {
   reportState.phase=phase;
   storeReportDraft();
   renderPanel();
   $(phase==="write"?"report-text":"report-review-step")?.focus();
-  if(phase==="write") void checkReportAi();
+  if(phase==="write") void loadGeneratedReportDraft();
 }
 function confirmReport(review,keepText=false) {
   reportState.reviewed=review.body;
   reportState.reviewedExtras=review.included.flatMap(row=>
     [row,...row.merged].filter(item=>item.manual).map(item=>({id:item.id,text:item.text,category:row.category,attachedTaskId:row.taskId})));
-  if(!keepText) reportState.text=review.body;
+  if(!keepText&&reportState.type!=="week") reportState.text=review.body;
   reportAi.status="";
   reportAi.suggestion=null;
   setReportPhase("write");
@@ -626,6 +703,7 @@ function reportAiAccessError(error) {
   return "unavailable";
 }
 function checkReportAi() {
+  if(reportState.type==="week") return;
   if(reportAiStatusRequest) return reportAiStatusRequest;
   reportAi.availability="checking";
   reportAi.status="";
@@ -642,17 +720,16 @@ function checkReportAi() {
   });
   return reportAiStatusRequest;
 }
-function refreshReportWriting() {
-  if(view!=="reports"||reportState.phase!=="write"||!$("report-ai-status")) return;
-  const confirmed=reviewIsCurrent(reviewReport().body);
+function refreshReportWriting(saved=true) {
+  if(view!=="reports"||reportState.phase!=="write") return;
   const hasText=Boolean(reportState.text.trim());
-  $("report-writing-hint").textContent=reportWritingHint(confirmed);
-  $("report-ai-status").textContent=reportAiStatusText();
-  $("report-ai-review").hidden=!currentReportSuggestion();
-  $("report-ai-connect").hidden=reportAi.availability!=="owner";
-  $("report-ai-recheck").hidden=!reportAiCanRecheck();
-  $("save-report").disabled=$("copy-report").disabled=!hasText;
-  for(const button of document.querySelectorAll("[data-report-ai]")) button.disabled=!reportActionsEnabled();
+  const generate=$("report-week-generate"),status=$("weekly-save-status");
+  if(!generate||!status) return;
+  for(const id of ["report-week-send","copy-report"]) $(id).hidden=!hasText;
+  generate.classList.toggle("primary",!hasText);
+  generate.classList.toggle("secondary",hasText);
+  generate.querySelector("span").textContent=hasText?"重新生成":"生成"+reportNames[reportState.type];
+  status.textContent=saved?(hasText?"已自动保存":"待生成"):"本机保存失败";
 }
 function previewReportSuggestion() {
   const result=currentReportSuggestion();
@@ -1022,8 +1099,7 @@ document.addEventListener("input",event=>{
   reportState.text=event.target.value;
   reportAi.suggestion=null;
   if(!reportAi.busy) reportAi.status="";
-  storeReportDraft();
-  refreshReportWriting();
+  refreshReportWriting(storeReportDraft());
 });
 document.addEventListener("click",async event=>{
   const button=event.target.closest("button");
@@ -1032,6 +1108,15 @@ document.addEventListener("click",async event=>{
   if(button.dataset.reportType) return selectReportPeriod(button.dataset.reportType,reportState.day,button.id);
   if(button.id==="report-review-step") setReportPhase("review");
   if(button.id==="report-write-step") setReportPhase("write");
+  if(button.id==="report-week-generate") return openReportGeneration();
+  if(button.id==="report-week-send"&&reportState.text.trim()) {
+    if(reportState.text.trim().length>2000) return toast(reportNames[reportState.type]+"超过微信单条消息字数，请缩短后再发送");
+    if(reportState.type==="day"&&typeof syncWorkspaceTaskNumbers==="function") await syncWorkspaceTaskNumbers();
+    const body=reportState.text.trim();
+    const text=reportState.type==="day"&&typeof intakeRules!=="undefined"&&intakeRules.appendReportTaskRefs?
+      intakeRules.appendReportTaskRefs(body,dailyReportTaskRefs(reviewReport().included),1970,workspaceTaskNumber):body;
+    return openWeixinComposer(text,{report:reportNames[reportState.type]});
+  }
   if(button.id==="report-add") openReportEdit();
   if(button.dataset.reportEdit) openReportEdit(button.dataset.reportEdit);
   if(button.dataset.reportGroup) {
@@ -1052,17 +1137,8 @@ document.addEventListener("click",async event=>{
     await syncReportHearingTasks();
     if(view!=="reports"||reportState.phase!=="review"||key!==reportKey(reportState.type,reportState.day)) return;
     const review=reviewReport();
-    if(reportState.reviewed===review.body) return setReportPhase("write");
-    if(!review.body) return confirmReport(review,true);
-    if(reportState.text.trim()&&reportState.text!==reportState.reviewed) {
-      modal("更新报告素材",'<p class="report-original">正文已有编辑内容。请选择如何处理现有正文。</p>'+
-        '<div class="modal-foot report-rebuild-actions"><button class="secondary" type="button" id="report-rebuild-cancel">取消</button>'+
-        '<button class="secondary" type="button" id="report-rebuild">按汇总重建正文</button>'+
-        '<button class="primary" type="button" id="report-keep-text">保留正文</button></div>');
-      $("report-rebuild-cancel").onclick=()=>dialog.close();
-      $("report-rebuild").onclick=()=>{dialog.close();confirmReport(reviewReport());};
-      $("report-keep-text").onclick=()=>{dialog.close();confirmReport(reviewReport(),true);};
-    } else confirmReport(review);
+    confirmReport(review,true);
+    toast("已校对的日报补充已纳入周报素材");
   }
   if(button.id==="save-report"&&reportState.text.trim()&&storeReportDraft()) toast("已保存报告");
   if(button.id==="copy-report"&&reportState.text.trim()) {

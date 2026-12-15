@@ -47,7 +47,7 @@ function browser(fetch,stored=new Map(),tab=new Map(),location={hash:"",pathname
   const history={replaceState(){location.hash="";}};
   const ctx=createContext({document,localStorage,sessionStorage,location,history,crypto:webcrypto,fetch,TextEncoder,TextDecoder,Blob,URL,clearTimeout(){},setTimeout(){},setInterval(){}});
   const run=code=>runInContext(code,ctx);
-  for(const name of ['app.js','advanced.js','planner.js','reports.js','collab.js','hearing.js','private.js']) {
+  for(const name of ['intake-rules.js','app.js','advanced.js','planner.js','reports.js','collab.js','hearing.js','private.js']) {
     run(readFileSync(new URL('../dist/'+name,import.meta.url),'utf8'));
   }
   return run;
@@ -686,7 +686,7 @@ test('独立听记总览：关联待办、按项目和清单归类，含糊项�
   const stored=new Map(),localStorage={getItem:k=>stored.get(k)??null,setItem:(k,v)=>stored.set(k,v)};
   const ctx=createContext({document,localStorage,crypto:webcrypto,fetch:web,TextEncoder,TextDecoder,Blob,clearTimeout(){},setTimeout(){},setInterval(){}});
   const run=code=>runInContext(code,ctx);
-  for(const name of ['app.js','advanced.js','planner.js','reports.js','collab.js','hearing.js','private.js'])run(readFileSync(new URL('../dist/'+name,import.meta.url),'utf8'));
+  for(const name of ['intake-rules.js','app.js','advanced.js','planner.js','reports.js','collab.js','hearing.js','private.js'])run(readFileSync(new URL('../dist/'+name,import.meta.url),'utf8'));
   run('data.projects=[{id:"scair",name:"川航"}]; navigate("hearing")');
   await run('loadHearingRecords()');
   assert.match(run('hearingPanel()'),/客户沟通样例/);

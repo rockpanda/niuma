@@ -93,7 +93,7 @@ function nextOccurrence(t,from) {
   do { next=advance(next); } while(next<=from && validDay(next));
   return validDay(next)?next:"";
 }
-function completeTask(t,newStage) {
+function completeTask(t,newStage,workspace=data) {
   const previous=stage(t);
   const wasDone=t.done;
   t.done=newStage==="done";
@@ -106,15 +106,30 @@ function completeTask(t,newStage) {
   if(wasDone) return "";
   t.completedDate=currentDay();
   const due=nextOccurrence(t,t.completedDate);
-  if(!due||data.tasks.some(task=>task.id===t.nextId)) return "";
+  if(!due||workspace.tasks.some(task=>task.id===t.nextId)) return "";
   const next={...t,id:uid(),date:due,done:false,completedDate:"",stage:"todo",
-    nextId:null,steps:(t.steps??[]).map(s=>({...s,done:false})),created:Date.now()};
+    nextId:null,completionResult:undefined,steps:(t.steps??[]).map(s=>({...s,done:false})),created:Date.now()};
   planner?.repeatTask(t,next);
   t.nextId=next.id;
-  data.tasks.push(next);
+  workspace.tasks.push(next);
   return due;
 }
+function finishTaskWithResult(task,result,workspace=data,source="") {
+  const text=result||task.closureResult||"";
+  delete task.closedAt;
+  delete task.closureResult;
+  completeTask(task,"done",workspace);
+  if(text&&task.completionResult!==text) {
+    task.completionResult=text;
+    planner?.record(task,(source?"微信":"")+"完成结果："+text);
+  }
+  return Boolean(text);
+}
 function changeStage(t,newStage) {
+  if(localStorage.getItem(key)!==lastWorkspaceValue) {
+    if(typeof refreshOpenWorkspaceView==="function") refreshOpenWorkspaceView();
+    return toast("状态已在其他页面更新，请在最新看板上重试。");
+  }
   const due=completeTask(t,newStage);
   persist(due?"已完成，下次任务 "+shortDate(due):newStage==="done"?"已完成任务":"已移至「"+stages[newStage]+"」");
 }
@@ -129,7 +144,8 @@ function stepRow(step={title:"",done:false}) {
 }
 function taskStatusFields(t) {
   return selectField("重复","repeat",repeatOptions,t.repeat??"none")+
-    (!t.done?selectField("状态","stage",{todo:stages.todo,doing:stages.doing,waiting:stages.waiting},stage(t)):"");
+    (t.closedAt?field("状态",'<input type="text" value="已关闭" readonly aria-label="状态：已关闭">'):
+      !t.done?selectField("状态","stage",{todo:stages.todo,doing:stages.doing,waiting:stages.waiting},stage(t)):"");
 }
 function taskStepFields(t) {
   return '<div class="field task-editor-section" role="group" aria-labelledby="task-step-label">'+
@@ -159,8 +175,8 @@ function readTaskFields(form,t,next) {
 function taskBadges(t) {
   const steps=t.steps??[];
   return (t.repeat&&t.repeat!=="none"?'<span class="tag task-chip" title="'+repeatOptions[t.repeat]+'">'+icon("repeat")+'</span>':"")+
-    ((planner?.hasReminders(t)??(t.reminder&&t.reminder!=="none"))?'<span class="tag task-chip" title="任务或子任务提醒">'+icon("bell")+'</span>':"")+
-    (!t.done&&stage(t)!=="todo"?'<span class="tag">'+stages[stage(t)]+'</span>':"")+
+    (!t.closedAt&&(planner?.hasReminders(t)??(t.reminder&&t.reminder!=="none"))?'<span class="tag task-chip" title="任务或子任务提醒">'+icon("bell")+'</span>':"")+
+    (!t.closedAt&&!t.done&&stage(t)!=="todo"?'<span class="tag">'+stages[stage(t)]+'</span>':"")+
     (steps.length?'<span class="tag" title="子任务">'+steps.filter(s=>s.done).length+'/'+steps.length+'</span>':"")+
     (planner?.attachmentBadge(t)??"");
 }

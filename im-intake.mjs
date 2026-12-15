@@ -18,8 +18,51 @@ const validDay=value=>/^\d{4}-\d{2}-\d{2}$/.test(value)&&
 const validTime=value=>/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
 const inputError=message=>Object.assign(new Error(message),{status:400});
 const marks=/^(?:帮我|请帮我|请|帮忙)?(?:记个待办|记一下|建个任务|新建任务|记录任务|#待办)[：:\s]*/;
+const wxStages=new Map([['待处理','todo'],['进行中','doing'],['等反馈','waiting'],['等待反馈','waiting'],['完成','done'],['已完成','done']]);
+export function parseWechatTaskUpdate(text) {
+  if(typeof text!=='string'||!/^更新\s*[#＃]/u.test(text)) return null;
+  const match=text.match(/^更新\s*[#＃]\s*([1-9１-９][0-9０-９]{0,14})(?![0-9０-９])([\s\S]*)$/u);
+  if(!match||match[2]&&!/^[\s:：\p{Script=Han}]/u.test(match[2]))
+    return {error:'请带任务编号，例如：更新#6 客户已确认范围'};
+  const number=Number(match[1].normalize('NFKC')), body=match[2].trim().replace(/^[:：]\s*/u,'');
+  if(!Number.isSafeInteger(number)||!body||body.length>3000) return {number,error:'请填写 1 至 3000 字的更新内容'};
+  const status=body.match(/^状态(?:改为|设为|更新为|[:：])\s*(待处理|进行中|等待反馈|等反馈|已完成|完成)(?:\s*[。；;，,、\n]\s*|$)([\s\S]*)$/u);
+  if(status) return {number,stage:wxStages.get(status[1]),progress:status[2].trim()};
+  if(/^状态(?:改为|设为|更新为|[:：])/u.test(body)) return {number,error:'状态可选：待处理、进行中、等反馈、已完成；补充进展前加句号'};
+  const notes=body.match(/^(?:把任务描述改为|任务描述改为|描述改为|备注改为|改描述[:：]|改备注[:：]|描述[:：]|备注[:：])\s*([\s\S]*)$/u);
+  if(notes) {
+    const value=notes[1].trim().replace(/^「([\s\S]*)」$/u,'$1').trim();
+    return value?{number,notes:value}:{number,error:'新描述不能为空'};
+  }
+  return {number,progress:body};
+}
+export function parseWechatTaskCommand(text) {
+  if(typeof text!=='string') return null;
+  if(/^(?:确认删除|删除)\s*[#＃]/u.test(text)) return {error:'微信不再提供删除，请发送「关闭 #12」。'};
+  const page=text.match(/^查询(?:\s+第?([1-9]\d{0,3})\s*页)?$/u);
+  if(page) return {action:'query-all',page:Number(page[1]??1)};
+  const clean=text.replace(/[\u200B\u200C\u200D\u2060\uFEFF]/gu,'').normalize('NFKC');
+  const request=clean.match(/^(关闭|完成|查询)(?=\s*[#＃0-9０-９])/u);
+  if(!request) return parseWechatTaskUpdate(text);
+  const verb=request[1],action=verb==='关闭'?'close':verb==='完成'?'finish':'query';
+  const cmd=clean.match(/^(?:关闭|完成|查询)\s*#?\s*([1-9]\d{0,14})(?!\d)([\s\S]*)$/u);
+  if(!cmd) return {error:'请带一个任务编号，例如：'+verb+'#12'};
+  const number=Number(cmd[1]), tail=cmd[2].trim();
+  if(/^(?:号?\s*任务|号)?[\s。.!！:：]*$/u.test(tail)) return {action,number};
+  const copied=tail.match(/^\|\s*([^|\n#]+)(?:\|[^\n#]*)?$/u);
+  if(copied?.[1].trim()) return {action,number,copiedTitle:copied[1].trim()};
+  if(action==='close'||action==='finish') {
+    const raw=text.match(/^(?:关闭|完成)\s*[#＃]?\s*[0-9０-９]+\s*(?:号?\s*任务|号)?([\s\S]*)$/u);
+    const note=raw?.[1].trim().replace(/^[:：]\s*/u,'')??'';
+    // Accept a result, not a second target or a question about closing.
+    if(note&&note.length<=1500&&!/^[-–—/、，,]\s*[0-9０-９]/u.test(note)&&!/^[\s|｜#＃0-9０-９.。?!！?？]|^(?:吗|么|要不要|是否|先别|不要|取消关闭|和\s*[#＃]|\u3001\s*[#＃])|(?:[?？]\s*$)/u.test(note)&&
+      !/[#＃]\s*[0-9０-９]/u.test(note)) return {action,number,...(action==='close'?{closeNote:note}:{finishNote:note})};
+  }
+  return {error:'请只发一个编号，例如：'+verb+'#12'+(action==='close'?' 已完成部署':'')};
+}
+export const wechatTaskBinding=state=>state.weixin?.token?digest(JSON.stringify([state.weixin.bot,state.weixin.user,state.weixin.token])):'';
 const forwardMark=/^(?:转发:|#转发(?:\s+|:))\s*/;
-const dates=/(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|(?:\d{4}\s*年\s*)?\d{1,2}\s*月\s*\d{1,2}(?:\s*[日号])?|今天|明天|后天|(?:下|本|这)?(?:周|星期)[一二三四五六日天]|(?:下|本|这)(?:周|星期)(?:末)?|周末)/g;
+const dates=/(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|(?:\d{4}\s*年\s*)?\d{1,2}\s*月\s*\d{1,2}(?:\s*[日号])?|今天|明天|后天|(?:下|本|这)?(?:周|星期)\s*[一二三四五六日天1-7](?!\d)|(?:下|本|这)(?:周|星期)(?:末)?(?!\s*\d)|周末)/g;
 const cutoffSuffix=/^\s*(?:之前|以前|以内|前|内)(?!后)/;
 const cutoffSuffixAtEnd=/\s*(?:之前|以前|以内|前|内)$/;
 const wholeWeek=/^(?:(?:本|这|下)(?:周|星期)(?:末)?|周末)$/;
@@ -32,7 +75,8 @@ function resolveDay(value,reference) {
   if(offset>=0) return dayText(new Date(day.getTime()+offset*86400000));
   if(/周|星期/.test(value)) {
     const current=(day.getUTCDay()+6)%7;
-    const weekday=wholeWeek.test(value)?6:'一二三四五六日'.indexOf(value.at(-1).replace('天','日'));
+    const last=value.at(-1);
+    const weekday=wholeWeek.test(value)?6:/^[1-7]$/.test(last)?Number(last)-1:'一二三四五六日'.indexOf(last.replace('天','日'));
     const delta=weekday-current;
     day.setUTCDate(day.getUTCDate()+delta+(value.startsWith('下')?7:/^[本这]/.test(value)?0:delta<0?7:0));
     return dayText(day);
@@ -90,6 +134,7 @@ const taskAction=/^(?:核对|跟进|确认|提交|发送|发给|整理|准备|�
 
 // An unambiguous dated customer appointment may start with the organization, not the verb.
 const shortScheduledAction=/^(?:开会|参会|值班|出差|面试|考试|提交|汇报|对接|复盘)(?:[\s：:]*[^，。！？]*)?$/u;
+const personalAppointment=/^(?:体检|吃烧烤|吃饭|聚餐|聚会)$/u;
 const vaguePeriodHead=/^(早上|上午|中午|下午|晚上|凌晨|傍晚|清晨)\s*/;
 const actionReminderHead=/^(?:别忘了|记得|需要|要去)\s*/;
 const datedCustomerName='(?:与|和|跟)?(?:川航|[\\p{Script=Han}A-Za-z0-9·（）()]{1,22}(?:航空|银行|集团|公司|大学|学院|医院|研究院|研究所|客户|团队))';
@@ -123,14 +168,15 @@ function classifyMessage(text,options) {
     candidate=(period?remaining.trimStart().slice(span[0].length):remaining.slice(clock.length))
       .replace(/^[\s,，:：]+/,'').replace(actionReminderHead,'').replace(/[。！!]+$/,'').trim();
     if(party) candidate=party+"："+candidate;
-    datedAppointment=datedCustomerAction.test(candidate)||!party&&shortScheduledAction.test(candidate);
+    datedAppointment=datedCustomerAction.test(candidate)||!party&&
+      (shortScheduledAction.test(candidate)||!wholeWeek.test(leading[0])&&personalAppointment.test(candidate));
     if(!taskAction.test(candidate)&&!datedAppointment) return {draft,eligible:false};
     Object.assign(draft,{title:candidate,date,time:clock.time,...(period?{period}:{})});
   }
   if(/(?:周末|月底|月初|(?:下|本|这)(?:周|星期))|[零一二三四五六七八九十两\d]+\s*[点时](?!间)|(?:上午|早上|下午|晚上|中午)(?=\s|[零一二三四五六七八九十两\d])/.test(candidate)) {
     return {draft,eligible:false};
   }
-  if((draft.date||draft.remindAt)&&shortScheduledAction.test(candidate)) datedAppointment=true;
+  if((draft.date||draft.remindAt)&&(shortScheduledAction.test(candidate)||personalAppointment.test(candidate))) datedAppointment=true;
   const subject=candidate.match(taskAction)?.[1];
   if(!explicit&&!datedAppointment&&(!subject||!/[^\p{P}\s]/u.test(subject)||
     /^(?:一下|下|这个|那个|这事|那事|一下这个|一下那个|一些|事情|任务|情况)$/.test(subject))) {
@@ -187,7 +233,7 @@ const receiveDingText=message=>{
   }
 };
 const digest=text=>createHash('sha256').update(text).digest('hex');
-const publicRow=({key,...row})=>row;
+const publicRow=({key,intakeTask,...row})=>({...row,...(intakeTask?{taskCreated:true}:{})});
 const messageGroups={inbox:['review'],tasks:['ready','imported'],archive:['archived']};
 const transitions={ready:'review',imported:'ready'};
 const malformed=value=>typeof value!=='string'||value.length>256||!value.trim();
@@ -230,7 +276,7 @@ export function createImIntake({store,env,fetcher,Socket=globalThis.WebSocket,ai
           }
           const draft=verifyImSuggestion(row.text,row.created,output);
           const mentionsDay=[...row.text.normalize('NFKC').matchAll(dates)].length>0;
-          if(!draft||mentionsDay&&!draft.date) {outcome='evidence';continue;}
+          if(!draft||mentionsDay&&!draft.date&&!draft.remindAt) {outcome='evidence';continue;}
           const current=(store.read().imIntake??[]).find(item=>item.id===id);
           if(stopped||!autoAiAllowed()||current?.status!=='review') continue;
           store.write(state=>{
@@ -276,6 +322,19 @@ export function createImIntake({store,env,fetcher,Socket=globalThis.WebSocket,ai
       const reference=Number.isFinite(stamp)&&stamp>0&&stamp<8640000000000000?new Date(stamp):new Date();
       const identity=message.message_id||message.client_id||[message.seq,message.create_time_ms,text];
       const key='weixin:'+digest(JSON.stringify([bot,user,String(identity)]));
+      const update=parseWechatTaskCommand(text);
+      if(update) {
+        if(!message.item_list.every(item=>item?.type===1)) continue;
+        const account=wechatTaskBinding(state);
+        if(!account) continue;
+        const queue=(state.weixinTaskUpdates??=[]);
+        if(queue.some(item=>item.id===key)) continue;
+        const entry=Object.entries(state.taskNumberRegistry?.entries??{}).find(([,number])=>number===update.number);
+        const row={id:key,account,created:reference.toISOString(),taskId:entry?.[0]??null,...update};
+        queue.push(row);
+        added++;
+        continue;
+      }
       const {draft,eligible}=classifyMessage(text,{reference});
       const direct=state.imAutoCreate!==false&&eligible;
       const result=insert(state,{key,source:'weixin',text,draft,created:reference.toISOString(),status:direct?'ready':'review'});
@@ -305,6 +364,22 @@ export function createImIntake({store,env,fetcher,Socket=globalThis.WebSocket,ai
       row.status=status;
       return publicRow(row);
     });
+  }
+  function taskSource(id) {
+    if(malformed(id)) throw inputError('消息编号无效');
+    const row=(store.read().imIntake??[]).find(item=>item.id===id);
+    if(!row||row.status!=='imported') {
+      throw Object.assign(Error('只有已转任务且未归档的消息可以补建任务'),{status:409});
+    }
+    return publicRow(row);
+  }
+  function withRefreshedDraft(row) {
+    if(row.status!=='review'||row.aiOutcome!=='evidence'||!['weixin','dingtalk'].includes(row.source)) return row;
+    const reference=new Date(row.created);
+    if(!Number.isFinite(+reference)) return row;
+    const {draft,eligible}=classifyMessage(row.text,{reference});
+    // A newer parser can improve the suggestion without re-importing an old message.
+    return eligible?{...row,draft,aiOutcome:undefined}:row;
   }
   function archiveMessage(id,restore=false) {
     if(malformed(id)) throw inputError('消息编号无效');
@@ -480,8 +555,9 @@ export function createImIntake({store,env,fetcher,Socket=globalThis.WebSocket,ai
       const matches=[];
       for(const row of available) {
         if(month&&archiveMonth(row.created)!==month) continue;
-        const found=terms.length?matchArchiveFields([['消息原文',row.text],['任务标题',row.draft.title]],terms):{};
-        if(found) matches.push({...publicRow(row),...found});
+        const current=withRefreshedDraft(row);
+        const found=terms.length?matchArchiveFields([['消息原文',row.text],['任务标题',current.draft.title]],terms):{};
+        if(found) matches.push({...publicRow(current),...found});
       }
       matches.reverse().sort((a,b)=>b.created.localeCompare(a.created));
       const pageSize=25;
@@ -493,7 +569,7 @@ export function createImIntake({store,env,fetcher,Socket=globalThis.WebSocket,ai
     confirm:(body)=>update(body.id,'ready',readDraft(body)),
     archive:(body)=>archiveMessage(body.id),
     restore:(body)=>archiveMessage(body.id,true),
-    removeArchived,syncCompleted,
+    removeArchived,syncCompleted,taskSource,
     acknowledge:(body)=>update(body.id,'imported')
   };
 }

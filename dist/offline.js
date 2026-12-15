@@ -1,7 +1,7 @@
 "use strict";
 
-const cacheName="niuma-shell-v1.1.1-workspace122";
-const shell=["/","/style.css","/app.js","/advanced.js","/planner.js","/reports.js","/collab.js","/hearing.js","/private.js"];
+const cacheName="niuma-shell-v1.2.2-workspace147-wechat-finish";
+const shell=["/","/style.css","/intake-rules.js","/app.js","/advanced.js","/planner.js","/reports.js","/collab.js","/hearing.js","/private.js"];
 const assets=new Set(shell);
 
 self.addEventListener("install",event=>{
@@ -18,5 +18,9 @@ self.addEventListener("activate",event=>{
 self.addEventListener("fetch",event=>{
   const url=new URL(event.request.url);
   if(event.request.method!=="GET"||url.origin!==self.location.origin||!assets.has(url.pathname)) return;
-  event.respondWith(caches.open(cacheName).then(cache=>cache.match(url.pathname)).then(cached=>cached??fetch(event.request)));
+  // Browser refresh must load the running server's current code; keep offline fallback.
+  event.respondWith(fetch(event.request,{cache:"no-cache"}).catch(async()=>{
+    const cache=await caches.open(cacheName);
+    return await cache.match(url.pathname)??Response.error();
+  }));
 });

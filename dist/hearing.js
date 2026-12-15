@@ -408,7 +408,7 @@ function hearingTaskPresentation(remote,queue) {
   const state=listState(listFor(local?.list));
   const canCreate=!remote.manualLocal&&missingHearingTask(remote);
   const status=local?(state==="trash"?"清单待恢复":state==="archived"?"已归档":local.done?"已完成":"待完成"):
-    ({completed:"已完成","restored-completed":"已完成",cancelled:"已取消"}[queue[remote.id]??remote.status]??(canCreate?"待创建":"待同步"));
+    ({completed:"已完成","restored-completed":"已完成",cancelled:"已取消"}[queue[remote.id]??remote.status]??(canCreate&&!remote.taskCreated?"待创建":"待同步"));
   return {local,state,canCreate,status,date:local?.date??remote.dueDate,title:local?.title??remote.title};
 }
 
@@ -421,7 +421,7 @@ function hearingTaskList(row) {
     const metadata=[remote.manualLocal&&"手动补充",local&&listName(local.list),local?.projectId&&projectName(local.projectId),
       remote.assignee&&"负责人 "+remote.assignee,date&&"截止 "+date].filter(Boolean).join(" · ");
     const control=local&&state!=="trash"?'<button type="button" class="hearing-task-action"'+attr("data-hearing-task",local.id)+' title="查看任务">查看任务'+icon("right")+'</button>':
-      canCreate?'<button type="button" class="hearing-task-action"'+attr("data-hearing-create",remote.id)+'>创建任务'+icon("plus")+'</button>':"";
+      canCreate?'<button type="button" class="hearing-task-action"'+attr("data-hearing-create",remote.id)+'>'+(remote.taskCreated?"同步任务":"创建任务")+icon("plus")+'</button>':"";
     return '<li class="hearing-task-row"><span class="hearing-task-status"'+attr("data-tone",tone)+'>'+esc(status)+'</span>'+
       '<div class="hearing-task-label"><strong>'+esc(title)+'</strong>'+
       (metadata?'<small>'+esc(metadata)+'</small>':"")+'</div>'+control+'</li>';

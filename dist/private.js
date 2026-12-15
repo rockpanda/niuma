@@ -462,6 +462,7 @@ if(isRemoteSyncWorkspace()) {
     }
   }).catch(()=>{});
 }
+startWorkspaceIntake();
 startWechatReminderSync();
 if(typeof initializeHearingView==="function") initializeHearingView();
 if(view==="reports") openReportWorkspace();

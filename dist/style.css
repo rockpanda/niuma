@@ -665,6 +665,10 @@ dialog{background:#1b1b23;color:var(--text);border:1px solid #494158;border-radi
   flex:none;
   margin-bottom:6px;
 }
+#task-reference-slot{margin-inline:auto 8px} #task-reference-slot:empty{display:none}
+#dialog .task-reference{display:inline-flex;align-items:center;gap:5px;margin-inline:auto 8px;padding:4px 7px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--muted);font:600 12px ui-monospace,monospace;white-space:nowrap;cursor:pointer}
+#dialog .task-reference:hover,#dialog .task-reference:focus-visible{color:var(--text);background:var(--button-secondary-hover)}
+#dialog .task-reference svg{width:13px;height:13px}
 #task-form {
   display:flex;
   flex-direction:column;
@@ -782,6 +786,9 @@ dialog{background:#1b1b23;color:var(--text);border:1px solid #494158;border-radi
 .sidebar-nav .nav-btn{min-width:0;height:32px;border-radius:7px;gap:9px;margin-bottom:1px}
 .sidebar-nav .nav-btn[aria-current="page"]{background:#2b2440;box-shadow:inset 2px 0 var(--accent);color:#e0d4ff}
 .sidebar-foot{padding-top:8px}
+.profile-meta{display:flex;align-items:center;gap:6px;margin-top:2px}
+.sidebar-version{flex:none;padding:1px 5px;border:1px solid var(--line);border-radius:5px;
+  background:var(--panel);color:var(--muted);font-size:10px;line-height:1.2;font-variant-numeric:tabular-nums;white-space:nowrap}
 .profile{padding-block:10px 4px}
 .metrics{gap:8px;margin:0 0 16px}
 .metric{gap:8px;padding:8px 10px;border-radius:9px}
@@ -1870,3 +1877,30 @@ button[aria-pressed="true"].secondary{background:var(--control-selected);border-
 .tag-remove-actions .danger:hover{background:color-mix(in srgb,#ff8f8f 22%,var(--panel))}
 .tag-remove-impact{grid-column:1/-1;margin:0;font-size:12px;color:var(--muted);line-height:1.45;overflow-wrap:anywhere}
 @media(max-width:360px){.tag-remove-actions .secondary{padding-inline:5px}}
+
+.wechat-weekly-settings{display:grid;gap:8px;padding:12px;border:1px solid var(--line);border-radius:8px}
+.wechat-weekly-settings summary{font-size:13px;color:var(--muted);cursor:pointer}
+.wechat-weekly-settings .field{margin-top:8px}
+.wechat-weekly-settings textarea{min-height:130px;resize:vertical}
+
+.weekly-test-template{padding:8px 0;color:var(--muted);font-size:13px}
+.weekly-test-template summary{cursor:pointer}
+.weekly-test-template pre{max-height:180px;overflow:auto;margin:8px 0 0;padding:10px 12px;border:1px solid var(--line);
+  border-radius:8px;background:var(--panel);white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.6}
+
+.weekly-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 16px;
+  border-bottom:1px solid var(--line);padding-bottom:7px}
+.weekly-toolbar .report-workflow{border:0}
+.weekly-toolbar .report-workflow button{padding:8px 11px}
+.weekly-actions{margin-left:auto;justify-content:flex-end}
+.weekly-actions button[hidden]{display:none}
+.weekly-editor{gap:0;border:1px solid var(--line);border-radius:10px;background:var(--panel);overflow:hidden}
+.weekly-editor #report-text{min-height:clamp(225px,48vh,560px);padding:16px 18px;border:0;border-radius:0}
+.weekly-editor #report-text:focus-visible{outline-offset:-2px}
+.weekly-editor-foot{display:flex;justify-content:flex-end;padding:7px 12px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}
+#dialog:has(#im-weixin-send [name="markTest"]){width:min(680px,calc(100vw - 28px))}
+@media(max-width:640px){
+  .weekly-toolbar{align-items:flex-start}
+  .weekly-actions{margin-left:0}
+  .weekly-editor #report-text{padding:13px 12px}
+}

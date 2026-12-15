@@ -241,6 +241,8 @@ function saveWorkspace(workspace=data) {
     } catch { /* Keep the saved workspace intact if this optional sync fails. */ }
   }
   if(typeof scheduleImCompletionSync==="function") scheduleImCompletionSync(workspace.tasks);
+  if(typeof syncIntakeCatalog==="function") void syncIntakeCatalog(workspace);
+  if(typeof syncWorkspaceTaskNumbers==="function") void syncWorkspaceTaskNumbers(workspace);
   if(typeof scheduleWechatReminderSync==="function") scheduleWechatReminderSync(workspace);
   if(typeof localChanged==="function") localChanged();
 }
@@ -257,14 +259,10 @@ const listFor = id => data.lists.find(l=>l.id===id);
 const listStates = {active:"使用中",archived:"已归档",trash:"历史移除"};
 const listState = list => list?.deletedAt ? "trash" : list?.archivedAt ? "archived" : "active";
 const activeLists = () => data.lists.filter(l=>listState(l)==="active");
-const activeTasks = () => data.tasks.filter(t=>listState(listFor(t.list))==="active");
+const activeTasks = () => data.tasks.filter(t=>!t.closedAt&&listState(listFor(t.list))==="active");
 const isInboxTask = task=>!task.list;
 function isPrivateWorkspaceTask(task,workspace=data) {
-  const list=workspace.lists.find(item=>item.id===task.list);
-  if(task.list==="personal"||/^(?:个人|家庭|家务|生活)(?:$|事务|日程|待办|安排|事项)/.test(list?.name?.trim()??"")) return true;
-  if(task.list||task.projectId) return false;
-  const title=task.title?.normalize("NFKC").trim()??"";
-  return /(?:家宴|接娃|接孩子|孩子(?:上学|放学|体检)|幼儿园(?:亲子|参观|活动)|个人(?:事务|日程|体检|考试)|家庭(?:聚会|聚餐)|体检预约|人工智能培训师考试)/.test(title);
+  return intakeRules.isPrivateWorkspaceTask(task,workspace.lists);
 }
 const listOptions = current => [["","收集箱"],...activeLists().map(l=>[l.id,l.name]),
   ...(current&&listState(current)==="archived"?[[current.id,current.name+"（已归档）"]]:[])];
@@ -280,8 +278,9 @@ function taskOnDay(task,day) {
 }
 const rowInToday = t => taskOnDay(t,today) || (!t.done && t.date && t.date < today) || (t.done && t.completedDate === today);
 const rowUpcoming = t => (t.date||t.startDate) >= today && (t.startDate||t.date) <= shifted(6);
-const completedInWorkspace=t=>t.done&&!listFor(t.list)?.deletedAt;
+const completedInWorkspace=t=>!t.closedAt&&t.done&&!listFor(t.list)?.deletedAt;
 function scope(t) {
+  if(t.closedAt) return !listFor(t.list)?.deletedAt&&(view==="all"||view==="list:"+t.list);
   if(view.startsWith("list:")) return t.list===view.slice(5);
   if(view==="done") return completedInWorkspace(t);
   if(listState(listFor(t.list))!=="active") return false;
@@ -406,24 +405,26 @@ function renderOverview(rows) {
     ["scheduled","今日安排","calendar","#b6a4ff",rows.filter(t=>!t.done&&!taskIsOverdue(t)).length],
     ["overdue","待补逾期","alert","#f3a2a9",rows.filter(taskIsOverdue).length],
     ["completed","今日完成","checkcircle","#87d6b6",rows.filter(t=>t.done&&t.completedDate===today).length]
-  ]:[    ["open","待完成","layers","#b6a4ff",rows.filter(t=>!t.done).length],
-    ["high","高优先级","flag","#f3a2a9",rows.filter(t=>!t.done&&t.priority==="high").length],
-    ["completed","已完成","checkcircle","#87d6b6",rows.filter(t=>t.done).length]
+  ]:[    ["open","待完成","layers","#b6a4ff",rows.filter(t=>!t.done&&!t.closedAt).length],
+    ["high","高优先级","flag","#f3a2a9",rows.filter(t=>!t.closedAt&&!t.done&&t.priority==="high").length],
+    ["completed","已完成","checkcircle","#87d6b6",rows.filter(t=>t.done&&!t.closedAt).length]
   ];
   $("metrics").hidden=view==="done"||!data.settings.showMetrics;
   $("metrics").innerHTML=metrics.map(([id,label,glyph,color,count])=>'<button class="metric'+(filter===id?' selected':'')+'" data-metric="'+id+'" aria-pressed="'+(filter===id)+'"'+tone(color)+'><span class="metric-icon">'+icon(glyph)+'</span><span><strong>'+count+'</strong><small>'+label+'</small></span></button>').join("");
 }
-const taskIsOverdue=t=>Boolean(!t.done&&t.date&&t.date<today);
+const taskIsOverdue=t=>Boolean(!t.closedAt&&!t.done&&t.date&&t.date<today);
 function matchingFilter(t) {
+  if(t.closedAt) return ["any","closed"].includes(filter);
+  if(filter==="closed") return false;
   if(filter==="scheduled"&&view==="today") return !t.done&&!taskIsOverdue(t);
   if(filter==="overdue"&&view==="today") return taskIsOverdue(t);
-  if(filter==="open") return !t.done;
+  if(filter==="open") return !t.done&&!t.closedAt;
   if(filter==="high") return !t.done&&t.priority==="high";
   if(filter==="completed") return t.done&&(view!=="today"||t.completedDate===today);
   if(filter==="milestone") return !t.done&&t.milestone;
   return true;
 }
-const filters={any:"全部状态",open:"待完成",high:"高优先级",completed:"已完成",milestone:"交付节点",scheduled:"今日安排",overdue:"待补逾期"};
+const filters={any:"全部状态",open:"待完成",high:"高优先级",completed:"已完成",closed:"已关闭",milestone:"交付节点",scheduled:"今日安排",overdue:"待补逾期"};
 const taskFilterChoices=()=>Object.entries(filters).filter(([id])=>view==="today"||!["scheduled","overdue"].includes(id))
   .map(([id,label])=>[id,view==="today"&&id==="completed"?"今日完成":label]);
 const sorts={priority:"优先级",date:"截止日期",newest:"创建时间"};
@@ -455,9 +456,9 @@ function taskSchedule(t) {
 function taskHtml(t) {
   const [priority,color]=priorities[t.priority];
   const tags=t.tags.split(/[，,]/).map(s=>s.trim()).filter(Boolean);
-  return '<article class="task'+(t.done?' done':'')+'"><button class="check '+color+'" data-check="'+esc(t.id)+'" aria-pressed="'+t.done+'" aria-label="'+esc((t.done?"重新打开 ":"完成 ")+t.title)+'"><span>'+(t.done?icon("check"):"")+'</span></button>'+
+  return '<article class="task'+(t.done&&!t.closedAt?' done':'')+'"><button '+(t.closedAt?'disabled ':'')+'class="check '+color+'" data-check="'+esc(t.id)+'" aria-pressed="'+t.done+'" aria-label="'+esc((t.done?"重新打开 ":"完成 ")+t.title)+'"><span>'+(t.done?icon("check"):"")+'</span></button>'+
     '<button class="task-open" data-task="'+esc(t.id)+'"><span class="task-title">'+esc(t.title)+'</span><span class="task-meta">'+
-    taskSchedule(t)+'<span class="task-list-label"><i'+tone(listColor(t.list))+'></i>'+esc(listName(t.list))+'</span>'+
+    (t.closedAt?' <span class="tag">已关闭</span>':taskSchedule(t))+'<span class="task-list-label"><i'+tone(listColor(t.list))+'></i>'+esc(listName(t.list))+'</span>'+
     (t.priority==="none"?"":'<span class="task-priority"'+tone("var(--"+color+")")+'>'+icon("flag")+priority+'</span>')+
     (advanced?.taskBadges(t)??"")+tags.map(tag=>'<span class="tag">'+esc(tag)+'</span>').join("")+'</span></button></article>';
 }
@@ -545,8 +546,9 @@ function taskGroups(rows) {
   const visible=rows.filter(matchingFilter).sort(compareTasks);
   return [
     ["overdue","已逾期",visible.filter(taskIsOverdue)],
-    ["open",view==="today"?"今日安排":"待完成",visible.filter(t=>!t.done&&!taskIsOverdue(t))],
-    ["done","已完成",visible.filter(t=>t.done)]
+    ["open",view==="today"?"今日安排":"待完成",visible.filter(t=>!t.closedAt&&!t.done&&!taskIsOverdue(t))],
+    ["done","已完成",visible.filter(t=>!t.closedAt&&t.done)],
+    ["closed","已关闭",visible.filter(t=>t.closedAt).sort((a,b)=>b.closedAt-a.closedAt)]
   ];
 }
 function revealTaskInList(id) {
@@ -635,9 +637,9 @@ function render() {
   advanced?.renderReminderButton();
 }
 const dialog=$("dialog");
-function modal(title,body) {
+function modal(title,body,headerAction="") {
   dialog.setAttribute("aria-labelledby","modal-title");
-  $("dialog-body").innerHTML='<div class="modal"><div class="modal-head"><h2 id="modal-title">'+title+'</h2><button class="icon-btn" data-close aria-label="关闭">'+icon("close")+'</button></div>'+body+'</div>';
+  $("dialog-body").innerHTML='<div class="modal"><div class="modal-head"><h2 id="modal-title">'+title+'</h2>'+headerAction+'<button class="icon-btn" data-close aria-label="关闭">'+icon("close")+'</button></div>'+body+'</div>';
   if(!dialog.open) dialog.showModal();
   dialog.querySelector("[data-close]").onclick=()=>dialog.close();
 }
@@ -672,6 +674,7 @@ function taskEditor(existing,preset) {
   const list=listFor(t.list);
   const hearingSource=typeof hearingSourceForTask==="function"?hearingSourceForTask(t):null;
   if(list?.deletedAt) return toast("请先到清单管理的「已归档」恢复该清单");
+  const referenceButton=existing?'<span id="task-reference-slot"></span>':"";
   modal(existing?"任务详情":"新建任务",'<form id="task-form"><div class="task-editor-body">'+
     field("任务名称",'<input name="title" maxlength="120" required'+attr("value",t.title)+'>')+
     (hearingSource?'<div class="task-hearing-source" aria-label="关联听记"><span class="task-hearing-caption">'+icon("note")+'关联听记</span>'+
@@ -696,8 +699,35 @@ function taskEditor(existing,preset) {
       (advanced?.taskReminderFields(t)??"")+(existing?(planner?.activityFields(t)??""):"")+
     '</div></div></div>'+
     '<div class="modal-foot">'+(existing?'<button type="button" class="secondary danger" id="delete-task">删除</button>'+(document.body?.dataset?.hearingPersonal==="true"?"":'<button type="button" class="secondary" data-collab-task="'+esc(t.id)+'">发起协作</button>')+'':'')+
-    '<button type="submit" class="primary">保存任务</button></div></form>');
+    (t.closedAt?'<button type="button" class="secondary" id="reopen-closed-task">重新打开任务</button><button type="button" class="secondary" id="finish-closed-task">标为已完成</button>':"")+
+    '<button type="submit" class="primary">保存任务</button></div></form>',referenceButton);
   const form=$("task-form");
+  if(existing&&typeof syncWorkspaceTaskNumbers==="function") {
+    const slot=$("task-reference-slot");
+    void syncWorkspaceTaskNumbers().then(()=>{
+      if(!slot?.isConnected||typeof intakeRules==="undefined") return;
+      const reference=intakeRules.taskReference(workspaceTaskNumber(t.id));
+      if(!reference) return;
+      slot.innerHTML='<button id="task-reference" type="button" class="task-reference" aria-label="复制任务编号 '+esc(reference)+'" title="复制任务编号">'+icon("copy")+'<span>'+esc(reference)+'</span></button>';
+      $("task-reference").addEventListener("click",async event=>{
+        const button=event.currentTarget;
+        try {
+          await navigator.clipboard.writeText(reference);
+          toast("已复制任务编号 "+reference);
+        } catch {
+          const selection=window.getSelection(),range=document.createRange();
+          range.selectNodeContents(button.querySelector("span"));
+          selection.removeAllRanges();
+          selection.addRange(range);
+          toast("已选中编号，请手动复制");
+        }
+      });
+    });
+  }
+  const openedWorkspace=lastWorkspaceValue;
+  const taskEditorIsCurrent=()=>localStorage.getItem(key)===lastWorkspaceValue&&
+    (!existing||openedWorkspace===lastWorkspaceValue||data.tasks.find(task=>task.id===t.id)===existing);
+  const staleTaskEditor=()=>toast("任务在其他页面已更新。先关闭详情，再打开查看最新状态。");
   form.elements.title.focus();
   bindTaskTagChooser(form);
   advanced?.bindTaskFields(form);
@@ -706,6 +736,7 @@ function taskEditor(existing,preset) {
     event.preventDefault();
     const submit=form.querySelector("[type=submit]");
     if(submit.disabled) return;
+    if(!taskEditorIsCurrent()) return staleTaskEditor();
     const title=form.elements.title.value.trim();
     if(!title) return reportInput(form.elements.title,"请输入任务名称");
     if(!existing&&t.hearingRecordId&&typeof isHearingRecordDeleted==="function"&&isHearingRecordDeleted(t.hearingRecordId)) {
@@ -725,6 +756,7 @@ function taskEditor(existing,preset) {
       catch(error) { toast(error.message);return; }
       finally { submit.disabled=false; }
     }
+    if(!taskEditorIsCurrent()) return staleTaskEditor();
     const destination=listFor(next.list);
     if(next.list&&(!destination||destination.deletedAt||destination.archivedAt&&existing?.list!==next.list)) {
       return toast("所属清单已变更，请重新打开任务后选择可用清单");
@@ -739,6 +771,24 @@ function taskEditor(existing,preset) {
     if(form.isConnected) dialog.close();
     persist(existing?"已保存任务":"已新建任务");
   });
+  if(t.closedAt) $("finish-closed-task").onclick=()=>{
+    if(!taskEditorIsCurrent()) return staleTaskEditor();
+    const live=data.tasks.find(task=>task.id===t.id);
+    if(!live?.closedAt) return;
+    finishTaskWithResult(live);
+    dialog.close();
+    persist("已标为完成");
+  };
+  if(t.closedAt) $("reopen-closed-task").onclick=()=>{
+    if(localStorage.getItem(key)!==lastWorkspaceValue) return toast("其他标签页已更新，请刷新后再试");
+    const live=data.tasks.find(task=>task.id===t.id);
+    if(!live?.closedAt) return;
+    delete live.closedAt;
+    delete live.closureResult;
+    planner?.record(live,"重新打开已关闭任务");
+    dialog.close();
+    persist("已重新打开任务");
+  };
   if(existing) $("delete-task").onclick=()=>{
     data.tasks=data.tasks.filter(task=>task.id!==t.id);
     if(typeof setImTaskDeleted==="function") setImTaskDeleted(t,true);

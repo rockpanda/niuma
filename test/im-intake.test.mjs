@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createCollabServer} from '../server.mjs';
 import {createWeixin} from "../weixin.mjs";
-import {createImIntake,parseImMessage} from '../im-intake.mjs';
+import {createImIntake,parseImMessage,parseWechatTaskUpdate,parseWechatTaskCommand} from '../im-intake.mjs';
 
 test('IM 文字录入区分截止与提醒，转发和模糊时间等候核对',()=>{
   const reference=new Date('2026-12-10T18:00:00Z');
@@ -208,4 +208,104 @@ test('川航在日期前后都能识别，明确钟点不依赖 AI，数量不�
   assert.deepEqual(state.imIntake.map(r=>[r.status,r.draft.date,r.draft.time]),[
     ['ready','2026-12-14','14:00'],['ready','2026-12-14',''],['review','','']
   ]);
+});
+
+test('数字星期按北京时间识别，历史消息只更新待确认建议',()=>{
+  const reference='2026-12-13T14:38:25.664Z';
+  const old={id:'old',source:'weixin',created:reference,status:'review',text:'下周3吃烧烤',
+    aiOutcome:'evidence',draft:{title:'下周3吃烧烤',date:''}};
+  const state={weixin:{bot:'bot',user:'owner'},imIntake:[old]};
+  const intake=createImIntake({store:{read:()=>state,write:fn=>fn(state)},env:{}});
+  const refreshed=intake.inbox('inbox',1).items[0];
+  assert.equal(refreshed.status,'review');
+  assert.equal(refreshed.draft.date,'2026-12-16');
+  assert.equal(old.draft.date,'');
+  const messages=['下周3吃烧烤','下周 ３ 吃烧烤','下星期三吃烧烤','下周30吃烧烤','下周吃烧烤','吃烧烤','下周3吃烧烤吗']
+    .map((text,i)=>({message_type:1,from_user_id:'owner',to_user_id:'bot',message_id:i+1,
+      create_time_ms:Date.parse(reference),item_list:[{type:1,text_item:{text}}]}));
+  intake.receiveWeixin(state,messages);
+  for(const row of state.imIntake.slice(1,4)) {
+    assert.deepEqual([row.status,row.draft.date,row.draft.time,row.draft.title],['ready','2026-12-16','','吃烧烤']);
+  }
+  assert.ok(state.imIntake.slice(4).every(row=>row.status==='review'));
+});
+
+test('仅绑定本人微信的编号命令进入独立更新队列，不建新任务且去重',()=>{
+ const state={weixin:{bot:'bot',user:'owner',token:'test'},taskNumberRegistry:{last:12,entries:{'existing-task':12}}};
+ const svc=createImIntake({store:{read:()=>state},env:{}});
+ const message=(id,text,other={})=>({message_id:id,message_type:1,from_user_id:'owner',to_user_id:'bot',
+   item_list:[{type:1,text_item:{text}}],...other});
+ const progress=message('progress','更新 #12：客户已确认范围');
+ const rows=[progress,progress,message('status','更新 ＃12：状态改为等反馈。已发清单'),
+   message('notes','更新 #12：把任务描述改为「按新版清单执行」'),
+   message('missing','更新 #90：客户已确认范围'),
+   message('invalid','更新 #12：状态改为其他'),
+   message('spoofed','更新 #12：不要写入',{from_user_id:'other'}),
+   message('group','更新 #12：不要写入',{group_id:'some-group'})];
+ assert.equal(svc.receiveWeixin(state,rows),5);
+ assert.equal(state.imIntake,undefined);
+ assert.deepEqual(state.weixinTaskUpdates.map(({taskId,number,progress,stage,notes,error})=>[taskId,number,progress,stage,notes,Boolean(error)]),[
+   ['existing-task',12,'客户已确认范围',undefined,undefined,false],
+   ['existing-task',12,'已发清单','waiting',undefined,false],
+   ['existing-task',12,undefined,undefined,'按新版清单执行',false],
+   [null,90,'客户已确认范围',undefined,undefined,false],
+   ['existing-task',12,undefined,undefined,undefined,true]
+ ]);
+});
+
+
+test('微信无条件查询、按编号查询与直接关闭走独立命令队列，旧删除不执行',()=>{
+ const now=Date.now();
+ const state={weixin:{bot:'bot',user:'owner',token:'test'},taskNumberRegistry:{last:12,entries:{'task-12':12}}};
+ const svc=createImIntake({store:{read:()=>state},env:{}});
+ const send=(id,text,other={})=>svc.receiveWeixin(state,[{message_id:id,message_type:1,from_user_id:'owner',to_user_id:'bot',create_time_ms:now,
+   item_list:[{type:1,text_item:{text}}],...other}]);
+ send('all','查询');send('page','查询 第2页');send('query','查询 #12');
+ send('close','关闭 #12');send('close','关闭 #12');send('without-hash','关闭 12');
+ send('old-delete','删除 #12');send('old-confirm','确认删除 #12');
+ send('spoof','关闭 #12',{from_user_id:'other'});
+ assert.equal(state.imIntake,undefined);
+ const rows=state.weixinTaskUpdates;
+ assert.deepEqual(rows.slice(0,5).map(r=>[r.action,r.page,r.taskId]),[
+   ['query-all',1,null],['query-all',2,null],['query',undefined,'task-12'],
+   ['close',undefined,'task-12'],['close',undefined,'task-12']]);
+ assert.equal(rows.length,7);
+ assert.match(rows[5].error,/不再提供删除/);
+ assert.match(rows[6].error,/不再提供删除/);
+});
+
+test('微信更新接受自然输入，不强制空格和编号后的冒号，不改进展里的冒号',()=>{
+ const progress='可观测方案:前端看到要到明年1月份了这是我的内容';
+ for(const text of ['更新#6 '+progress,'更新#6'+progress,'更新#6:'+progress,'更新 ＃６ ： '+progress]) {
+   assert.deepEqual(parseWechatTaskUpdate(text),{number:6,progress});
+ }
+ assert.deepEqual(parseWechatTaskUpdate('更新#6 状态改为等反馈。客户收到了'),{number:6,stage:'waiting',progress:'客户收到了'});
+ assert.deepEqual(parseWechatTaskUpdate('更新#6描述：按新版方案走'),{number:6,notes:'按新版方案走'});
+ assert.ok(parseWechatTaskUpdate('更新#6').error);
+ assert.ok(parseWechatTaskUpdate('更新#6.1 不能误写到 #6').error);
+ assert.ok(parseWechatTaskUpdate('更新#1234567890123456内容').error);
+ assert.equal(parseWechatTaskUpdate('更新可观测性方案'),null);
+});
+
+test('微信关闭支持不加空格、号任务、全角编号和复制查询行，不接受多项或问题句',()=>{
+ for(const text of ['关闭#12','关闭12','关闭 #１２。','关闭 #12号任务','关闭＃12\u200b：']) {
+    assert.deepEqual(parseWechatTaskCommand(text),{action:'close',number:12});
+ }
+ assert.deepEqual(parseWechatTaskCommand('关闭#12｜年终总结｜进行中'),{action:'close',number:12,copiedTitle:'年终总结'});
+ for(const text of ['关闭#12 #20','关闭 #12 吗？','关闭 #12.1','关闭#12｜名称 #20'])
+   assert.ok(parseWechatTaskCommand(text).error);
+ assert.equal(parseWechatTaskCommand('不要关闭#12'),null);
+});
+
+test('微信完成区分于关闭并保存完成结果',()=>{
+ assert.deepEqual(parseWechatTaskCommand('完成#15 已经完成部署'),{action:'finish',number:15,finishNote:'已经完成部署'});
+ assert.deepEqual(parseWechatTaskCommand('完成 #15'),{action:'finish',number:15});
+});
+test('微信关闭可同时提交自由文本结果，禁止把多个目标当结果',()=>{
+ for(const input of ['关闭#15 已经完成部署','关闭 #15：已经完成部署','关闭＃１５ 已经完成部署']) {
+   assert.deepEqual(parseWechatTaskCommand(input),{action:'close',number:15,closeNote:'已经完成部署'});
+ }
+ assert.deepEqual(parseWechatTaskCommand('关闭#15已部署：待补压测'),{action:'close',number:15,closeNote:'已部署：待补压测'});
+ assert.ok(parseWechatTaskCommand('关闭#15 和 #21').error);
+ assert.ok(parseWechatTaskCommand('关闭#15-21').error);
 });

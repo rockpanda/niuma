@@ -6,9 +6,10 @@ import {join} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {privateStorage, readBytes} from './private-sync.mjs';
 import {aiModelEndpoint, defaultAiBase, integrations} from './integrations.mjs';
-import {createImIntake,verifyImSuggestion} from './im-intake.mjs';
+import {createImIntake,verifyImSuggestion,wechatTaskBinding} from './im-intake.mjs';
 import {createWeixin} from './weixin.mjs';
 import {createWechatReminders} from './wechat-reminders.mjs';
+import {captureBackgroundTasks,saveIntakeContext,ensureTaskNumbers} from './background-intake.mjs';
 
 const day = 86400000;
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -19,7 +20,7 @@ const fail = (status,message) => { throw Object.assign(new Error(message),{statu
 const now = () => new Date().toISOString();
 const relative = file => fileURLToPath(new URL(file,import.meta.url));
 
-function storage(dir) {
+function storage(dir,capture) {
   mkdirSync(dir,{recursive:true,mode:0o700});
   const path=join(dir,'collab.json');
   let current=existsSync(path)?JSON.parse(readFileSync(path,'utf8')):{members:[],invites:[],requests:[],sessions:[]};
@@ -28,6 +29,7 @@ function storage(dir) {
     write(fn) {
       const next=structuredClone(current);
       const value=fn(next);
+      capture?.(next);
       writeFileSync(path+'.tmp',JSON.stringify(next),{mode:0o600});
       renameSync(path+'.tmp',path);
       current=next;
@@ -128,12 +130,13 @@ function reportModelStore({dir,env,fetcher,base}) {
   }
   return {
     status,service,
-    explicit(feature) {
-      const selection=config.routes[feature];
+    explicit(feature,useDefault=false) {
+      const selection=config.routes[feature]??(useDefault?config.defaultRoute:null);
       if(!selection) return null;
       const p=config.providers.find(x=>x.id===selection.providerId);
       if(!p) return null;
-      return {label:p.name+' · '+selection.model,target:digest(JSON.stringify([p.id,p.format,p.baseUrl,selection.model]))};
+      return {label:p.name+' · '+selection.model,host:new URL(p.baseUrl).host,
+        target:digest(JSON.stringify([p.id,p.format,p.baseUrl,selection.model]))};
     },
     async test(input) {
       const {providerId,model,draft}=input;
@@ -222,6 +225,7 @@ function matchHearingRecord(record,tasks,terms) {
   ])],terms,{stripMarkdown:true});
 }
 const hearingTaskIdentity=value=>(value??'').normalize('NFKC').replace(/\s+/g,'').toLowerCase();
+const hearingReceipt=({id,status,updated,intakeTask})=>({id,status,updated,...(intakeTask?{taskCreated:true}:{})});
 const hearingSourceIdentity=value=>value&&URL.canParse(value)?new URL(value).href:'';
 
 function readHearingRecord(body) {
@@ -241,7 +245,7 @@ function readHearingRecord(body) {
 
 const assets = {
   '/':['index.html','text/html'], '/style.css':['style.css','text/css'],
-  '/app.js':['app.js','text/javascript'], '/advanced.js':['advanced.js','text/javascript'],
+  '/app.js':['app.js','text/javascript'], '/intake-rules.js':['intake-rules.js','text/javascript'], '/advanced.js':['advanced.js','text/javascript'],
   '/planner.js':['planner.js','text/javascript'], '/reports.js':['reports.js','text/javascript'],
   '/offline.js':['offline.js','text/javascript'], '/private.js':['private.js','text/javascript'], '/collab.js':['collab.js','text/javascript'], '/guest.js':['guest.js','text/javascript'],
   '/collaborate.html':['collaborate.html','text/html'], '/hearing.js':['hearing.js','text/javascript']
@@ -253,7 +257,15 @@ export function createCollabServer({dir,ownerKey,origin,env={},fetcher=fetch,imS
   if(base.protocol!=='https:'&&(base.protocol!=='http:'||!['127.0.0.1','localhost','[::1]'].includes(base.hostname))) {
     throw Error('远程协作入口需要 HTTPS');
   }
-  const store=storage(dir);
+  // The automation credential has no owner, member or guest privileges.
+  const hearingKey=env.NIUMA_HEARING_TOKEN??'';
+  const hearingEnabled=typeof hearingKey==='string'&&hearingKey.length>=32;
+  const desktopPersonal=env.NIUMA_DESKTOP_PERSONAL==='1'&&base.protocol!=='https:'&&['127.0.0.1','::1','localhost'].includes(base.hostname)&&
+    ['127.0.0.1','::1','localhost'].includes(env.NIUMA_BIND??'127.0.0.1');
+  const localHearing=desktopPersonal||hearingEnabled&&base.protocol!=='https:'&&/^[a-f0-9-]{36}$/.test(env.NIUMA_HEARING_CLEAR_PILOT??'');
+  const store=storage(dir,localHearing?captureBackgroundTasks:undefined);
+  if(localHearing&&captureBackgroundTasks(structuredClone(store.read()))) store.write(()=>{});
+
   const imSettingNames=['clientId','clientSecret','corpId','userId'];
   const imEnvNames=['NIUMA_DING_CLIENT_ID','NIUMA_DING_CLIENT_SECRET','NIUMA_DING_CORP_ID','NIUMA_DING_OWNER_USER_ID'];
   const readImSettings=()=>store.read().imSettings??Object.fromEntries(imSettingNames.map((name,i)=>[name,env[imEnvNames[i]]??'']));
@@ -265,7 +277,6 @@ export function createCollabServer({dir,ownerKey,origin,env={},fetcher=fetch,imS
   }
   let imIntake=openImIntake();
   const weixin=createWeixin({store,fetcher,receive:(state,messages)=>imIntake.receiveWeixin(state,messages)});
-  const wechatReminders=createWechatReminders({store,weixin});
   const handlePrivate=privateStorage(env.NIUMA_PRIVATE_DIR||join(dir,'private'));
   const external=integrations({env,fetcher,base});
   const oauthChallenges=new Map();
@@ -279,18 +290,29 @@ export function createCollabServer({dir,ownerKey,origin,env={},fetcher=fetch,imS
     syncRemote.username||syncRemote.password||syncRemote.pathname!=='/'||syncRemote.search||syncRemote.hash||!syncLogin||syncLogin.length>254)) {
     throw Error('外出同步必须设置实际的私网 HTTPS 地址和本人 Tailscale 登录名');
   }
-  const remoteAssetNames=new Set(['/','/style.css','/app.js','/advanced.js','/planner.js','/reports.js','/collab.js','/hearing.js','/private.js','/offline.js']);
+  const remoteAssetNames=new Set(['/','/style.css','/intake-rules.js','/app.js','/advanced.js','/planner.js','/reports.js','/collab.js','/hearing.js','/private.js','/offline.js']);
   const remoteApiNames=new Set(['/private/access','/private/head','/private/history','/private/revision','/private/pair/redeem','/private/missing','/private/commit']);
   const isLoopback=address=>['127.0.0.1','::1','::ffff:127.0.0.1'].includes(address);
 
-  // The automation credential has no owner, member or guest privileges.
-  const hearingKey=env.NIUMA_HEARING_TOKEN??'';
-  const hearingEnabled=typeof hearingKey==='string'&&hearingKey.length>=32;
-  const desktopPersonal=env.NIUMA_DESKTOP_PERSONAL==='1'&&!secure&&['127.0.0.1','::1','localhost'].includes(base.hostname)&&
-    ['127.0.0.1','::1','localhost'].includes(env.NIUMA_BIND??'127.0.0.1');
-  const localHearing=desktopPersonal||hearingEnabled&&!secure&&/^[a-f0-9-]{36}$/.test(env.NIUMA_HEARING_CLEAR_PILOT??'');
   const reportModels=localHearing?reportModelStore({dir,env,fetcher,base}):null;
-  const hearingView=({id,title,dueDate,assignee,notes,sourceRef,recordId,projectName,listName,status,created,updated})=>({id,title,dueDate,assignee,notes,sourceRef,recordId,projectName,listName,status,created,updated});
+  const writingModel=type=>reportModels?.service(type==='day'?'daily':'weekly')??external;
+  function reportPreviewSettings(type) {
+    const feature=type==='day'?'daily':'weekly';
+    const template=wechatReminders.status()[feature+'Template'];
+    let model=reportModels?.explicit(feature,true);
+    if(!reportModels&&writingModel(type).ai) {
+      const endpoint=aiModelEndpoint(env.NIUMA_AI_BASE_URL,env.NIUMA_AI_FORMAT);
+      model={label:env.NIUMA_AI_MODEL,host:endpoint.host,target:digest(JSON.stringify([endpoint.href,env.NIUMA_AI_MODEL]))};
+    }
+    return {template,model:model?{...model,target:digest(JSON.stringify([type,model.target,template]))}:null};
+  }
+  const wechatReminders=createWechatReminders({store,weixin,backgroundIntake:localHearing,
+    weeklyReady:()=>writingModel('week').ai,
+    polishWeekly:input=>writingModel('week').writeWorkReport({...input,type:'week'}),
+    dailyReady:()=>writingModel('day').ai,
+    polishDaily:input=>writingModel('day').writeWorkReport({...input,type:'day'})
+  });
+  const hearingView=({id,title,dueDate,assignee,notes,sourceRef,recordId,projectName,listName,status,created,updated,intakeTask})=>({id,title,dueDate,assignee,notes,sourceRef,recordId,projectName,listName,status,created,updated,...(intakeTask?{taskCreated:true}:{})});
   const optionalHearing=(v,n)=>v===undefined||(typeof v==='string'&&v.length<=n);
   function authorizeHearing(req,feature) {
     if(!hearingEnabled) fail(404,feature+'接入未启用');
@@ -365,6 +387,18 @@ export function createCollabServer({dir,ownerKey,origin,env={},fetcher=fetch,imS
         return res.end(readFileSync(relative('./dist/'+file)));
       }
       const route=path.slice('/api/collab'.length);
+      if(req.method==='POST'&&route==='/workspace/task-numbers') {
+        if(!isLocalHearingRequest(req)||req.headers.origin!==base.origin) fail(403,'仅本机工作区可领取任务编号');
+        const {tasks}=await jsonBody(req,2*1024*1024);
+        if(!Array.isArray(tasks)||tasks.length>20000||tasks.some(row=>!row||!okString(row.id,240)||
+          !Number.isSafeInteger(row.created)||row.created<0)) fail(400,'任务编号格式无效');
+        tasks.sort((a,b)=>a.created-b.created||(a.id<b.id?-1:a.id>b.id?1:0));
+        return respond(200,{numbers:ensureTaskNumbers(store,tasks.map(task=>task.id))});
+      }
+      if(req.method==='POST'&&route==='/workspace/intake-context') {
+        if(!isLocalHearingRequest(req)||req.headers.origin!==base.origin) fail(403,'仅本机工作区可同步项目和清单');
+        return respond(200,saveIntakeContext(store,await jsonBody(req,768*1024)));
+      }
       // Pause collaboration in the loopback personal workspace only.
       if(localHearing&&(/^\/(members|requests|feishu)(\/|$)/.test(route)||['/activate','/inbox','/reply','/assist'].includes(route))) {
         fail(404,'本机听记工作区暂不开放对外协作');
@@ -398,7 +432,7 @@ export function createCollabServer({dir,ownerKey,origin,env={},fetcher=fetch,imS
           if(!id) fail(400,'请提供待办编号');
           const row=(store.read().hearing??[]).find(t=>t.id===id);
           if(!row) fail(404,'听记待办不存在');
-          return respond(200,{id:row.id,status:row.status,updated:row.updated});
+          return respond(200,hearingReceipt(row));
         }
         if(req.method!=='POST') fail(405,'请求方式不支持');
         const body=await jsonBody(req,16000);
@@ -420,7 +454,7 @@ export function createCollabServer({dir,ownerKey,origin,env={},fetcher=fetch,imS
           if(records.some(r=>r.id===existing.recordId&&r.deletedAt)) fail(410,'会议纪要已删除，停止同步');
           const recordedHash=existing.key===body.idempotencyKey?existing.hash:existing.replayKeys[body.idempotencyKey];
           if(recordedHash!==hash) fail(409,'同一待办键已用于不同内容');
-          return respond(200,{id:existing.id,status:existing.status,updated:existing.updated});
+          return respond(200,hearingReceipt(existing));
         }
         const title=hearingTaskIdentity(input.title), assignee=hearingTaskIdentity(input.assignee);
         const finished=record&&tasks.find(t=>t.recordId===record.id&&['completed','cancelled'].includes(t.status)&&
@@ -430,11 +464,12 @@ export function createCollabServer({dir,ownerKey,origin,env={},fetcher=fetch,imS
             const task=next.hearing.find(t=>t.id===finished.id);
             task.replayKeys={...task.replayKeys,[body.idempotencyKey]:hash};
           });
-          return respond(200,{id:finished.id,status:finished.status,updated:finished.updated});
+          return respond(200,hearingReceipt(finished));
         }
         const created=now(),id=randomUUID();
-        store.write(next=>(next.hearing??=[]).push({id,key:body.idempotencyKey,hash,...input,status:'pending',created,updated:created}));
-        return respond(201,{id,status:'pending',updated:created});
+        const row={id,key:body.idempotencyKey,hash,...input,status:'pending',created,updated:created};
+        store.write(next=>(next.hearing??=[]).push(row));
+        return respond(201,hearingReceipt(row));
       }
       if(req.method==='POST'&&route==='/hearing/records') {
         authorizeHearing(req,'会议听记');
@@ -564,7 +599,7 @@ export function createCollabServer({dir,ownerKey,origin,env={},fetcher=fetch,imS
         if(!chosen||input.target!==chosen.target||(row.revision??0)!==input.revision) fail(409,'纪要或模型设置有变化，请刷新后再试');
         return respond(200,await reportModels.service('hearing').hearingSummarize(row.title,row.summary));
       }
-      const remindersRoute=['/im/weixin/reminders','/im/weixin/reminders/sync'].includes(route);
+      const remindersRoute=['/im/weixin/reminders','/im/weixin/reminders/sync','/im/weixin/weekly-preview','/im/weixin/daily-preview'].includes(route);
       const body=req.method==='POST'?await jsonBody(req,remindersRoute?4*1024*1024:route==='/hearing/records/update'?80000:30000):null;
       const state=store.read();
       const owner=getSession(req,state,'owner');
@@ -577,6 +612,18 @@ export function createCollabServer({dir,ownerKey,origin,env={},fetcher=fetch,imS
         if(req.method==='GET'&&route==='/im/weixin/reminders') return respond(200,wechatReminders.status(query.get('device')));
         if(req.method==='POST'&&route==='/im/weixin/reminders') return respond(200,wechatReminders.configure(body));
         if(req.method==='POST'&&route==='/im/weixin/reminders/sync') return respond(200,wechatReminders.sync(body));
+        if(route==='/im/weixin/weekly-preview'||route==='/im/weixin/daily-preview') {
+          const type=route.endsWith('daily-preview')?'day':'week';
+          const settings=reportPreviewSettings(type);
+          if(req.method==='GET') {
+            return respond(200,{...settings,draft:wechatReminders.reportDraft(type,query.get('end'))});
+          }
+          if(req.method==='POST') {
+            if(!settings.model) fail(503,'请先配置报告写作模型');
+            if(body.target!==settings.model.target) fail(409,'报告模板或模型已更新，请重新打开生成窗口');
+            return respond(200,await wechatReminders.previewReport(type,body.report??body.week,settings.template,{save:body.saveDraft===true}));
+          }
+        }
         if(req.method==='GET'&&route==='/im/weixin/outbound') return respond(200,weixin.status());
         if(req.method==='POST'&&route==='/im/weixin/send') return respond(200,await weixin.sendToSelf(body));
         if(req.method==='POST'&&route==='/im/weixin/bind') return respond(200,await weixin.begin());
@@ -589,11 +636,67 @@ export function createCollabServer({dir,ownerKey,origin,env={},fetcher=fetch,imS
         const device=query.get('device')??body?.device;
         const validDevice=typeof device==='string'&&/^[a-zA-Z0-9-]{16,100}$/.test(device);
         const canImport=validDevice&&(state.imDevice?device===state.imDevice:local);
+        if(route==='/im/weixin/task-updates') {
+          const account=wechatTaskBinding(state);
+          const receiver=state.imDevice??state.wechatReminder?.device??state.intakeContext?.device;
+          if(!local||!validDevice||!receiver||device!==receiver) fail(403,'仅接收设备可同步微信任务更新');
+          const queue=state.weixinTaskUpdates??[];
+          const needsNewClient=row=>['query-all','close'].includes(row.action);
+          if(req.method==='GET') {
+            return respond(200,{items:account?queue.filter(row=>row.account===account&&!row.result&&(row.action!=="finish"||query.get("protocol")==="4")&&(!row.closeNote||["3","4"].includes(query.get("protocol")))&&(["2","3","4"].includes(query.get("protocol"))||!needsNewClient(row))).slice(0,30)
+              .map(({id,created,taskId,number,error,progress,notes,stage,action,page,copiedTitle,closeNote,finishNote})=>({id,created,taskId,number,error,progress,notes,stage,action,page,copiedTitle,closeNote,finishNote})):[]});
+          }
+          if(req.method==='POST') {
+            const row=account&&queue.find(item=>item.id===body.id&&item.account===account);
+            if(!row) fail(404,'微信更新不存在');
+            if(row.action==="finish"&&body.protocol!==4||row.closeNote&&![3,4].includes(body.protocol)||needsNewClient(row)&&![2,3,4].includes(body.protocol)) fail(409,'请刷新牛马罗盘后重试');
+            if(row.result) return respond(200,{ok:true,delivery:row.delivery??'unknown'});
+            const good={query:'queried','query-all':'listed',close:'closed',finish:'finished'}[row.action]??'applied';
+            const success=body.result===good;
+            if(!(success||['missing','invalid','already-closed','numbers-pending','title-mismatch'].includes(body.result))||
+              success&&(row.error||row.action!=='query-all'&&(!row.taskId||!okString(body.title,260)))||
+              ['queried','listed'].includes(body.result)&&!okString(body.summary,1930)||
+              success&&['delete-request','delete-confirm'].includes(row.action)) fail(400,'无效更新回执');
+            const label=row.number?' #'+row.number:'';
+            const what=[row.stage?'状态已更新':body.result==='applied'&&body.autoAdvanced===true&&row.progress?'已转为进行中':'',row.notes?'已修改描述':'',row.progress?'已追加进展':''].filter(Boolean).join('、');
+            let receipt;
+            if(body.result==='queried') receipt=label.trim()+'｜'+body.title+'\n'+body.summary;
+            else if(body.result==='listed') receipt=body.summary;
+            else if(body.result==='finished') receipt='已完成'+label+'｜'+body.title+(body.resultRecorded===true?'｜已记录完成结果':'');
+            else if(body.result==='closed') receipt='已关闭'+label+'｜'+body.title+(body.resultRecorded===true&&row.closeNote?'｜已记录处理结果':'');
+            else if(body.result==='title-mismatch') receipt='复制的任务名称与编号'+label+'不一致，未执行。请核对后只发送编号。';
+            else if(body.result==='already-closed') receipt='任务'+label+'已关闭，未修改。';
+            else if(body.result==='numbers-pending') receipt='部分任务尚未同步编号，请稍后重新发送「查询」。';
+            else if(success) receipt='已更新'+label+'｜'+body.title+'｜'+what;
+            else if(['delete-request','delete-confirm'].includes(row.action)) receipt='微信不再提供删除，请改用「关闭'+label+'」。';
+            else receipt=row.error??'没有找到任务'+label+'，未创建新任务，也没有修改任何任务。';
+            store.write(next=>{
+              const target=next.weixinTaskUpdates.find(item=>item.id===row.id);
+              target.result=body.result;target.delivery='unknown';
+              if(body.result==='closed'&&next.wechatReminderSnapshot) {
+                next.wechatReminderSnapshot.rows=next.wechatReminderSnapshot.rows.filter(task=>task.id!==row.taskId);
+              }
+              // Keep identity for deduplication but drop copied command content once processed.
+              delete target.progress;delete target.notes;delete target.closeNote;delete target.finishNote;
+            });
+            let delivery='unknown';
+            try {
+              if(wechatTaskBinding(store.read())===account) {
+                delivery=(await weixin.sendToSelf({id:'task-update-'+row.id.slice(7),text:'【牛马罗盘】'+receipt})).status;
+              }
+            } catch { /* Do not retry or reverse a persisted task edit on receipt failure. */ }
+            store.write(next=>{
+              const target=next.weixinTaskUpdates.find(item=>item.id===row.id);
+              target.delivery=delivery;
+            });
+            return respond(200,{ok:true,delivery});
+          }
+        }
         if(req.method==='GET'&&route==='/im/inbox') {
           const pending=query.get('pending')==='1';
           if(!pending&&query.has('group')) {
             const page=Number(query.get('page')??1);
-            return respond(200,{...imIntake.status(),weixin:weixin.status(),canImport,canDeleteArchive:true,canArchiveImported:true,canSyncCompleted:true,imAiConfigured:(reportModels?.service('im')??external).ai,
+            return respond(200,{...imIntake.status(),weixin:weixin.status(),canImport,canDeleteArchive:true,canArchiveImported:true,canSyncCompleted:true,canRecoverTasks:true,imAiConfigured:(reportModels?.service('im')??external).ai,
               autoAi:state.imAutoAi??(env.NIUMA_IM_AUTO_AI==='1'),autoCreate:state.imAutoCreate!==false,
               ...imIntake.inbox(query.get('group'),page,{source:query.get('source')??'',search:query.get('q')??'',month:query.get('month')??''})});
           }
@@ -653,6 +756,10 @@ export function createCollabServer({dir,ownerKey,origin,env={},fetcher=fetch,imS
         if(req.method==='POST'&&route==='/im/task-states') {
           if(!canImport) fail(403,'只有任务接收工作区可同步完成状态');
           return respond(200,imIntake.syncCompleted(body.items));
+        }
+        if(req.method==='GET'&&route==='/im/task-source') {
+          if(!canImport) fail(403,'只有任务接收工作区可补建任务');
+          return respond(200,imIntake.taskSource(query.get('id')));
         }
         if(req.method==='POST'&&route==='/im/ack') {
           if(!canImport) fail(403,'此设备未设置为任务接收设备');
