@@ -320,6 +320,68 @@ function listManagement() {
         icon("more")+'</summary><div class="list-row-menu">'+controls+'</div></details></article>';
     }).join("")||'<p class="empty">'+({active:"暂无使用中的清单",archived:"暂无已归档清单"})[listTab]+'</p>')+'</div>';
 }
+// Vue catalog compatibility adapter: legacy state, routing and delegated actions stay authoritative.
+function catalogHeading(title,summary="") {
+  const id=moduleKey(view);
+  return {title,summary,glyph:moduleGlyphs[id]??(views.find(([key])=>key===id)??advanced?.viewEntry(id))?.[2],
+    tone:moduleAccents[id]??"neutral"};
+}
+function catalogListsModel() {
+  const visibleIn=(list,tab)=>tab==="active"?listState(list)==="active":listState(list)!=="active";
+  const lists=data.lists.filter(l=>visibleIn(l,listTab));
+  const counts=new Map(lists.map(l=>[l.id,{open:0,done:0}]));
+  for(const t of data.tasks) {
+    const count=counts.get(t.list);
+    if(count) count[t.done?"done":"open"]++;
+  }
+  return {kind:"lists",heading:catalogHeading("清单管理","按工作类型整理任务。"),activeTab:listTab,layout:listLayout,
+    tabs:["active","archived"].map(id=>[id,listStates[id]+" "+data.lists.filter(l=>visibleIn(l,id)).length]),
+    rows:lists.map(l=>{
+      const {open,done}=counts.get(l.id),total=open+done;
+      const dated=l.deletedAt??l.archivedAt;
+      const date=dated?(l.deletedAt?"历史移除":"归档于")+" "+new Date(dated).toLocaleDateString("zh-CN"):"";
+      const controls=l.deletedAt?[["restore","恢复"],["remove","永久删除"]]:[
+        ["edit","编辑"],...(total?[["transfer","转移任务"]]:[]),
+        ...(l.archivedAt?[["restore","恢复使用"],["remove","永久删除"]]:[["archive","归档"]])
+      ];
+      return {id:l.id,name:l.name,color:l.color,deleted:Boolean(l.deletedAt),date,open,done,controls};
+    })};
+}
+function catalogProject(p) {
+  const status=projectStatus(p);
+  return {id:p.id,name:p.name,owner:p.owner,status,statusLabel:projectStatuses[status],startDate:p.startDate,dueDate:p.dueDate,summary:p.summary};
+}
+function catalogOverview() {
+  const items=data.projects??[], tasks=activeTasks();
+  const lateTasks=tasks.filter(t=>projectFor(t.projectId)&&overdue(t)).sort(dueOrder);
+  return {model:{kind:"projects",heading:catalogHeading("项目总览","按项目查看进度、风险和交付节点。"),
+      filter:projectFilter,statuses:[["all","全部状态"],...Object.entries(projectStatuses)],
+      hasProjects:Boolean(items.length),unassigned:tasks.filter(t=>!t.projectId).length,
+      items:items.filter(p=>projectFilter==="all"||projectStatus(p)===projectFilter).map(p=>{
+        const related=tasks.filter(t=>t.projectId===p.id),late=related.filter(overdue).length;
+        const next=related.filter(t=>!t.done&&t.milestone&&t.date>=today).sort(dueOrder)[0];
+        return {...catalogProject(p),progress:projectProgress(related),late,nextDate:next?.date,nextLabel:next?shortDate(next.date):""};
+      })}, metrics:projectOverviewMetrics(items,lateTasks)};
+}
+function catalogBoardModel(lanes) {
+  const unassigned=boardProject==="", project=projectFor(boardProject);
+  return {kind:"board-toolbar",heading:catalogHeading("项目看板",boardProject==="*"?"":projectName(boardProject)),
+    projects:[["*","全部项目"],...projectOptions()],lists:[["*","全部清单"],...listOptions()],
+    project:boardProject,list:boardList,selectedProjectId:project?.id??"",lane:boardLane,
+    lanes:lanes.map(({id,label,items})=>({id,label,count:items.length})),
+    canMatch:unassigned&&typeof projectAssignmentButton==="function"&&Boolean(projectAssignmentButton()),
+    notice:unassigned&&typeof projectAiNotice!=="undefined"?projectAiNotice:"",
+    canAi:unassigned&&typeof projectAiBusy!=="undefined"&&!projectAiBusy&&Boolean(unassignedWorkTasks().length)};
+}
+const catalogHost='<div data-vue-catalog style="display:contents"></div>';
+const hasCatalogUI=ui=>typeof ui?.renderCatalog==="function"&&typeof ui?.unmountCatalog==="function";
+let mountedCatalog, mountedProjectForm;
+function unmountProjectForm() {
+  if(!mountedProjectForm) return;
+  mountedProjectForm.ui.unmountCatalog(mountedProjectForm.target);
+  mountedProjectForm=undefined;
+}
+dialog.addEventListener("close",()=>{if(!dialog.open) unmountProjectForm();});
 let projectFilter="all";
 const projectStatus = p => p.status??"active";
 function projectProgress(tasks) {
@@ -333,6 +395,12 @@ function progressBar({done,total,percent}) {
 const projectBadge=p=>'<span class="workspace-status"'+attr("data-project-status",projectStatus(p))+'>'+projectStatuses[projectStatus(p)]+'</span>';
 const overdue = t => !t.done&&Boolean(t.date&&t.date<today);
 const dueOrder = (a,b) => a.date.localeCompare(b.date)||a.time.localeCompare(b.time);
+function projectOverviewMetrics(items,lateTasks) {
+  return workspaceStats([["全部项目",items.length,"folder","project","all"],["进行中",items.filter(p=>projectStatus(p)==="active").length,"clock","active","active"],
+    ["已完成",items.filter(p=>projectStatus(p)==="completed").length,"checkcircle","success","completed"],["项目逾期任务",lateTasks.length,"alert","risk","late"]],"@projects")+
+    (projectMetric.scope==="@projects"&&projectMetric.key==="late"?
+      projectMetricDetails("项目逾期任务",lateTasks,{showProject:true,empty:"暂无项目逾期任务"}):"");
+}
 function projects() {
   const items=data.projects??[], tasks=activeTasks();
   const unassigned=tasks.filter(t=>!t.projectId).length;
@@ -342,10 +410,7 @@ function projects() {
   const projectRows=items.filter(p=>projectFilter==="all"||projectStatus(p)===projectFilter);
   return pageHeading("项目总览","按项目查看进度、风险和交付节点。",'<div class="tool-controls">'+statusControl+
     listButton("新建项目","board-project-add","plus",true)+'</div>')+
-    workspaceStats([["全部项目",items.length,"folder","project","all"],["进行中",items.filter(p=>projectStatus(p)==="active").length,"clock","active","active"],
-      ["已完成",items.filter(p=>projectStatus(p)==="completed").length,"checkcircle","success","completed"],["项目逾期任务",lateTasks.length,"alert","risk","late"]],"@projects")+
-    (projectMetric.scope==="@projects"&&projectMetric.key==="late"?
-      projectMetricDetails("项目逾期任务",lateTasks,{showProject:true,empty:"暂无项目逾期任务"}):"")+
+    projectOverviewMetrics(items,lateTasks)+
     '<div class="workspace-cards">'+(projectRows.map(p=>{
       const related=tasks.filter(t=>t.projectId===p.id),late=related.filter(overdue).length;
       const next=related.filter(t=>!t.done&&t.milestone&&t.date>=today).sort(dueOrder)[0];
@@ -356,7 +421,7 @@ function projects() {
     }).join("")||'<p class="empty">'+(items.length?"当前状态暂无项目":"暂无项目，创建后可将任务分配到项目中。")+'</p>')+'</div>'+
     (unassigned?'<button class="secondary workspace-unassigned" data-open-board="">查看 '+unassigned+' 项未分配项目的任务</button>':"");
 }
-function projectOverview(p) {
+function projectOverview(p,useVue=false) {
   const tasks=activeTasks().filter(t=>t.projectId===p.id);
   const archivedLists=[...new Set(data.tasks.filter(t=>t.projectId===p.id&&listState(listFor(t.list))==="archived").map(t=>t.list))];
   const progress=projectProgress(tasks);
@@ -381,6 +446,13 @@ function projectOverview(p) {
         (shown===slices[kind==="risk"?"risk":"milestones"]?"收起明细":"查看全部 "+items.length+" 项")+
         icon("right")+'</button>':""):
       '<p class="tool-empty">'+empty+'</p>')+'</section>';
+  const tail=workspaceStats([["待完成",progress.total-progress.done,"layers","project","open"],["已完成",progress.done,"checkcircle","success","done"],["逾期任务",late.length,"alert","risk","late"],
+      ["交付节点",milestones.filter(t=>t.done).length+"/"+milestones.length,"flag","planning","milestones"]],view)+
+    (shown?projectMetricDetails(...shown):"")+
+    '<div class="project-sections">'+summaryList("风险与待跟进",[...late,...waiting],"暂无逾期或等反馈任务","risk")+
+    summaryList("交付节点",milestones,"暂无交付节点")+'</div>'+projectReviewSection(p);
+  if(useVue) return {model:{kind:"project",heading:catalogHeading(p.name),item:catalogProject(p),progress,
+    showingAll:shown===slices.allTasks,archived:archivedLists.map(id=>({id,name:listName(id)}))},tail};
   return '<button class="workspace-back" data-view="projects">'+icon("left")+'项目总览</button>'+
     pageHeading(esc(p.name),"",'<div class="tool-controls">'+listButton("编辑项目","board-project-edit","edit")+
       '<button class="secondary"'+attr("data-open-board",p.id)+'>'+icon("board")+'项目看板</button>'+listButton("新建任务","project-task-add","plus",true)+'</div>')+
@@ -390,11 +462,7 @@ function projectOverview(p) {
     (p.summary?'<p class="workspace-summary">'+esc(p.summary)+'</p>':"")+
     '<button type="button" class="project-progress-link" data-project-metric="allTasks" aria-pressed="'+
     (shown===slices.allTasks)+'">'+progressBar(progress)+'<span class="project-progress-hint">'+(shown===slices.allTasks?"收起全部任务 ":"查看全部任务 ")+icon("right")+'</span></button></section>'+
-    workspaceStats([["待完成",progress.total-progress.done,"layers","project","open"],["已完成",progress.done,"checkcircle","success","done"],["逾期任务",late.length,"alert","risk","late"],
-      ["交付节点",milestones.filter(t=>t.done).length+"/"+milestones.length,"flag","planning","milestones"]],view)+
-    (shown?projectMetricDetails(...shown):"")+
-    '<div class="project-sections">'+summaryList("风险与待跟进",[...late,...waiting],"暂无逾期或等反馈任务","risk")+
-    summaryList("交付节点",milestones,"暂无交付节点")+'</div>'+projectReviewSection(p)+
+    tail+
     (archivedLists.length?'<section class="tool-tile project-section workspace-unassigned"><h3>归档任务所在清单</h3><div class="tool-controls workspace-tabs">'+
       archivedLists.map(id=>'<button class="secondary"'+attr("data-view","list:"+id)+'>'+esc(listName(id))+'</button>').join("")+'</div></section>':"");
 }
@@ -443,7 +511,7 @@ function boardLanes() {
   const tasks=boardTasks();
   return Object.entries(stages).map(([id,label])=>({id,label,items:tasks.filter(t=>stage(t)===id)}));
 }
-function board(lanes=boardLanes(),useVueGrid=false) {
+function board(lanes=boardLanes(),useVueGrid=false,useVueToolbar=false) {
   const project=projectFor(boardProject);
   const controls='<div class="tool-controls board-controls"><label class="tool-control">项目 <select id="board-project">'+
     options([["*","全部项目"],...projectOptions()],boardProject)+'</select></label>'+
@@ -452,9 +520,9 @@ function board(lanes=boardLanes(),useVueGrid=false) {
     listButton("新建项目","board-project-add","plus")+
     (boardProject===""&&typeof projectAssignmentButton==="function"?projectAssignmentButton():"")+
     (project?'<button class="secondary"'+attr("data-view","project:"+project.id)+'>项目概要</button>'+listButton("编辑项目","board-project-edit"):"")+'</div>';
-  return pageHeading("项目看板",boardProject==="*"?"":esc(projectName(boardProject)),listButton("新建任务","project-task-add","plus",true))+
+  return (useVueToolbar?catalogHost:pageHeading("项目看板",boardProject==="*"?"":esc(projectName(boardProject)),listButton("新建任务","project-task-add","plus",true))+
     controls+(boardProject===""&&typeof projectAiStatus==="function"?projectAiStatus():"")+'<div class="control-segment board-lanes" role="group" aria-label="任务状态">'+lanes.map(({id,label,items})=>
-      '<button type="button"'+attr("data-board-lane",id)+attr("aria-pressed",String(boardLane===id))+'>'+label+' <small>'+items.length+'</small></button>').join("")+'</div>'+
+      '<button type="button"'+attr("data-board-lane",id)+attr("aria-pressed",String(boardLane===id))+'>'+label+' <small>'+items.length+'</small></button>').join("")+'</div>')+
     (useVueGrid?('<div class="board-grid" data-vue-board-grid></div>'):('<div class="board-grid">'+lanes.map(({id,label,items})=>{
       return '<section class="tool-tile board-column'+(boardLane===id?' board-column-current':'')+'"'+attr("data-board-stage",id)+'>'+
         '<header class="board-lane-head"'+attr("data-stage-tone",id)+'><h3>'+icon(boardStageGlyph[id])+'<span>'+label+'</span></h3><small>'+items.length+'</small></header>'+
@@ -527,7 +595,10 @@ document.addEventListener("drop",event=>{
 });
 document.addEventListener("dragend",endBoardDrag);
 function projectEditor(existing) {
-  modal(existing?"编辑项目":"新建项目",'<form id="project-form"><div class="fields">'+
+  unmountProjectForm();
+  const ui=globalThis.NiumaBoardUI;
+  const useVue=hasCatalogUI(ui);
+  modal(existing?"编辑项目":"新建项目",useVue?catalogHost:'<form id="project-form"><div class="fields">'+
     field("项目名称",'<input name="name" required maxlength="60"'+attr("value",existing?.name??"")+'>',true)+
     field("负责人",'<input name="owner" maxlength="60"'+attr("value",existing?.owner??"")+'>')+
     selectField("项目状态","status",projectStatuses,existing?projectStatus(existing):"planned")+
@@ -537,6 +608,12 @@ function projectEditor(existing) {
     field("项目目标与说明",'<textarea name="summary" maxlength="1500">'+esc(existing?.summary??"")+'</textarea>',true)+
     '</div><div class="modal-foot">'+(existing?'<button type="button" class="secondary danger" id="project-delete">删除项目</button>':"")+
     '<button class="primary">保存项目</button></div></form>');
+  if(useVue) {
+    const target=$("dialog-body").querySelector("[data-vue-catalog]");
+    ui.renderCatalog(target,{kind:"project-form",
+      item:existing?{...catalogProject(existing),aliases:existing.aliases}:undefined,statuses:Object.entries(projectStatuses)});
+    mountedProjectForm={ui,target};
+  }
   const form=$("project-form");
   form.elements.name.focus();
   form.onsubmit=event=>{
@@ -565,6 +642,7 @@ function projectEditor(existing) {
     else if(view==="board") renderPanel();
   };
   if(existing) $("project-delete").onclick=()=>{
+    unmountProjectForm();
     modal("删除项目",'<p>「'+esc(existing.name)+'」中的任务将移至「未分配项目」。</p><div class="modal-foot">'+
       '<button class="secondary" id="project-delete-cancel">取消</button><button class="primary" id="project-delete-confirm">删除项目</button></div>');
     $("project-delete-cancel").onclick=()=>projectEditor(existing);
@@ -1071,6 +1149,10 @@ function renderPanel() {
     mountedBoardGrid.ui.unmountBoardGrid(mountedBoardGrid.target);
     mountedBoardGrid=undefined;
   }
+  if(mountedCatalog) {
+    mountedCatalog.ui.unmountCatalog(mountedCatalog.target);
+    mountedCatalog=undefined;
+  }
   node.hidden=!isTool();
   if(node.hidden) {node.innerHTML="";return false;}
   $("metrics").hidden=true;
@@ -1078,10 +1160,21 @@ function renderPanel() {
   if(view==="board"&&boardProject&&boardProject!=="*"&&!projectFor(boardProject)) boardProject="*";
   const project=currentProject();
   const hearingScroll=view==="hearing"?node.querySelector(".hearing-records")?.scrollTop:0;
-  const ui=view==="board"?globalThis.NiumaBoardUI:undefined;
-  const useGrid=typeof ui?.renderBoardGrid==="function"&&typeof ui?.unmountBoardGrid==="function";
+  const ui=globalThis.NiumaBoardUI;
+  const useCatalog=hasCatalogUI(ui);
+  const useGrid=view==="board"&&typeof ui?.renderBoardGrid==="function"&&typeof ui?.unmountBoardGrid==="function";
   const lanes=view==="board"?boardLanes():undefined;
-  node.innerHTML=project?projectOverview(project):lanes?board(lanes,useGrid):panels[view]();
+  const catalog=useCatalog?(project?projectOverview(project,true):view==="projects"?catalogOverview():
+    view==="lists"?{model:catalogListsModel()}:lanes?{model:catalogBoardModel(lanes)}:undefined):undefined;
+  node.innerHTML=lanes?board(lanes,useGrid,Boolean(catalog)):catalog?catalogHost:project?projectOverview(project):panels[view]();
+  if(catalog) {
+    const target=node.querySelector("[data-vue-catalog]");
+    ui.renderCatalog(target,catalog.model);
+    mountedCatalog={ui,target};
+    // These nested sections still share legacy task rows and review actions.
+    if(catalog.metrics!==undefined) target.querySelector("[data-project-overview-metrics]").outerHTML=catalog.metrics;
+    if(catalog.tail!==undefined) target.querySelector("[data-project-detail-tail]").outerHTML=catalog.tail;
+  }
   if(useGrid) {
     const target=node.querySelector("[data-vue-board-grid]");
     if(target) {
