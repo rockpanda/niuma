@@ -16,3 +16,5 @@ export const renderReviewHistoryList = (target:HTMLElement,model:ReviewHistoryMo
 export const renderProjectReview = (target:HTMLElement,model:ProjectReviewModel) => render(h(ProjectReview,{model}),target)
 export const renderProjectReviewEditor = (target:HTMLElement,model:ProjectReviewEditorModel) => render(h(ProjectReviewEditor,{model}),target)
 export const unmountReporting = (target:HTMLElement) => render(null,target)
+
+export { renderReportDialog } from './report-dialog-entry'

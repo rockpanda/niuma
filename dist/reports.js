@@ -828,12 +828,14 @@ function previewReportSuggestion() {
   if(!result) return;
   const {job,text}=result;
   const hasSelection=job.range[0]>0||job.range[1]<job.snapshot.length;
-  modal("AI "+reportActions[job.payload.action]+"对比",'<form id="report-ai-preview" class="collab-form">'+
+  const renderer=supportsReporting("renderReportDialog");
+  modal("AI "+reportActions[job.payload.action]+"对比",renderer?'<div id="vue-reporting-editor" style="display:contents"></div>':'<form id="report-ai-preview" class="collab-form">'+
     '<div class="report-ai-compare">'+field("原文",'<textarea rows="10" readonly>'+esc(job.payload.text)+'</textarea>')+
     field("AI 建议（可编辑）",'<textarea id="report-ai-output" rows="10" required>'+esc(text)+'</textarea>')+'</div>'+
     '<p class="tool-empty" id="report-ai-apply-status" role="status"></p>'+
     '<div class="modal-foot"><button class="secondary" type="button" id="report-ai-cancel">关闭对比</button>'+
     '<button class="primary">'+(hasSelection?"应用并替换选中段落":"应用并更新正文")+'</button></div></form>');
+  if(renderer) mountReportingEditor(renderer,"renderReportDialog",{kind:"suggestion",original:job.payload.text,suggested:text,selection:hasSelection});
   $("report-ai-cancel").onclick=()=>dialog.close();
   $("report-ai-preview").onsubmit=event=>{
     event.preventDefault();
@@ -1242,7 +1244,9 @@ document.addEventListener("click",async event=>{
       await navigator.clipboard.writeText(plain);
       toast("已复制报告正文");
     } catch {
-      modal("复制正文",field("报告正文",'<textarea id="report-copy" readonly rows="10">'+esc(plain)+'</textarea>',true));
+      const renderer=supportsReporting("renderReportDialog");
+      modal("复制正文",renderer?'<div id="vue-reporting-editor" style="display:contents"></div>':field("报告正文",'<textarea id="report-copy" readonly rows="10">'+esc(plain)+'</textarea>',true));
+      if(renderer) mountReportingEditor(renderer,"renderReportDialog",{kind:"copy",text:plain});
       $("report-copy").select();
     }
   }

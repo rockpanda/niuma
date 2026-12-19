@@ -988,12 +988,15 @@ function imInboxPanel() {
 }
 function openWeixinComposer(prefill="",{report=false}={}) {
   const title=report?"发"+report+"到微信":"发到我的微信";
-  if(typeof openIntakeModal!=="function"||!openIntakeModal(title,{kind:"wechat-composer",prefill,report:Boolean(report)})) modal(title,'<form class="collab-form" id="im-weixin-send"><p class="settings-note">只发送给当前绑定的本人微信，不发群、不发给联系人。</p>'+
+  const renderer=report&&typeof supportsReporting==="function"&&supportsReporting("renderReportDialog");
+  const intake=!renderer&&typeof openIntakeModal==="function"&&openIntakeModal(title,{kind:"wechat-composer",prefill,report:Boolean(report)});
+  if(!intake) modal(title,renderer?'<div id="vue-reporting-editor" style="display:contents"></div>':'<form class="collab-form" id="im-weixin-send"><p class="settings-note">只发送给当前绑定的本人微信，不发群、不发给联系人。</p>'+
     field("消息内容",'<textarea name="text"'+(report?' rows="12" readonly':' rows="4"')+' maxlength="2000" disabled>'+esc(prefill)+'</textarea>',true)+
     '<p role="status" id="im-send-status" class="settings-note">正在检查微信连接…</p>'+
     '<div class="modal-foot">'+(report?'<label class="toggle-field"><input type="checkbox" name="markTest" disabled>标记为测试</label>':
       '<button type="button" class="secondary" id="im-send-test" disabled>发送测试</button>')+
     '<button class="primary" type="submit" disabled>'+icon("chat")+'发送到微信</button></div></form>');
+  if(renderer) mountReportingEditor(renderer,"renderReportDialog",{kind:"wechat",text:prefill});
   const form=$("im-weixin-send"), notice=$("im-send-status"), input=form.elements.text;
   const marker=form.elements.markTest;
   const test=$("im-send-test"), submit=form.querySelector('[type="submit"]');
