@@ -11,11 +11,6 @@ if [[ -z "$node_bin" ]] || ! "$node_bin" -e 'process.exit(Number(process.version
   echo '此预览需要 Node.js 24 或以上。可设置 NIUMA_NODE_BIN 指向可用的 Node。'
   exit 2
 fi
-if [[ -z "${NIUMA_PREVIEW_KEY:-}" ]]; then
-  read -r -s -p '请设置临时预览口令（至少 16 字符，输入不显示）：' NIUMA_PREVIEW_KEY
-  printf '\n'
-  export NIUMA_PREVIEW_KEY
-fi
 # Allow UI selection without having to specify a workspace for the demo.
 mode_set=false
 for arg in "$@"; do

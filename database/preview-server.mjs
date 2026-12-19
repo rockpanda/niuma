@@ -61,7 +61,7 @@ async function readBody(req,limit=1024*1024) {
 }
 
 export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,hearingImportToken}={}) {
-  if(typeof key!=='string'||key.length<16||key.length>256) throw Error('请设置 16–256 字符的 NIUMA_PREVIEW_KEY');
+  if(typeof key!=='string'||key.length<12||key.length>256) throw Error('请设置 12–256 字符的 NIUMA_PREVIEW_KEY');
   const assets=previewAssets(frontendDirectory);
   const hearingImport=createPreviewHearingImport(db,{token:hearingImportToken,ownerKey:key,clock});
   const tasks=createTaskService(db,{clock}), catalog=createCatalogService(db,{clock}), reports=createReportService(db,{clock});
@@ -198,10 +198,11 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,hea
 
 function cli() {
   const {values}=parseArgs({options:{demo:{type:'boolean'},workspace:{type:'string'},port:{type:'string',default:'64130'},ui:{type:'string',default:'classic'},help:{type:'boolean'}}});
-  if(values.help) {console.log('用法：NIUMA_PREVIEW_KEY=… node database/preview-server.mjs (--demo | --workspace <迁移结果目录>) [--port 64130] [--ui classic|vue]');return;}
+  if(values.help) {console.log('用法：node database/preview-server.mjs (--demo | --workspace <迁移结果目录>) [--port 64130] [--ui classic|vue]');return;}
   if(Boolean(values.demo)===Boolean(values.workspace)) throw Error('必须且只能选择 --demo 或 --workspace <迁移结果目录>');
-  const key=process.env.NIUMA_PREVIEW_KEY;
-  if(typeof key!=='string'||key.length<16||key.length>256) throw Error('请先设置至少 16 字符的 NIUMA_PREVIEW_KEY');
+  const generated=process.env.NIUMA_PREVIEW_KEY===undefined;
+  const key=generated?randomBytes(9).toString('base64url'):process.env.NIUMA_PREVIEW_KEY;
+  if(key.length<12||key.length>256) throw Error('请设置 12–256 字符的 NIUMA_PREVIEW_KEY');
   if(!['classic','vue'].includes(values.ui)) throw Error('请选择 classic 或 vue 预览界面');
   const frontendDirectory=values.ui==='vue'?fileURLToPath(new URL('../frontend/build/',import.meta.url)):undefined;
   const port=Number(values.port);
@@ -233,7 +234,10 @@ function cli() {
     server.once('close',clean);
     server.once('error',error=>{clean();console.error(error.code==='EADDRINUSE'?'预览端口已占用':'预览服务无法启动');process.exitCode=1;});
     for(const signal of ['SIGINT','SIGTERM']) process.once(signal,()=>{server.closeEventStreams();server.close();server.closeIdleConnections();});
-    server.listen(port,'127.0.0.1',()=>console.log('牛马罗盘 v1.3.0 隔离预览：http://127.0.0.1:'+port));
+    server.listen(port,'127.0.0.1',()=>{
+      console.log('牛马罗盘 v1.3.0 隔离预览：http://127.0.0.1:'+port);
+      if(generated)console.log('临时预览口令：'+key);
+    });
   } catch(error) {clean();throw error;}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) {
