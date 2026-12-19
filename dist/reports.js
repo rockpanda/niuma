@@ -914,13 +914,16 @@ function reportModelRoutingHtml(draft) {
     }).join("")+'</div><p class="report-model-note">专用接口不可用时，不会切换到其他接口。</p></section>';
 }
 async function openReportModelSettings(backToSettings) {
+  const renderer=globalThis.NiumaBoardUI;
+  const vue=typeof renderer?.mountReportModelSettings==="function"&&typeof renderer?.unmountPersonalSettings==="function";
   const show=body=>{
-    settingsSubpage("AI 模型设置",body);
+    if(vue) settingsSubpageView("AI 模型设置",renderer,renderer.mountReportModelSettings,body);
+    else settingsSubpage("AI 模型设置",body);
     $("report-model-back").onclick=backToSettings;
   };
   const back='<button type="button" class="secondary" id="report-model-back">返回个人设置</button>';
-  if(!isPersonalHearing()) return show('<p>当前工作台的 AI 模型由管理员配置。</p><div class="modal-foot">'+back+'</div>');
-  show('<p id="report-model-loading" role="status">正在读取本机模型配置…</p><div class="modal-foot">'+back+'</div>');
+  if(!isPersonalHearing()) return show(vue?{state:"unavailable"}:'<p>当前工作台的 AI 模型由管理员配置。</p><div class="modal-foot">'+back+'</div>');
+  show(vue?{state:"loading"}:'<p id="report-model-loading" role="status">正在读取本机模型配置…</p><div class="modal-foot">'+back+'</div>');
   const loading=$("report-model-loading");
   let saved;
   try {
@@ -980,12 +983,51 @@ async function openReportModelSettings(backToSettings) {
       '<div class="model-card-remove"><button class="text-button danger" type="button" id="model-provider-remove">'+(removing?"确认移除此接口":"移除接口")+'</button>'+
       (removing?'<button type="button" class="text-button" id="model-cancel-remove">取消</button>':'')+'</div></section>';
   };
+  function modelView() {
+    const group=draft.providers.filter(p=>p.models.length);
+    const routeProvider=route=>group.find(p=>p.id===route?.providerId&&p.models.includes(route.model));
+    const inherited=routeProvider(draft.defaultRoute);
+    const defaultName=inherited?inherited.name+" · "+draft.defaultRoute.model:"未设置默认模型";
+    const routeRow=(id,label,route,empty,note)=>({
+      id,label,empty,note,value:modelRouteValue(route),invalid:Boolean(route&&!routeProvider(route))
+    });
+    const current=draft.providers.find(p=>p.id===selected);
+    const old=current?saved.providers.find(p=>p.id===current.id):null;
+    const canKeep=current?.hasKey&&(old?.format??"openai")===current.format&&
+      old?.baseUrl.replace(/\/+$/,"")===current.baseUrl.trim().replace(/\/+$/,"");
+    return {
+      state:"loaded",editor:{
+        view:viewTab,readError:Boolean(saved.readError),removing,line,tone,dirty,saveMessage,
+        providers:draft.providers.map(p=>({
+          id:p.id,name:p.name||"未命名接口",selected:p.id===selected,default:draft.defaultRoute?.providerId===p.id,
+          meta:modelFormats[p.format]+" · "+(verified.has(p.id)?"测试通过":p.hasKey||p.noKey?p.models.length+" 个模型":"待配置")
+        })),
+        current:current?{
+          name:current.name,format:current.format,url:current.baseUrl,urlPlaceholder:current.format==="anthropic"?anthropicDefaultUrl:"https://服务商地址/v1",
+          apiKey:current.apiKey,noKey:current.noKey,hideNoKey:!isLoopbackUrl(current.baseUrl)&&!current.noKey,
+          keyPlaceholder:current.noKey?"本机免密":canKeep?"已保存，留空沿用":"粘贴该地址的密钥",
+          modelText:current.modelText,testModels:current.models,testValue:current.models.includes(testModel)?testModel:current.models[0]??""
+        }:null,
+        formats:Object.entries(modelFormats),
+        routes:[routeRow("default","系统默认",draft.defaultRoute,"不使用默认模型",defaultName),
+          ...reportModelFields.map(([id,label])=>{
+            const route=draft.routes[id],p=routeProvider(route);
+            const note=p?p.name+" · "+route.model:route?"请重新选择模型":id==="hearing"?"在本机提炼，不调用接口":
+              inherited?"继承 "+defaultName:"未启用";
+            return routeRow(id,label,route,id==="hearing"?"仅本机提炼":"沿用默认",note);
+          })],
+        groups:group.map(p=>({id:p.id,label:p.name||"未命名接口",options:p.models.map(model=>({
+          value:modelRouteValue({providerId:p.id,model}),label:model
+        }))}))
+      }
+    };
+  }
   const feedback=()=>'<p id="report-model-result" role="status"'+attr("data-tone",tone)+'>'+esc(line)+'</p>';
   function renderModel({focusTab=false}={}) {
     const host=activeSettingsSubview();
     const pane=host?$("personal-settings-body"):null;
     const top=focusTab?0:pane?.scrollTop??0;
-    show('<div id="model-settings-editor">'+
+    show(vue?modelView():'<div id="model-settings-editor">'+
       (saved.readError?'<p class="report-model-note">旧配置读取失败，未启用模型。恢复本机配置文件后可继续设置。</p>':'')+
       '<div class="model-settings-tabs" aria-label="模型设置分类">'+[["providers","接口管理"],["routing","功能分配"]]
         .map(([id,label])=>'<button type="button" class="secondary" data-model-tab="'+id+'" aria-pressed="'+(id===viewTab)+'">'+label+'</button>').join("")+'</div>'+

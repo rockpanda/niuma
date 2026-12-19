@@ -179,7 +179,10 @@ function syncHarnessWorkspace(force=false) {
   return harnessSyncRequest;
 }
 function openHarnessSettings() {
-  settingsSubpage("DeepSeek Harness",'<p class="settings-note">启用后，将任务标题、编号、截止、项目清单和近期工作报告同步到本机罗盘服务，供独立授权的 Harness 访问。不上传备注、凭据或附件；模型仍可能接收你调用的工具结果。</p><label class="toggle-field"><input id="harness-optin" type="checkbox"'+(harnessCanWrite()?" checked":"")+'>允许这台浏览器同步到 Harness</label><p id="harness-optin-result" role="status"></p>');
+  const renderer=globalThis.NiumaBoardUI;
+  if(typeof renderer?.mountHarnessSettings==="function"&&typeof renderer?.unmountPersonalSettings==="function") {
+    settingsSubpageView("DeepSeek Harness",renderer,renderer.mountHarnessSettings,{allowed:harnessCanWrite()});
+  } else settingsSubpage("DeepSeek Harness",'<p class="settings-note">启用后，将任务标题、编号、截止、项目清单和近期工作报告同步到本机罗盘服务，供独立授权的 Harness 访问。不上传备注、凭据或附件；模型仍可能接收你调用的工具结果。</p><label class="toggle-field"><input id="harness-optin" type="checkbox"'+(harnessCanWrite()?" checked":"")+'>允许这台浏览器同步到 Harness</label><p id="harness-optin-result" role="status"></p>');
   const input=$("harness-optin"),status=$("harness-optin-result");
   input.onchange=async()=>{
     input.disabled=true;

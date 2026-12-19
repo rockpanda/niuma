@@ -1163,6 +1163,14 @@ function scheduleWechatReminderSync(workspace=data) {
 function openWechatReminders(back) {
   settingsSubpage("微信通知",'<div id="wechat-reminders-host"><p role="status" class="settings-note">正在读取通知设置…</p></div>');
   const host=$("wechat-reminders-host"), active=()=>dialog.open&&host.isConnected;
+  const renderer=globalThis.NiumaBoardUI;
+  const vue=typeof renderer?.mountWechatReminderSettings==="function"&&typeof renderer?.unmountPersonalSettings==="function";
+  function mount(model) {
+    if(settingsSubviewMount?.target===host) clearSettingsSubviewMount();
+    host.replaceChildren();
+    renderer.mountWechatReminderSettings(host,model);
+    settingsSubviewMount={ui:renderer,target:host};
+  }
   const goBack=back?'<button type="button" class="secondary" id="wechat-notification-back">返回</button>':"";
   const checked=value=>value?" checked":"";
   const sendStates={accepted:"微信接口已接收",unknown:"送达未确认，请在微信查看",rejected:"微信拒绝发送",expired:"微信授权失效",
@@ -1208,7 +1216,16 @@ function openWechatReminders(back) {
   }
   void enableWechatReminderSync().then(cfg=>{
     if(!active()) return;
-    host.innerHTML='<form id="wechat-reminders-form" class="collab-form">'+
+    if(vue) mount({
+      failed:false,back:Boolean(back),backgroundIntake:cfg.backgroundIntake,enabled:cfg.enabled,deadline:cfg.deadline,
+      brief:cfg.brief,first:cfg.first,second:cfg.second,clock:cfg.clock,status:syncStatus(cfg),
+      weeklyDay:Number.isInteger(cfg.weeklyDay)?cfg.weeklyDay:null,
+      reports:["daily","weekly"].filter(kind=>cfg[kind+"Clock"]).map(kind=>({
+        kind,label:kind==="daily"?"日报":"周报",enabled:cfg[kind],clock:cfg[kind+"Clock"],
+        template:cfg[kind+"Template"],status:reportStatus(cfg,kind)
+      }))
+    });
+    else host.innerHTML='<form id="wechat-reminders-form" class="collab-form">'+
       '<p class="settings-note">按北京时间发给已绑定的本人微信。'+(cfg.backgroundIntake?
         "Mac 服务运行时，新听记和明确的消息待办会自动入库。":"Mac 服务在线时可用已同步的素材发送。")+'</p>'+
       toggle("enabled","开启微信自动通知",cfg.enabled)+
@@ -1262,7 +1279,8 @@ function openWechatReminders(back) {
     };
   }).catch(()=>{
     if(!active()) return;
-    host.innerHTML='<p class="settings-note">暂时无法读取通知设置，请确认罗盘服务已启动。</p>'+goBack;
+    if(vue) mount({failed:true,back:Boolean(back)});
+    else host.innerHTML='<p class="settings-note">暂时无法读取通知设置，请确认罗盘服务已启动。</p>'+goBack;
     if(back) $("wechat-notification-back").onclick=back;
   });
 }

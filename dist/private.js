@@ -113,8 +113,31 @@ async function pullWorkspace(id, startingText, startingStored) {
   return id;
 }
 let privateSettingsBack;
+function privateSettingsViewModel() {
+  const localOnly=["127.0.0.1","localhost","[::1]"].includes(globalThis.location?.hostname);
+  const ownerKeyHint=localOnly&&document.body?.dataset?.hearingPersonal==="true"
+    ?document.body.dataset.niumaDesktop==="true"
+      ?"在 Mac 顶部菜单栏选择「罗盘 → 复制所有者口令」，然后粘贴到下面。"
+      :"在 Finder 按 ⌘⇧G，打开 ~/Library/Application Support/牛马罗盘/，从 pilot-owner-key.txt 复制口令。"
+    :"";
+  const {connected,role,device,version,phase,message,devices,versions,next}=privateSync;
+  const meta=connected?readSyncMeta():{};
+  const owner=role==="owner";
+  const pair=owner&&privateSync.pair?.expires>Date.now()?{code:privateSync.pair.code}:null;
+  const timestamp=date=>new Date(date).toLocaleString("zh-CN",{hour12:false});
+  return {
+    localOnly,remote:isRemoteSyncWorkspace(),ownerKeyHint,connected,owner,pair,deviceName:device?.name??"",
+    editName:meta.device||"我的设备",auto:Boolean(meta.auto),conflict:phase==="conflict",hasVersion:Boolean(version),more:Boolean(next),
+    status:message||(connected?(version?"已连接 · 最新版本由 "+version.device+" 保存于 "+timestamp(version.created):"已连接 · 还没有远端版本"):""),
+    devices:devices.map(item=>({id:item.id,name:item.name,expires:new Date(item.expires).toLocaleDateString("zh-CN")})),
+    versions:(versions??[]).map(item=>({id:item.id,device:item.device,created:timestamp(item.created)}))
+  };
+}
 function renderPrivateSettings() {
-  settingsSubpage("私有同步",'<div id="private-settings-content" class="private-settings-content">'+privatePanel()+
+  const renderer=globalThis.NiumaBoardUI;
+  if(typeof renderer?.mountPrivateSettings==="function"&&typeof renderer?.unmountPersonalSettings==="function") {
+    settingsSubpageView("私有同步",renderer,renderer.mountPrivateSettings,privateSettingsViewModel());
+  } else settingsSubpage("私有同步",'<div id="private-settings-content" class="private-settings-content">'+privatePanel()+
     '</div><div class="modal-foot"><button type="button" class="secondary" id="private-settings-back">返回个人设置</button></div>');
   $("private-settings-back").onclick=privateSettingsBack;
 }

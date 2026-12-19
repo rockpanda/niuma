@@ -718,7 +718,23 @@ function render() {
   advanced?.renderReminderButton();
 }
 const dialog=$("dialog");
+let personalSettingsMount,settingsSubviewMount;
+function clearSettingsSubviewMount() {
+  if(!settingsSubviewMount) return;
+  settingsSubviewMount.ui.unmountPersonalSettings(settingsSubviewMount.target);
+  settingsSubviewMount=undefined;
+}
+function clearPersonalSettingsMount() {
+  const host=$("personal-settings-subview");
+  if(personalSettingsMount&&host&&!host.hidden) host.dispatchEvent(new Event("settings-subview-leave"));
+  clearSettingsSubviewMount();
+  if(!personalSettingsMount) return;
+  personalSettingsMount.ui.unmountPersonalSettings(personalSettingsMount.target);
+  personalSettingsMount=undefined;
+}
+dialog.addEventListener?.("close",()=>{if(!dialog.open) clearPersonalSettingsMount();});
 function modal(title,body,headerAction="") {
+  clearPersonalSettingsMount();
   const lastTaskEditor=$("task-vue-editor")??$("workbench-core-form");
   if(lastTaskEditor) globalThis.NiumaBoardUI?.unmountWorkbenchCore?.(lastTaskEditor);
   dialog.setAttribute("aria-labelledby","modal-title");
@@ -1124,9 +1140,53 @@ function settingsSubpage(title,html) {
   const host=activeSettingsSubview();
   if(!host) {modal(title,html);return;}
   host.dispatchEvent(new Event("settings-subview-leave"));
+  clearSettingsSubviewMount();
   host.innerHTML='<h3 class="personal-subpage-title" tabindex="-1">'+esc(title)+'</h3>'+html;
 }
+// Vue owns only the nodes it renders. Existing async settings use the same
+// original subview and retain its scoped leave event when navigating.
+function settingsSubpageView(title,ui,renderView,model) {
+  const host=activeSettingsSubview();
+  let target=host;
+  if(host) {
+    host.dispatchEvent(new Event("settings-subview-leave"));
+    clearSettingsSubviewMount();
+    host.replaceChildren();
+  } else {
+    modal(esc(title),"");
+    target=$("dialog-body").querySelector(".modal");
+  }
+  renderView(target,model);
+  settingsSubviewMount={ui,target};
+  if(host) {
+    const heading=document.createElement("h3");
+    heading.className="personal-subpage-title";
+    heading.tabIndex=-1;
+    heading.textContent=title;
+    host.prepend(heading);
+  }
+}
 function manageTaskTags(back,edit="",remove=false,prefs={query:"",page:1}) {
+  const ui=globalThis.NiumaBoardUI;
+  if(typeof ui?.mountTaskTagSettings==="function"&&typeof ui?.unmountPersonalSettings==="function") {
+    const inventory=()=>taskTagInventory().sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0],"zh-CN",{numeric:true}));
+    settingsSubpageView("标签管理",ui,ui.mountTaskTagSettings,{
+      edit:!remove&&edit&&new Map(inventory()).has(edit)?edit:"",
+      pending:remove?edit:"",query:prefs.query,page:prefs.page,inventory,onBack:back,
+      onValidate:(input,next,previous)=>{
+        if(!validTaskTagName(next)) {reportInput(input,"请输入一个不含逗号的标签");return false;}
+        if(next!==previous&&new Map(inventory()).has(next)) {reportInput(input,"已有同名标签，请换一个名称");return false;}
+        return true;
+      },
+      onUpdate:(previous,next)=>{
+        try {
+          const updated=changeTaskTag(data,previous,next);
+          return updated===data||commitOrganizer(updated,!next?"标签已移除":previous?"标签已更名":"标签已添加");
+        } catch(error) {toast(error.message);return false;}
+      }
+    });
+    return;
+  }
   const inventory=()=>taskTagInventory().sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0],"zh-CN",{numeric:true}));
   const shown=!remove&&edit&&new Map(inventory()).has(edit);
   let query=prefs.query,page=prefs.page,pending=remove?edit:"";
@@ -1222,31 +1282,41 @@ function settings(draft=data.settings,section="workspace") {
   const selected=Object.fromEntries(Object.entries(routes).map(([id,rows])=>[id,rows[0][0]]));
   const tabId=id=>"personal-tab-"+id;
   const paneId=id=>"personal-pane-"+id;
-  const panel=(id,title,detail)=>'<section id="'+paneId(id)+'" aria-label="'+title+'"'+
-    (section===id?"":" hidden")+'><h3>'+title+'</h3><p class="personal-pane-intro">'+detail+'</p><div class="personal-settings-panel">';
-  const menu=tabs.map(([id,name,glyph])=>'<button type="button" role="tab" class="personal-settings-tab" id="'+tabId(id)+'"'+
-    attr("aria-selected",String(section===id))+attr("aria-controls","personal-settings-pane")+attr("tabindex",section===id?"0":"-1")+
-    '>'+icon(glyph)+'<span>'+name+'</span></button>').join("");
-  const subnav=Object.entries(routes).map(([group,rows])=>'<div class="personal-settings-segments" role="group" aria-label="功能分类" id="personal-segments-'+group+'"'+
-    (section===group&&rows.length>1?"":" hidden")+'>'+rows.map(([id,label],i)=>'<button type="button" id="'+id+'" aria-pressed="'+(i===0)+'">'+label+'</button>').join("")+'</div>').join("");
-  const toggle=(name,label,checked)=>'<label class="personal-setting-row personal-toggle">'+
-    '<span>'+label+'</span><input type="checkbox" role="switch"'+attr("name",name)+(checked?" checked":"")+
-    '><span class="personal-switch" aria-hidden="true"></span></label>';
-  modal("个人设置",'<div id="personal-settings-frame"><div class="personal-settings-shell"><div role="tablist" aria-label="设置分类" class="personal-settings-nav">'+menu+
-    '</div><div class="personal-settings-main" role="tabpanel" id="personal-settings-pane"'+attr("aria-labelledby",tabId(section))+'>'+
-    '<div class="personal-settings-subnav" id="personal-settings-subnav"'+(routes[section].length>1?"":" hidden")+'>'+subnav+'</div><div class="personal-settings-body" id="personal-settings-body">'+
-    panel("workspace","工作区偏好","调整工作区名称和今日页的显示。")+'<form id="settings-form" novalidate>'+
-    '<label class="personal-setting-row personal-workspace-name"><span>工作区名称</span>'+
-    '<input name="name" required maxlength="30"'+attr("value",draft.name)+'></label>'+
-    toggle("metrics","显示任务统计",draft.showMetrics)+
-    toggle("sidebar","在今日页显示日历和交付节点",draft.showSidebar)+'</form></div></section>'+
-    panel("backup","本地备份","用 JSON 文件迁移或恢复工作区。")+
-    '<div class="personal-setting-row personal-backup-row"><span><strong>工作区备份</strong><small>导出前请妥善保管备份文件</small></span>'+
-    '<div class="personal-backup-actions"><button type="button" class="secondary" id="export">'+icon("download")+'导出备份</button>'+
-    '<button type="button" class="secondary" id="import">'+icon("archive")+'导入备份</button></div></div></div></section>'+
-    '<section id="personal-settings-subview" class="personal-settings-subview" aria-label="设置详情" hidden></section></div></div></div><footer class="personal-settings-footer"><span class="personal-save-status" role="status" id="personal-save-status"></span>'+
-    '<button type="button" class="secondary" id="personal-settings-cancel">关闭</button>'+
-    '<button type="submit" form="settings-form" class="primary" id="personal-settings-save" hidden>保存设置</button></footer></div>');
+  const ui=globalThis.NiumaBoardUI;
+  if(typeof ui?.mountPersonalSettings==="function"&&typeof ui?.unmountPersonalSettings==="function") {
+    modal("个人设置","");
+    const target=$("dialog-body").querySelector(".modal");
+    ui.mountPersonalSettings(target,{
+      section,tabs,draft,routes:Object.fromEntries(Object.entries(routes).map(([group,rows])=>[group,rows.map(([id,label])=>[id,label])]))
+    });
+    personalSettingsMount={ui,target};
+  } else {
+    const panel=(id,title,detail)=>'<section id="'+paneId(id)+'" aria-label="'+title+'"'+
+      (section===id?"":" hidden")+'><h3>'+title+'</h3><p class="personal-pane-intro">'+detail+'</p><div class="personal-settings-panel">';
+    const menu=tabs.map(([id,name,glyph])=>'<button type="button" role="tab" class="personal-settings-tab" id="'+tabId(id)+'"'+
+      attr("aria-selected",String(section===id))+attr("aria-controls","personal-settings-pane")+attr("tabindex",section===id?"0":"-1")+
+      '>'+icon(glyph)+'<span>'+name+'</span></button>').join("");
+    const subnav=Object.entries(routes).map(([group,rows])=>'<div class="personal-settings-segments" role="group" aria-label="功能分类" id="personal-segments-'+group+'"'+
+      (section===group&&rows.length>1?"":" hidden")+'>'+rows.map(([id,label],i)=>'<button type="button" id="'+id+'" aria-pressed="'+(i===0)+'">'+label+'</button>').join("")+'</div>').join("");
+    const toggle=(name,label,checked)=>'<label class="personal-setting-row personal-toggle">'+
+      '<span>'+label+'</span><input type="checkbox" role="switch"'+attr("name",name)+(checked?" checked":"")+
+      '><span class="personal-switch" aria-hidden="true"></span></label>';
+    modal("个人设置",'<div id="personal-settings-frame"><div class="personal-settings-shell"><div role="tablist" aria-label="设置分类" class="personal-settings-nav">'+menu+
+      '</div><div class="personal-settings-main" role="tabpanel" id="personal-settings-pane"'+attr("aria-labelledby",tabId(section))+'>'+
+      '<div class="personal-settings-subnav" id="personal-settings-subnav"'+(routes[section].length>1?"":" hidden")+'>'+subnav+'</div><div class="personal-settings-body" id="personal-settings-body">'+
+      panel("workspace","工作区偏好","调整工作区名称和今日页的显示。")+'<form id="settings-form" novalidate>'+
+      '<label class="personal-setting-row personal-workspace-name"><span>工作区名称</span>'+
+      '<input name="name" required maxlength="30"'+attr("value",draft.name)+'></label>'+
+      toggle("metrics","显示任务统计",draft.showMetrics)+
+      toggle("sidebar","在今日页显示日历和交付节点",draft.showSidebar)+'</form></div></section>'+
+      panel("backup","本地备份","用 JSON 文件迁移或恢复工作区。")+
+      '<div class="personal-setting-row personal-backup-row"><span><strong>工作区备份</strong><small>导出前请妥善保管备份文件</small></span>'+
+      '<div class="personal-backup-actions"><button type="button" class="secondary" id="export">'+icon("download")+'导出备份</button>'+
+      '<button type="button" class="secondary" id="import">'+icon("archive")+'导入备份</button></div></div></div></section>'+
+      '<section id="personal-settings-subview" class="personal-settings-subview" aria-label="设置详情" hidden></section></div></div></div><footer class="personal-settings-footer"><span class="personal-save-status" role="status" id="personal-save-status"></span>'+
+      '<button type="button" class="secondary" id="personal-settings-cancel">关闭</button>'+
+      '<button type="submit" form="settings-form" class="primary" id="personal-settings-save" hidden>保存设置</button></footer></div>');
+  }
   const form=$("settings-form");
   const read=()=>{
     const {name,metrics,sidebar}=form.elements;
@@ -1256,6 +1326,7 @@ function settings(draft=data.settings,section="workspace") {
   function select(id,focus=false,which=selected[id]) {
     if(!subview.hidden) {
       subview.dispatchEvent(new Event("settings-subview-leave"));
+      clearSettingsSubviewMount();
       subview.hidden=true;
       subview.innerHTML="";
     }
