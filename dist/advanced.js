@@ -1068,6 +1068,36 @@ function reviewHistoryMarkup(records,sort="recent",compactProject=false) {
         '>打开当日复盘</button>')+'</div></details>';
   }).join("")||'<p class="tool-empty">暂无符合条件的复盘。</p>';
 }
+function reviewHistoryModel(records,requested,sort="recent",projectId="") {
+  const ordered=[...records].sort((a,b)=>(sort==="oldest"?a.day.localeCompare(b.day):b.day.localeCompare(a.day))||
+    (b.updated??0)-(a.updated??0));
+  const total=ordered.length,pages=Math.max(1,Math.ceil(total/reviewPageSize)),page=Math.max(1,Math.min(pages,requested));
+  const first=(page-1)*reviewPageSize;
+  const rows=ordered.slice(first,first+reviewPageSize).map(record=>{
+    const project=record.projectId?projectFor(record.projectId):null;
+    const snapshot=record.snapshot;
+    return {id:record.id??record.day,day:record.day,name:record.projectId?(project?.name??record.projectName):"每日复盘",
+      project:Boolean(record.projectId),editable:Boolean(project),preview:(record.wins||record.issues||record.next||"").replace(/\s+/g," "),
+      metric:record.projectId&&snapshot?"完成 "+snapshot.done+" / "+snapshot.total+" 项":snapshot?.completed?.length?"完成 "+snapshot.completed.length+" 项":"",
+      fields:reviewFields.filter(([key])=>record[key]?.trim()).map(([key,label])=>({key,label,text:record[key]}))};
+  });
+  return {rows,total,pages,page,first:first+1,last:Math.min(first+reviewPageSize,total),projectId};
+}
+const reviewFieldModel=review=>Object.fromEntries(reviewFields.map(([key])=>[key,review[key]??""]));
+function dailyReviewModel() {
+  const day=reviewDate,saved=data.reviews.find(row=>row.day===day);
+  const {completed}=saved?.snapshot??dailySnapshot(day);
+  return {day,current:day===currentDay(),writing:reviewPane==="write",saved:Boolean(saved),snapshot:Boolean(saved?.snapshot),
+    recordCount:data.reviews.length+data.projectReviews.length,query:reviewQuery,kind:reviewType,sort:reviewSort,
+    values:reviewFieldModel(reviewDrafts.get(day)??saved??{}),
+    completed:completed.map(item=>({...item,available:data.tasks.some(task=>task.id===item.id&&!listFor(task.list)?.deletedAt)}))};
+}
+function projectReviewModel(project) {
+  const records=data.projectReviews.filter(record=>record.projectId===project.id);
+  const history=reviewHistoryModel(records,projectReviewPages.get(project.id)??1,"recent",project.id);
+  projectReviewPages.set(project.id,history.page);
+  return {history,existingToday:records.some(row=>row.day===currentDay())};
+}
 function reviewHistoryPage(records,requested,sort="recent",projectId="") {
   const ordered=[...records].sort((a,b)=>(sort==="oldest"?a.day.localeCompare(b.day):b.day.localeCompare(a.day))||
     (b.updated??0)-(a.updated??0));
@@ -1091,6 +1121,13 @@ function renderReviewHistory() {
       .some(value=>value?.toLocaleLowerCase().includes(query)));
   const count=$("review-history-count");
   if(count) count.textContent=records.length+" 条";
+  const renderer=supportsReporting("renderReviewHistoryList");
+  if(renderer&&host.hasAttribute("data-vue-review-history")) {
+    const model=reviewHistoryModel(records,reviewPage,reviewSort);
+    reviewPage=model.page;
+    renderer.renderReviewHistoryList(host,model);
+    return;
+  }
   const page=reviewHistoryPage(records,reviewPage,reviewSort);
   reviewPage=page.page;
   host.innerHTML=page.markup;
@@ -1100,6 +1137,7 @@ function resetDailyReview() {
   reviewPane="write";
 }
 function reviewPanel() {
+  if(supportsReporting("renderDailyReview")&&supportsReporting("renderReviewHistoryList")) return '<div data-vue-reporting="daily-review" style="display:contents"></div>';
   const day=reviewDate;
   const saved=data.reviews.find(r=>r.day===day);
   const {completed}=saved?.snapshot??dailySnapshot(day);
@@ -1141,6 +1179,7 @@ function reviewPanel() {
 }
 const projectReviewAction=existing=>existing?"编辑项目复盘":"新建项目复盘";
 function projectReviewSection(project) {
+  if(supportsReporting("renderProjectReview")) return '<div data-vue-reporting="project-review" style="display:contents"></div>';
   const records=data.projectReviews.filter(record=>record.projectId===project.id);
   const todayReview=records.find(record=>record.day===currentDay());
   const page=reviewHistoryPage(records,projectReviewPages.get(project.id)??1,"recent",project.id);
@@ -1154,10 +1193,15 @@ function editProjectReview(project,record) {
   const original=record??data.projectReviews.find(row=>row.projectId===project.id&&row.day===day);
   const name=project?.name??original.projectName;
   const snapshot=original?.snapshot;
-  modal(project?projectReviewAction(Boolean(original)):"查看项目复盘",'<form id="project-review-form" class="review-form"><p>'+esc(name)+
+  const renderer=supportsReporting("renderProjectReviewEditor");
+  modal(project?projectReviewAction(Boolean(original)):"查看项目复盘",renderer?'<div id="vue-reporting-editor" style="display:contents"></div>':'<form id="project-review-form" class="review-form"><p>'+esc(name)+
     (snapshot?' · 保存时已完成 '+snapshot.done+' / '+snapshot.total+' 项':"")+'</p>'+
     field("复盘日期",'<input type="date" name="day" min="1900-01-01" max="9999-12-31" required'+attr("value",day)+(original?' readonly':"")+'>')+
     reviewEditorFields(original??{},!project)+(project?'<div class="modal-foot"><button class="primary">保存项目复盘</button></div>':"")+'</form>');
+  if(renderer) mountReportingEditor(renderer,"renderProjectReviewEditor",{
+    name,metric:snapshot?"保存时已完成 "+snapshot.done+" / "+snapshot.total+" 项":"",day,existing:Boolean(original),
+    editable:Boolean(project),values:reviewFieldModel(original??{})
+  });
   if(!project) return;
   $("project-review-form").onsubmit=event=>{
     event.preventDefault();
@@ -1192,10 +1236,50 @@ async function copyReview(f) {
 }
 toolsNav.push(["notes","灵感与资料库","spark"],["review","每日复盘","note"]);
 const panels={lists:listManagement,projects,board,week,matrix,templates:templatePanel,notes:libraryPanel,review:reviewPanel};
-let mountedBoardGrid, mountedPlanningPanel;
+let reportingPanelMount,reportingEditorMount;
+function supportsReporting(method) {
+  const ui=globalThis.NiumaBoardUI;
+  return typeof ui?.[method]==="function"&&typeof ui.unmountReporting==="function"?ui:null;
+}
+function unmountReportingPanel() {
+  if(!reportingPanelMount) return;
+  const {ui,target}=reportingPanelMount;
+  const history=target.querySelector("[data-vue-review-history]");
+  if(history) ui.unmountReporting(history);
+  ui.unmountReporting(target);
+  reportingPanelMount=null;
+}
+function mountReportingPanel(panel,project) {
+  const target=panel.querySelector("[data-vue-reporting]");
+  if(!target) return;
+  const methods={reports:"renderReports","daily-review":"renderDailyReview","project-review":"renderProjectReview"};
+  const method=methods[target.dataset.vueReporting],ui=method&&supportsReporting(method);
+  if(!ui) return;
+  const model=method==="renderReports"?reportWorkspaceModel():method==="renderDailyReview"?dailyReviewModel():projectReviewModel(project);
+  ui[method](target,model);
+  reportingPanelMount={ui,target};
+}
+function unmountReportingEditor() {
+  if(!reportingEditorMount) return;
+  reportingEditorMount.ui.unmountReporting(reportingEditorMount.target);
+  reportingEditorMount=null;
+}
+function mountReportingEditor(ui,method,model) {
+  unmountReportingEditor();
+  const target=$("vue-reporting-editor");
+  if(!target) return;
+  ui[method](target,model);
+  reportingEditorMount={ui,target};
+}
+dialog.addEventListener?.("close",()=>{
+  // A delayed close event must not unmount an editor reopened in the same turn.
+  if(!dialog.open||!reportingEditorMount?.target.isConnected) unmountReportingEditor();
+});
+let mountedBoardGrid,mountedPlanningPanel;
 function renderPanel() {
   endBoardDrag();
   const node=$("advanced-panel");
+  unmountReportingPanel();
   if(mountedBoardGrid) {
     mountedBoardGrid.ui.unmountBoardGrid(mountedBoardGrid.target);
     mountedBoardGrid=undefined;
@@ -1240,6 +1324,7 @@ function renderPanel() {
     if(catalog.metrics!==undefined) target.querySelector("[data-project-overview-metrics]").outerHTML=catalog.metrics;
     if(catalog.tail!==undefined) target.querySelector("[data-project-detail-tail]").outerHTML=catalog.tail;
   }
+  mountReportingPanel(node,project);
   if(useGrid) {
     const target=node.querySelector("[data-vue-board-grid]");
     if(target) {

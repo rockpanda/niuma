@@ -1,0 +1,41 @@
+export interface ReportItem {
+  id: string; title: string; original: string; taskId?: string; source: string[]; tone: string
+  status: string; date?: string; dateLabel?: string; merged: ReportItem[]
+}
+export interface ReportCategory {id: string; glyph: string; title: string; count: number}
+export interface ReportGroup extends ReportCategory {
+  rows: ReportItem[]; page: number; pages: number; first: number
+}
+export interface ReportModel {
+  kind: 'day'|'week'; day: string; start: string; end: string; min: string; isCurrent: boolean
+  hearingNotice: string; updateNotice: string; writing: boolean; text: string; bodyNotice: string
+  hasText: boolean; generationLabel: string; generating: boolean; canUndo: boolean; updating: boolean
+  canSaveSupplement: boolean; included: number; tasks: number; done: number; excluded: number
+  categories: ReportCategory[]; group: ReportGroup|null
+}
+export interface ReviewFields { wins: string; issues: string; next: string }
+export const reviewLabels = {wins: '成果与收获', issues: '卡点与改进', next: '下一步'} as const
+export interface ReviewHistoryRow {
+  id: string; day: string; name: string; project: boolean; metric: string; preview: string
+  fields: {key: string; label: string; text: string}[]; editable: boolean
+}
+export interface ReviewHistoryModel {
+  rows: ReviewHistoryRow[]; page: number; pages: number; first: number; last: number
+  total: number; projectId: string
+}
+export interface DailyReviewModel {
+  day: string; current: boolean; writing: boolean; saved: boolean; snapshot: boolean; recordCount: number
+  query: string; kind: string; sort: string; values: ReviewFields
+  completed: {id: string; title: string; available: boolean}[]
+}
+export interface ProjectReviewModel {
+  existingToday: boolean; history: ReviewHistoryModel
+}
+export interface ProjectReviewEditorModel {
+  name: string; metric: string; day: string; existing: boolean; editable: boolean; values: ReviewFields
+}
+export interface ReportEntryEditorModel {
+  original: string; text: string; editing: boolean; excluded: boolean
+  category: string; categories: {value:string;label:string}[]
+  mergeInto: string; targets: {value:string;label:string}[]
+}

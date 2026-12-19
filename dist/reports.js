@@ -273,10 +273,10 @@ function reportMaterialChanges(previous,current) {
 function reportBodyKey() {
   return reportKey(reportState.type,reportState.day);
 }
-function reportBodyNoticeHtml(review) {
+function reportBodyNoticeText(review) {
   const id=reportBodyKey();
   if(reportBodyJob?.id===id) return "正在同步素材并更新正文…";
-  if(reportBodyNotice?.id===id) return esc(reportBodyNotice.text);
+  if(reportBodyNotice?.id===id) return reportBodyNotice.text;
   if(!reportState.text.trim()) return "";
   const changes=reportMaterialChanges(reportState.bodyMaterials,reportMaterialSnapshot(review));
   if(changes===null) return "可按最新素材更新旧稿";
@@ -600,7 +600,7 @@ function reportWritingToolbar(writing) {
 function renderReportWriting(review) {
   const label=reportNames[reportState.type];
   return '<section class="report-writing weekly-editor" aria-label="'+label+'正文"><div class="report-body-update">'+
-    '<span id="report-body-notice" role="status">'+reportBodyNoticeHtml(review)+'</span>'+
+    '<span id="report-body-notice" role="status">'+esc(reportBodyNoticeText(review))+'</span>'+
     '<button type="button" class="secondary" id="report-body-undo"'+(reportCanUndo()?"":" hidden")+'>撤回上次更新</button></div>'+
     '<textarea id="report-text" aria-label="报告正文"'+
     attr("placeholder","点击「生成"+label+"」，按模板整理"+(reportState.type==="day"?"当日":"本周")+"工作。生成后可直接修改。")+
@@ -609,7 +609,33 @@ function renderReportWriting(review) {
     '</span></footer></section>';
 }
 const reportDateText=date=>'<time datetime="'+esc(date)+'">'+esc(date.replaceAll("-","/"))+'</time>';
+function reportItemModel(row) {
+  return {id:row.id,title:row.text.replace(/^\s*【跟进引导】\s*/,"")||row.text,original:row.text,taskId:row.taskId,
+    source:[row.source,row.project].filter(Boolean),tone:row.risk?"risk":({"已完成":"done","进行中":"doing","等反馈":"waiting"})[row.status]??"todo",
+    status:[row.risk,row.status].filter(Boolean).join(" · "),date:row.date,dateLabel:row.dateLabel,merged:(row.merged??[]).map(reportItemModel)};
+}
+function reportWorkspaceModel() {
+  const {type,day}=reportState, {start,end}=reportPeriod(type,day);
+  const review=reviewReport(), {included,omitted}=review, groups=reportReviewGroups(review);
+  const current=groups.find(group=>group.id===reportReviewGroup)??groups.find(group=>group.id==="issues")??groups[0];
+  if(reportReviewGroup!==current?.id) {reportReviewGroup=current?.id??"";reportReviewPage=0;}
+  const categories=groups.map(({id,glyph,title,rows})=>({id,glyph,title,count:rows.length}));
+  const pages=current?Math.ceil(current.rows.length/reportPageSize):0;
+  if(current) reportReviewPage=Math.max(0,Math.min(reportReviewPage,pages-1));
+  const first=reportReviewPage*reportPageSize;
+  const group=current?{id:current.id,glyph:current.glyph,title:current.title,count:current.rows.length,pages,page:reportReviewPage,first,
+    rows:current.rows.slice(first,first+reportPageSize).map(reportItemModel)}:null;
+  const tasks=included.flatMap(row=>[row,...row.merged]).filter(row=>row.taskId);
+  const hasText=Boolean(reportState.text.trim());
+  return {kind:type,day,start,end,min:calendarMin,isCurrent:reportKey(type,day)===reportKey(type,currentDay()),
+    hearingNotice:reportHearingSyncNotice,updateNotice:weeklyUpdateNotice,writing:reportState.phase==="write",text:reportState.text,
+    bodyNotice:reportBodyNoticeText(review),hasText,generating:Boolean(reportBodyJob),
+    generationLabel:reportBodyJob?.id===reportBodyKey()?"正在更新…":hasText?"更新正文":"生成"+reportNames[type],
+    canUndo:reportCanUndo(),updating:weeklyUpdating,canSaveSupplement:type==="day"&&Boolean(reportState.extras.length),
+    included:included.length,tasks:tasks.length,done:tasks.filter(row=>row.status==="已完成").length,excluded:omitted.length,categories,group};
+}
 function reportsPanel() {
+  if(supportsReporting("renderReports")) return '<div data-vue-reporting="reports" style="display:contents"></div>';
   const {type,day}=reportState;
   const {start,end}=reportPeriod(type,day);
   const review=reviewReport();
@@ -696,13 +722,19 @@ function openReportEdit(id) {
   const hasChildren=rows.some(item=>item.mergeInto===id);
   const targets=included.filter(item=>item.id!==id);
   const merge=targets.length&&!hasChildren;
-  modal(row?"校对报告条目":"添加补充",'<form class="collab-form" id="report-entry-form">'+
+  const renderer=supportsReporting("renderReportEntryEditor");
+  modal(row?"校对报告条目":"添加补充",renderer?'<div id="vue-reporting-editor" style="display:contents"></div>':'<form class="collab-form" id="report-entry-form">'+
     (row&&row.original!==row.text?'<p class="tool-empty report-original">原始条目 '+esc(row.original)+'</p>':"")+
     field("报告中的措辞",'<textarea name="entryText" rows="4" required maxlength="4000">'+esc(row?.text??"")+'</textarea>',true)+
     field("分类",'<select name="category">'+options(reportDimensions.map(([key])=>[key,reportCategoryLabel(key,reportState.type)]),row?.category??"other")+'</select>',true)+
     (merge?field("合并到",'<select name="mergeInto">'+options([["","作为独立条目"],...targets.map(item=>[item.id,item.text.slice(0,60)])],row?.mergeInto??"")+'</select>',true):"")+
     (row?'<label class="toggle-field"><input type="checkbox" name="excluded"'+(row.excluded?" checked":"")+'>从本期报告排除</label>':"")+
     '<div class="modal-foot"><button type="button" class="secondary" id="report-entry-cancel">取消</button><button class="primary">'+(row?"保存校对":"保存补充")+'</button></div></form>');
+  if(renderer) mountReportingEditor(renderer,"renderReportEntryEditor",{
+    original:row&&row.original!==row.text?row.original:"",text:row?.text??"",editing:Boolean(row),excluded:Boolean(row?.excluded),
+    category:row?.category??"other",categories:reportDimensions.map(([key])=>({value:key,label:reportCategoryLabel(key,reportState.type)})),
+    mergeInto:row?.mergeInto??"",targets:merge?targets.map(item=>({value:item.id,label:item.text.slice(0,60)})):[]
+  });
   $("report-entry-cancel").onclick=()=>dialog.close();
   $("report-entry-form").onsubmit=event=>{
     event.preventDefault();
@@ -786,7 +818,9 @@ function refreshReportWriting(saved=true) {
   generate.disabled=Boolean(reportBodyJob);
   generate.querySelector("span").textContent=reportBodyJob?.id===reportBodyKey()?"正在更新…":hasText?"更新正文":"生成"+reportNames[reportState.type];
   status.textContent=saved?(hasText?"已自动保存":"待生成"):"本机保存失败";
-  $("report-body-notice").innerHTML=reportBodyNoticeHtml(reviewReport());
+  const notice=$("report-body-notice"), text=reportBodyNoticeText(reviewReport());
+  if(supportsReporting("renderReports")) notice.textContent=text;
+  else notice.innerHTML=esc(text);
   $("report-body-undo").hidden=!reportCanUndo();
 }
 function previewReportSuggestion() {
