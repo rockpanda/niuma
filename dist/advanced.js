@@ -403,7 +403,7 @@ function unmountProjectForm() {
   mountedProjectForm.ui.unmountCatalog(mountedProjectForm.target);
   mountedProjectForm=undefined;
 }
-dialog.addEventListener("close",()=>{if(!dialog.open) unmountProjectForm();});
+dialog.addEventListener?.("close",()=>{if(!dialog.open) unmountProjectForm();});
 let projectFilter="all";
 const projectStatus = p => p.status??"active";
 function projectProgress(tasks) {
@@ -1282,7 +1282,7 @@ function unmountReportingPanel() {
   reportingPanelMount=null;
 }
 function mountReportingPanel(panel,project) {
-  const target=panel.querySelector("[data-vue-reporting]");
+  const target=panel.querySelector?.("[data-vue-reporting]");
   if(!target) return;
   const methods={reports:"renderReports","daily-review":"renderDailyReview","project-review":"renderProjectReview"};
   const method=methods[target.dataset.vueReporting],ui=method&&supportsReporting(method);

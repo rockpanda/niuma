@@ -25,7 +25,7 @@ v1.2.3 稳定基线为 `6b9fe82`（标签 `1.2.3`）。v1.3.0 的隔离集成基
 | 报告与复盘 | `database/report-service.mjs` | 验证正式模板、AI 润色及历史草稿迁移 |
 | 自动化与通知 | `database/job-service.mjs` | 接入实际调度器及发送器，继承旧版发送回执，完成重启恢复验收 |
 | Web 与 MCP | `database/preview-server.mjs`、`preview/`、`database/preview-mcp.mjs` | 迁移正式界面数据访问、权限、刷新同步及外部 Agent 兼容能力 |
-| Vue 前端工程化 | 按稳定版原入口渐进迁移，首段为项目看板列与任务卡片；[frontend/](../frontend/README.md) | 先补齐看板筛选与编辑器；其他模块按稳定版交互逐块验证，独立 SQLite 演示不当作正式迁移 |
+| Vue 前端工程化 | 原入口及任务、项目、日历、听记、消息、报告、复盘、灵感、模板、设置与协作工作台接入类型化 Vue 组件；[frontend/](../frontend/README.md) | 使用原入口验收业务交互；独立验收不替代正式部署、真实通道和数据迁移 |
 | 来源读写与实时更新 | `database/intake-service.mjs`、`database/preview-events.mjs`、`database/preview-operations.mjs` | 旧数据对账、正式收件及调度接入，跨端与长期运行验收 |
 
 后续优先解决 D03 对账阻断项，再完成 I01、U01 的正式入口切换与 Q01 升级回滚验收。正式发布前需逐项验证标签对应的代码、安装包、历史数据及真实通道。预览启动见 [独立工作台](../preview/README.md)。

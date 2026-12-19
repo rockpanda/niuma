@@ -22,3 +22,6 @@ export * from "./reporting/entry"
 export { mountOriginalWorkbenchShell } from "./boot"
 
 export * from "./collaboration/entry"
+
+export * from "./task-extras/entry"
+export * from "./settings/entry"

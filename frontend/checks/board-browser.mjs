@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createCollabServer } from '../../server.mjs'
 import { checkCatalogParity } from './catalog-parity.mjs'
+import { assertSettingsParity } from './settings-browser-check.mjs'
 
 const root = await mkdtemp(join(tmpdir(), 'niuma-board-parity-'))
 const start = async (handler) => {
@@ -148,14 +149,15 @@ try {
   await evaluate("document.querySelector('#dialog').close()")
   await evaluate("collabApi('im/auto-create',{enabled:false})")
   await evaluate("collabApi('im/paste',{clientId:'workbench-smoke-1',text:'验收消息，使用合成内容。'})")
-  await evaluate("navigate('im');refreshImInbox()")
+  await evaluate("navigate('im');showImGroup('inbox')")
   await poll(()=>evaluate("Boolean(document.querySelector('[data-im-select]'))"))
   await evaluate("document.querySelector('[data-im-select]').click()")
   assert.equal(await evaluate("document.querySelector('#advanced-panel').innerText.includes('验收消息')"), true)
   assert.equal(await evaluate("Boolean(document.querySelector('#im-search-form'))"), true)
   await evaluate("navigate('board')")
   assert.equal(await evaluate("document.querySelectorAll('[data-vue-board-grid] [data-board-stage]').length"), 4)
-  process.stdout.write('Original workbench: Vue board parity at 1440/800/390; filter, focus, task editor, drag, status, quick add and remount passed.\n')
+  await assertSettingsParity({ evaluate, viewport, poll })
+  process.stdout.write('Original workbench: Vue board parity at 1440/800/390; filter, focus, task editor, drag, status, quick add, intake, settings and remount passed.\n')
 } finally {
   socket?.close()
   if (child.pid && child.exitCode === null) {
