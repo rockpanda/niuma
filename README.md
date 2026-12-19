@@ -33,7 +33,7 @@ cd ..
 bash preview/启动预览.command --ui vue
 ```
 
-新版预览使用 Vue 3、TypeScript、Pinia、Vue Router 与 Vite，已接通任务、项目、清单、日报周报与复盘的 SQLite API。详细的模块职责、开发命令和验收范围见 [frontend/README.md](frontend/README.md)。
+新版预览使用 Vue 3、TypeScript、Pinia、Vue Router 与 Vite，已接通任务、项目、清单、AI 听记、消息收件箱、日历、日报周报、复盘、提醒运行记录及个人显示设置。支持统一日期时间控件、纪要 PNG 下载、SSE 实时更新、消息处理与任务状态联动。真实模型、收件发送、调度和生产迁移仍待正式验收。详细模块职责和运行说明见 [frontend/README.md](frontend/README.md)。
 
 以下日常使用和安装说明适用于 v1.2.3 稳定基线。实际可下载的安装包以发布页为准。
 

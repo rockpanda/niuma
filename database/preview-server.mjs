@@ -10,6 +10,10 @@ import {createTaskService} from './task-service.mjs';
 import {createCatalogService} from './catalog-service.mjs';
 import {createReportService} from './report-service.mjs';
 import {openPreviewWorkspace} from './preview-mcp.mjs';
+import {createIntakeService} from './intake-service.mjs';
+import {createPreviewEvents} from './preview-events.mjs';
+import {getPreviewOperations} from './preview-operations.mjs';
+import {createWorkspaceAdapters} from './workspace-adapters.mjs';
 
 const fail=(status,t)=>{throw Object.assign(Error(t),{status});};
 const sha=s=>createHash('sha256').update(s).digest();
@@ -57,7 +61,9 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory}={}
   if(typeof key!=='string'||key.length<16||key.length>256) throw Error('请设置 16–256 字符的 NIUMA_PREVIEW_KEY');
   const assets=previewAssets(frontendDirectory);
   const tasks=createTaskService(db,{clock}), catalog=createCatalogService(db,{clock}), reports=createReportService(db,{clock});
+  const intake=createIntakeService(db,{clock});
   const sessions=new Map(), ttl=12*3600000, maxSessions=10;
+  const events=createPreviewEvents(db,{clock,sessionActive:(token,now)=>(sessions.get(token)??0)>now});
   let failures=[];
   const server=createServer(async(req,res)=>{
     const send=(status,body)=>{res.writeHead(status,{...headers,'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(body));};
@@ -91,6 +97,24 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory}={}
       }
       const token=(req.headers.cookie??'').match(/(?:^|;\s*)niuma_preview=([\w-]{43})(?:;|$)/u)?.[1];
       if(!sessions.has(token)) fail(401,'请先解锁预览');
+      if(pathname==='/api/events'&&req.method==='GET') return events.subscribe(req,res,token,headers);
+      if(req.method==='GET') {
+        const page=searchParams.get('page')??1, q=searchParams.get('q')??'', id=searchParams.get('id')??'';
+        if(pathname==='/api/meetings') return send(200,intake.listMeetings({q,page,month:searchParams.get('month')??''}));
+        if(pathname==='/api/meetings/detail') return send(200,intake.getMeeting(id));
+        if(pathname==='/api/messages') return send(200,intake.listMessages({q,page,channel:searchParams.get('channel')??'',group:searchParams.get('group')??'pending'}));
+        if(pathname==='/api/messages/detail') return send(200,intake.getMessage(id));
+        if(pathname==='/api/reviews') {
+          const filters={};
+          for(const field of ['kind','projectId','from','to']) if(searchParams.get(field)) filters[field]=searchParams.get(field);
+          const requested=Number(page);
+          if(!Number.isSafeInteger(requested)||requested<1||requested>100000) fail(400,'页码无效');
+          const rows=reports.listReviews(filters);
+          const pages=Math.max(1,Math.ceil(rows.length/20)),actual=Math.min(requested,pages);
+          return send(200,{items:rows.slice((actual-1)*20,actual*20),page:actual,pages,total:rows.length});
+        }
+        if(pathname==='/api/operations') return send(200,getPreviewOperations(db,{kind:searchParams.get('kind')??'notifications',page}));
+      }
       if(pathname==='/api/workspace'&&req.method==='GET') {
         const kind=searchParams.get('kind')??'daily';
         const day=searchParams.get('day')||new Date(now+28800000).toISOString().slice(0,10);
@@ -112,6 +136,11 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory}={}
         if(pathname==='/api/tasks/progress') return send(200,{task:tasks.recordProgress(id,text,{expectedRevision,actor:'web'})});
         if(pathname==='/api/reports/save') return send(200,{report:reports.saveReport({kind:body.kind,day:body.day,body:body.body,expectedRevision})});
         if(pathname==='/api/reviews/save') return send(200,{review:reports.saveReview(body)});
+        if(pathname==='/api/meetings/update') return send(200,{meeting:intake.updateMeeting(body)});
+        if(pathname==='/api/meetings/delete') return send(200,intake.deleteMeeting(body));
+        if(pathname==='/api/meetings/task') return send(201,{task:intake.createMeetingTask(body)});
+        if(pathname==='/api/messages/convert') return send(201,{task:intake.convertMessage(body)});
+        if(pathname==='/api/messages/archive') return send(200,{message:intake.archiveMessage(body)});
         if(pathname==='/api/projects/create') return send(201,{project:catalog.createProject({name:body.name})});
         if(pathname==='/api/lists/create') return send(201,{list:catalog.createList({name:body.name})});
       }
@@ -121,6 +150,8 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory}={}
       send(error.status??500,{error:error.status?error.message:'预览服务处理失败'});
     }
   });
+  server.closeEventStreams=events.close;
+  server.once('close',events.close);
   return server;
 }
 
@@ -149,12 +180,18 @@ function cli() {
     if(values.demo) {
       const catalog=createCatalogService(db), tasks=createTaskService(db);
       const project=catalog.createProject({name:'示例客户交付'}),list=catalog.createList({name:'客户项目'});
-      tasks.create({title:'核对迁移预演清单',projectId:project.id,listId:list.id,notes:'这是一条合成示例，不属于真实工作区。'});
+      const date=new Date(Date.now()+28800000).toISOString().slice(0,10);
+      tasks.create({title:'核对迁移预演清单',projectId:project.id,listId:list.id,dueDate:date,notes:'这是一条合成示例，不属于真实工作区。'});
+      db.prepare('INSERT INTO meetings(id,source_key,title,recorded_at,summary) VALUES(?,?,?,?,?)').run('demo-meeting','demo-meeting-key','示例客户交付 · 迁移沟通',new Date().toISOString(),'会议结论：梳理测试环境迁移范围。\n\n待办事项：核对迁移清单并明确交付时间。');
+      const adapters=createWorkspaceAdapters(db);
+      adapters.acceptDraft({kind:'hearing',scope:'demo',id:'demo-meeting',itemKey:'demo-action',recordId:'demo-meeting',confirmed:true,draft:{title:'示例客户交付：确认迁移范围',dueDate:date}});
+      adapters.acceptDraft({kind:'weixin',scope:'demo',id:'demo-message',body:'请跟进测试环境的迁移排期。'});
+      adapters.acceptDraft({kind:'dingtalk',scope:'demo',id:'demo-message-2',body:'整理测试方案',draft:{title:'整理测试方案',projectId:project.id,dueDate:date}});
     }
     const server=createPreviewServer({db,key,frontendDirectory});
     server.once('close',clean);
     server.once('error',error=>{clean();console.error(error.code==='EADDRINUSE'?'预览端口已占用':'预览服务无法启动');process.exitCode=1;});
-    for(const signal of ['SIGINT','SIGTERM']) process.once(signal,()=>{server.close();server.closeIdleConnections();});
+    for(const signal of ['SIGINT','SIGTERM']) process.once(signal,()=>{server.closeEventStreams();server.close();server.closeIdleConnections();});
     server.listen(port,'127.0.0.1',()=>console.log('牛马罗盘 v1.3.0 隔离预览：http://127.0.0.1:'+port));
   } catch(error) {clean();throw error;}
 }

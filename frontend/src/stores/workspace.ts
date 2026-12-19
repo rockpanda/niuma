@@ -3,12 +3,15 @@ import { ref } from 'vue'
 import { api, ApiError } from '../api/client'
 import type { ReportKind, Workspace } from '../api/types'
 
-export const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' })
+import { today } from '../composables/dates'
+export { today }
 export const statusLabels = { todo: '待处理', doing: '进行中', waiting: '等反馈', done: '已完成', closed: '已关闭' }
 
 export const useWorkspace = defineStore('workspace', () => {
   const data = ref<Workspace | null>(null)
   const authenticated = ref(false)
+  const generation = ref(0)
+  const online = ref(false)
   const checking = ref(true)
   const busy = ref(false)
   const editing = ref(false)
@@ -44,10 +47,13 @@ export const useWorkspace = defineStore('workspace', () => {
       const next = await api.workspace(kind.value, day.value)
       if (ticket !== sequence || (!force && (editing.value || busy.value))) return false
       data.value = next
+      generation.value++
+      online.value=true
       authenticated.value = true
       if (!silent) tell('已更新工作台。')
       return true
     } catch (cause) {
+      if(ticket===sequence) online.value=false
       if (ticket === sequence && (!silent || !data.value || cause instanceof ApiError && cause.status === 401)) {
         handleError(cause)
       }
@@ -117,6 +123,6 @@ export const useWorkspace = defineStore('workspace', () => {
     void refresh(true)
   }
 
-  return { data, authenticated, checking, busy, editing, notice, error, kind, day,
+  return { data, generation, online, authenticated, checking, busy, editing, notice, error, kind, day,
     tell, refresh, login, write, setPeriod, requestRefresh }
 })

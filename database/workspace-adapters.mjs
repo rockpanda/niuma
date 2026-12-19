@@ -10,6 +10,7 @@ const inputError=(status,message)=>Object.assign(new Error(message),{status});
 const hash = value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const legacyScope='legacy-v1.2.3';
 const text=(s,max)=>typeof s==='string'&&s.trim().length>=1&&s.length<=max;
+const sourceUrlIdentity=value=>typeof value==='string'&&URL.canParse(value)?new URL(value).href:'';
 const cleanTitle=s=>String(s??'').normalize('NFKC').replace(/\s+/gu,'').toLowerCase();
 const statusName={todo:'待处理',doing:'进行中',waiting:'等反馈',done:'已完成',closed:'已关闭'};
 const taskLine=task=>'#'+task.number+'｜'+task.title+'｜'+statusName[task.status]+'｜'+(task.dueDate?[task.dueDate,task.dueTime].filter(Boolean).join(' '):'未设截止');
@@ -23,7 +24,14 @@ export function createWorkspaceAdapters(db, options={}) {
   const message=db.prepare('INSERT INTO messages(id,channel,source_scope,source_id,received_at,body,state) VALUES(?,?,?,?,?,?,?)');
   const changeMessage=db.prepare('UPDATE messages SET state=? WHERE id=?');
   const legacyDelete=db.prepare("SELECT 1 FROM messages WHERE source_scope=? AND source_id=? AND deleted_at IS NOT NULL");
-  const meeting=db.prepare('SELECT deleted_at FROM meetings WHERE id=? OR source_key=?');
+  const meeting=db.prepare('SELECT id,source_key,deleted_at,source_url FROM meetings WHERE id=? OR source_key=? ORDER BY id=? DESC LIMIT 1');
+  const meetingById=db.prepare('SELECT id,source_key,deleted_at,source_url FROM meetings WHERE id=?');
+  const meetingByKey=db.prepare('SELECT id,source_key,deleted_at,source_url FROM meetings WHERE source_key=?');
+  const meetingTasks=db.prepare(`SELECT DISTINCT t.id,t.title,t.deleted_at FROM task_sources s JOIN tasks t ON t.id=s.task_id
+    WHERE s.source_kind='hearing' AND (s.source_id=? OR (s.source_id=? AND NOT EXISTS(SELECT 1 FROM meetings WHERE id=s.source_id)))`);
+  const messageTasks=db.prepare(`SELECT DISTINCT t.id,t.title,t.deleted_at FROM task_sources s JOIN tasks t ON t.id=s.task_id
+    WHERE s.source_kind=? AND s.source_scope=? AND s.source_id=?`);
+  const browserExtras=db.prepare("SELECT detail_json FROM audit_logs WHERE id='migration:browser-extras'");
   const commandReceipt=db.prepare("SELECT detail_json FROM audit_logs WHERE id=? AND operation='weixin_command'");
   const writeReceipt=db.prepare("INSERT INTO audit_logs VALUES(?,'weixin_command','message',?,?,?)");
 
@@ -34,15 +42,44 @@ export function createWorkspaceAdapters(db, options={}) {
       body!==undefined&&typeof body!=='string'||String(body??'').length>4000) throw inputError(400,'来源无效');
     if(['hearing','harness','mcp'].includes(kind)&&confirmed!==true) throw inputError(403,'这条来源须明确确认');
     return inTransaction(db,()=>{
-      const ref={kind,scope,id,itemKey};
+      const meetingRef=recordId||id;
+      const record=kind==='hearing'?meeting.get(meetingRef,meetingRef,meetingRef):null;
+      if(record?.deleted_at!=null) return {state:'deleted'};
+      if(kind==='hearing'&&recordId&&!record) return {state:'reconcile'};
+      const sourceId=record?.id??id;
+      const ref={kind,scope,id:sourceId,itemKey};
       const migrated=catalog.findSource({...ref,scope:legacyScope})||
         (kind==='hearing'&&idempotencyKey?catalog.findSource({...ref,scope:legacyScope,itemKey:idempotencyKey}):null);
       const stored=catalog.findSource(ref)??migrated;
       if(stored) return stored.deletedAt!==null?{state:'deleted'}:{state:'duplicate',task:tasks.get(stored.taskId)};
-      if(kind==='hearing'&&recordId&&meeting.get(recordId,recordId)?.deleted_at!=null||
-         legacyDelete.get(legacyScope,id)||findMessage.get(kind,scope,id)?.deleted_at!=null) return {state:'deleted'};
-      const key=hash([kind,scope,id]);
-      if(!findMessage.get(kind,scope,id)) message.run(key,kind,scope,id,stamp(),body??null,draft?'ready':'review');
+      // Explicitly confirmed tasks from the same meeting retain their identity when a receiver changes its replay key.
+      if(record&&draft?.title) {
+        const prior=meetingTasks.all(record.id,record.source_key).find(row=>cleanTitle(row.title)===cleanTitle(draft.title));
+        if(prior) return prior.deleted_at!==null?{state:'deleted'}:{state:'duplicate',task:tasks.get(prior.id)};
+      }
+      const existing=findMessage.get(kind,scope,id);
+      const legacy=findMessage.get(kind,legacyScope,id);
+      if(legacyDelete.get(legacyScope,id)||existing?.deleted_at!=null||legacy?.deleted_at!=null) return {state:'deleted'};
+      for(const row of [existing,legacy]) {
+        if(!row) continue;
+        if(row.state.startsWith('archived')) return {state:'archived'};
+        if(kind!=='hearing') {
+          const linked=messageTasks.all(kind,row.source_scope,id);
+          const sameTask=draft?.title&&linked.find(task=>cleanTitle(task.title)===cleanTitle(draft.title));
+          if(sameTask) return sameTask.deleted_at!==null?{state:'deleted'}:{state:'duplicate',task:tasks.get(sameTask.id)};
+          // Distinct items in a compound message are valid; a missing imported source is not.
+          if(row.state==='imported'&&!linked.length) return {state:'reconcile'};
+        }
+        if(row.source_scope===legacyScope&&kind!=='hearing') {
+          const extras=JSON.parse(browserExtras.get()?.detail_json??'{}');
+          const priorReceipt=[row.id,'im-'+row.id].some(key=>extras.imImportReceipts?.includes(key)||extras.imDeletedTaskIds?.includes(key));
+          if(priorReceipt||row.state==='ready'||db.prepare('SELECT 1 FROM task_numbers WHERE task_id=?').get('im-'+row.id)) return {state:'reconcile'};
+          ref.scope=row.source_scope;
+        }
+      }
+      const current=existing??legacy;
+      const key=current?.id??hash([kind,scope,id]);
+      if(!current) message.run(key,kind,scope,id,stamp(),body??null,draft?'ready':'review');
       if(!draft?.title) return {state:'review'};
       const {projectId,listId}=catalog.matchAssignment({kind,title:draft.title,notes:draft.notes??body??'',
         projectName:draft.projectName??'',listName:draft.listName??'',
@@ -56,10 +93,45 @@ export function createWorkspaceAdapters(db, options={}) {
       return {state:'created',task};
     });
   }
+  function acceptMeetingRecord(input) {
+    const {id,key,title,summary,recordedAt,sourceUrl,deletedAt}=input??{};
+    if(![id,key].every(v=>text(v,240))||!text(title,240)||typeof summary!=='string'&&deletedAt==null||
+      String(summary??'').length>80000) throw inputError(400,'听记记录无效');
+    const identity=sourceUrlIdentity(sourceUrl);
+    const date=typeof recordedAt==='string'&&Number.isFinite(Date.parse(recordedAt))?recordedAt:null;
+    const removed=deletedAt==null?null:typeof deletedAt==='number'&&Number.isSafeInteger(deletedAt)&&deletedAt>=0?deletedAt:Date.parse(deletedAt);
+    if(removed!==null&&!Number.isFinite(removed)) throw inputError(400,'听记删除时间无效');
+    return inTransaction(db,()=>{
+      const byId=meetingById.get(id),byKey=meetingByKey.get(key);
+      if(byId&&byKey&&byId.id!==byKey.id||byId&&byId.source_key!==key&&(!identity||sourceUrlIdentity(byId.source_url)!==identity)) return {state:'reconcile'};
+      // Canonical source URLs identify the old record even if the receiver gives it a different key.
+      const sameSource=identity?db.prepare('SELECT id,source_key,deleted_at,source_url FROM meetings WHERE source_url IS NOT NULL').all().filter(row=>sourceUrlIdentity(row.source_url)===identity):[];
+      const prior=byId??byKey??sameSource.find(row=>row.deleted_at!==null)??sameSource[0];
+      if(prior) {
+        if(removed!==null||prior.deleted_at!==null||sameSource.some(row=>row.deleted_at!==null)) {
+          const stamp=removed??prior.deleted_at??sameSource.find(row=>row.deleted_at!==null)?.deleted_at;
+          for(const row of [prior,...sameSource]) db.prepare('UPDATE meetings SET deleted_at=coalesce(deleted_at,?) WHERE id=?').run(stamp,row.id);
+          return {state:'deleted',recordId:prior.id};
+        }
+        return {state:'duplicate',recordId:prior.id};
+      }
+      db.prepare('INSERT INTO meetings(id,source_key,title,recorded_at,summary,source_url,deleted_at) VALUES(?,?,?,?,?,?,?)')
+        .run(id,key,title,date,removed===null?summary:null,identity||null,removed);
+      return {state:removed===null?'created':'deleted',recordId:id};
+    });
+  }
+
   function acceptLegacyState(state,{scope='preview-receiver'}={}) {
     const out=[];
     const gone=new Set((state.imDeleted??[]).map(row=>row.key));
-    const records=new Map((state.hearingRecords??[]).map(row=>[row.id,row]));
+    const records=new Map();
+    for(const row of state.hearingRecords??[]) {
+      try {records.set(row.id,acceptMeetingRecord(row));}
+      catch(error) {
+        if(error.status!==400) throw error;
+        records.set(row?.id,{state:'reconcile'});
+      }
+    }
     for(const row of state.imIntake??[]) {
       if(gone.has(row.key)||!['weixin','dingtalk','feishu'].includes(row.source)) continue;
       if(row.status!=='ready'&&row.status!=='review') continue;
@@ -67,9 +139,11 @@ export function createWorkspaceAdapters(db, options={}) {
         draft:row.status==='ready'?row.draft:undefined}));
     }
     for(const row of state.hearing??[]) {
-      if(row.status!=='pending'||records.get(row.recordId)?.deletedAt) continue;
-      out.push(acceptDraft({kind:'hearing',scope,id:row.recordId||row.id,itemKey:row.key,idempotencyKey:row.key,
-        recordId:row.recordId,confirmed:true,draft:row}));
+      const record=records.get(row.recordId);
+      if(row.status!=='pending'||record&&['deleted','reconcile'].includes(record.state)) continue;
+      const recordId=record?.recordId??row.recordId;
+      out.push(acceptDraft({kind:'hearing',scope,id:recordId||row.id,itemKey:row.key,idempotencyKey:row.key,
+        recordId,confirmed:true,draft:row}));
     }
     return out;
   }
@@ -138,5 +212,5 @@ export function createWorkspaceAdapters(db, options={}) {
     jobs.settleNotification({id:row.id,attempt:lease.attempt,outcome,code});
     return {result,delivery:outcome};
   }
-  return {acceptDraft,acceptLegacyState,applyWechatCommand,deliverWechatReceipt};
+  return {acceptDraft,acceptMeetingRecord,acceptLegacyState,applyWechatCommand,deliverWechatReceipt};
 }

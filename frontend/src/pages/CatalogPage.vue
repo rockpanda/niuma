@@ -38,6 +38,7 @@ async function create() {
         <div class="catalog-metrics"><div><span>待完成</span><strong>{{ row.pending }}</strong></div><div><span>已完成</span><strong>{{ row.completed }}</strong></div><div><span>全部</span><strong>{{ row.total }}</strong></div></div>
         <div class="progress-label"><span>完成进度</span><strong>{{ row.ratio }}%</strong></div><progress :value="row.ratio" max="100">{{ row.ratio }}%</progress>
         <RouterLink class="card-link" :to="{ name: 'tasks', query: { [isProject ? 'project' : 'list']: row.id } }">查看任务 <span aria-hidden="true">›</span></RouterLink>
+        <RouterLink v-if="isProject" class="card-link" :to="{name:'reviews',query:{kind:'project',projectId:row.id}}">项目复盘 <span aria-hidden="true">›</span></RouterLink>
       </article>
     </div>
   </section>

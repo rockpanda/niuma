@@ -1,17 +1,22 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api/client'
 import type { Task, TaskInput, TaskStatus } from '../api/types'
+import { usePreferences } from '../stores/preferences'
+import { validDay } from '../composables/dates'
 import { statusLabels, useWorkspace } from '../stores/workspace'
 import UiButton from '../components/UiButton.vue'
 import UiField from '../components/UiField.vue'
+import UiSelect from '../components/UiSelect.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import EmptyState from '../components/EmptyState.vue'
 import TaskEditor from '../components/TaskEditor.vue'
 import TaskProgress from '../components/TaskProgress.vue'
 
 const store = useWorkspace()
+const preferences=usePreferences()
+const initialDue=ref('')
 const route = useRoute()
 const router = useRouter()
 const search = ref(typeof route.query.q === 'string' ? route.query.q : '')
@@ -19,7 +24,7 @@ const status = ref(typeof route.query.status === 'string' ? route.query.status :
 const projectId = computed(() => typeof route.query.project === 'string' ? route.query.project : '')
 const listId = computed(() => typeof route.query.list === 'string' ? route.query.list : '')
 const editor = ref<{ mode: 'create' } | { mode: 'edit' | 'progress' | 'complete' | 'close'; task: Task } | null>(null)
-const tasks = computed(() => store.data?.tasks.filter(task => !task.deletedAt) ?? [])
+const tasks = computed(() => store.data?.tasks.filter(task => task.deletedAt===null) ?? [])
 const lookup = (kind: 'projects' | 'lists', id: string | null) => store.data?.[kind].find(item => item.id === id)?.name
 const normalized = (value: unknown) => String(value ?? '').normalize('NFKC').trim().toLowerCase()
 const scoped = computed(() => tasks.value.filter(task =>
@@ -51,6 +56,7 @@ function edit(mode: 'create' | 'edit' | 'progress' | 'complete' | 'close', task?
   store.editing = true
 }
 function close() {
+  initialDue.value=''
   editor.value = null
   store.editing = false
 }
@@ -71,6 +77,14 @@ async function saveProgress(text: string) {
   if (mode === 'progress') await store.write(() => api.progress(task, text), '进展已记录。', close)
   else await store.write(() => api.transition(task, mode, text), mode === 'complete' ? '任务已完成。' : '任务已关闭。', close)
 }
+onMounted(async()=>{
+  if(route.query.create==='1'&&validDay(route.query.day)) {
+    const day=route.query.day
+    await router.replace({query:{...route.query,create:undefined,day:undefined}})
+    initialDue.value=day
+    edit('create')
+  }
+})
 async function reopen(task: Task) {
   await store.write(() => api.transition(task, 'reopen'), '任务已重新打开。')
 }
@@ -79,7 +93,7 @@ async function reopen(task: Task) {
 <template>
   <section class="page">
     <div class="page-heading"><div><h1>任务清单</h1><p class="muted">统一管理任务与进展</p></div><UiButton variant="primary" :disabled="store.editing || store.busy" @click="edit('create')">＋ 新建任务</UiButton></div>
-    <div class="task-summary">
+    <div v-if="preferences.settings.showStats" class="task-summary">
       <button class="metric" :class="{ selected: status === 'all' }" :disabled="store.editing || store.busy" @click="status='all'; filters()"><span>全部任务</span><strong>{{ scoped.length }}</strong></button>
       <button class="metric metric-open" :class="{ selected: status === 'open' }" :disabled="store.editing || store.busy" @click="status='open'; filters()"><span>待完成</span><strong>{{ pending }}</strong></button>
       <button class="metric metric-done" :class="{ selected: status === 'done' }" :disabled="store.editing || store.busy" @click="status='done'; filters()"><span>已完成</span><strong>{{ complete }}</strong></button>
@@ -90,7 +104,7 @@ async function reopen(task: Task) {
         <p v-if="projectId || listId" class="scope-label">{{ lookup('projects', projectId) || lookup('lists', listId) || '指定归属' }}</p>
         <div class="filter-row">
           <UiField label="搜索"><input v-model="search" type="search" placeholder="任务名称、编号、描述" :disabled="store.editing || store.busy" @change="filters"></UiField>
-          <UiField label="状态"><select v-model="status" :disabled="store.editing || store.busy" @change="filters"><option value="all">全部状态</option><option value="open">待完成</option><option v-for="(label,key) in statusLabels" :key="key" :value="key">{{ label }}</option></select></UiField>
+          <UiSelect label="状态" v-model="status" :disabled="store.editing || store.busy" :options="[{value:'all',label:'全部状态'},{value:'open',label:'待完成'},...Object.entries(statusLabels).map(([value,label])=>({value,label}))]" @update:model-value="filters" />
         </div>
         <EmptyState v-if="!visible.length" title="没有匹配的任务" detail="调整搜索或状态筛选，也可以新建任务。" />
         <section v-for="group in groups" :key="group.key" class="task-group">
@@ -118,7 +132,7 @@ async function reopen(task: Task) {
           </article>
         </section>
       </section>
-      <TaskEditor v-if="editor?.mode === 'create' || editor?.mode === 'edit'" :key="editor.mode === 'edit' ? editor.task.id : 'create'" :task="editor.mode === 'edit' ? editor.task : undefined" :project-id="projectId || undefined" :list-id="listId || undefined" @save="saveTask" @cancel="cancel" />
+      <TaskEditor v-if="editor?.mode === 'create' || editor?.mode === 'edit'" :key="editor.mode === 'edit' ? editor.task.id : 'create'" :task="editor.mode === 'edit' ? editor.task : undefined" :project-id="projectId || undefined" :list-id="listId || undefined" :initial="{dueDate:initialDue||null}" @save="saveTask" @cancel="cancel" />
       <TaskProgress v-else-if="editor" :key="editor.task.id + editor.mode" :task="editor.task" :mode="editor.mode" @save="saveProgress" @cancel="cancel" />
     </div>
   </section>

@@ -1,4 +1,4 @@
-import type { CatalogKind, ReportKind, Task, TaskAction, TaskInput, Workspace } from './types'
+import type { CatalogKind, ReportKind, Task, TaskAction, TaskInput, Workspace, MeetingPage, MeetingDetail, MessagePage, MessageDetail, OperationsPage, MessageGroup, Page, Review } from './types'
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -25,6 +25,18 @@ async function request<T>(path: string, body?: object): Promise<T> {
 }
 
 export const api = {
+  meetings: (query:{q:string;month:string;page:string}) => request<MeetingPage>('meetings?'+new URLSearchParams(query)),
+  meeting: (id:string) => request<MeetingDetail>('meetings/detail?'+new URLSearchParams({id})),
+  updateMeeting: (meeting:MeetingDetail,title:string,summary:string) => request('meetings/update',{id:meeting.id,expectedRevision:meeting.revision,title,summary}),
+  deleteMeeting: (meeting:MeetingDetail) => request('meetings/delete',{id:meeting.id,expectedRevision:meeting.revision}),
+  createMeetingTask: (id:string,draft:TaskInput) => request('meetings/task',{id,draft}),
+  messages: (query:{q:string;channel:string;group:MessageGroup;page:string}) => request<MessagePage>('messages?'+new URLSearchParams(query)),
+  message: (id:string) => request<MessageDetail>('messages/detail?'+new URLSearchParams({id})),
+  convertMessage: (message:MessageDetail,draft:TaskInput) => request('messages/convert',{id:message.id,expectedRevision:message.revision,draft}),
+  archiveMessage: (message:MessageDetail,restore=false) => request('messages/archive',{id:message.id,expectedRevision:message.revision,restore}),
+  reviews: (query:Record<string,string>) => request<Page<Review>>('reviews?'+new URLSearchParams(query)),
+  createReview: (input:{kind:'daily'|'project';projectId:string|null;occurredOn:string;body:{summary:string;risks:string;nextSteps:string}}) => request('reviews/save',input),
+  operations: (kind:'notifications'|'jobs',page:string) => request<OperationsPage>('operations?'+new URLSearchParams({kind,page})),
   login: (key: string) => request('session', { key }),
   workspace: (kind: ReportKind, day: string) =>
     request<Workspace>('workspace?' + new URLSearchParams({ kind, day })),

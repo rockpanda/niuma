@@ -85,3 +85,76 @@ export interface Workspace {
   }
   reviews: Review[]
 }
+
+export interface Page<T> {
+  page:number
+  pages:number
+  total:number
+  items:T[]
+}
+export interface SourceTask {
+  id:string
+  number:number
+  title:string
+  status:TaskStatus
+  projectId:string|null
+  listId:string|null
+  dueDate:string|null
+  deletedAt:number|null
+}
+export interface MeetingRow {
+  id:string
+  title:string
+  recordedAt:string|null
+  excerpt:string|null
+  pending:number
+  completed:number
+}
+export interface MeetingDetail {
+  id:string
+  title:string
+  recordedAt:string|null
+  summary:string
+  sourceUrl:string|null
+  revision:string
+  tasks:SourceTask[]
+}
+export interface MeetingPage extends Page<MeetingRow> {
+  months:{month:string;count:number}[]
+}
+export type MessageGroup='pending'|'task'|'archived'|'reconcile'
+export interface MessageRow {
+  id:string
+  channel:string
+  receivedAt:number
+  excerpt:string|null
+  group:MessageGroup
+  tasks:SourceTask[]
+}
+export interface MessageDetail {
+  id:string
+  channel:string
+  receivedAt:number
+  body:string
+  group:MessageGroup
+  revision:string
+  canArchive:boolean
+  canRestore:boolean
+  tasks:SourceTask[]
+}
+export interface MessagePage extends Page<MessageRow> {
+  counts:Record<MessageGroup,number>
+  channels:string[]
+}
+export interface OperationRow {
+  id:string
+  channel?:string
+  kind?:string
+  state:string
+  attempt:number
+  attemptedAt?:number|null
+  runAfter?:number
+  leaseUntil?:number|null
+  failureCode:string|null
+}
+export type OperationsPage=Page<OperationRow>&{kind:'notifications'|'jobs';counts:Record<string,number>}
