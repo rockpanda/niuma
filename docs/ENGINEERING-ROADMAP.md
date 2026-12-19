@@ -13,6 +13,21 @@
 | v1.6.0 | AI 能力中心 | 模型路由、提示词管理、调用日志、Token 与成本统计 |
 | v2.0.0 | 个人智能工作平台 | 多端使用、开放接口、工作流编排，按实际使用验证需求 |
 
+## 当前交付状态
+
+v1.2.3 稳定基线为 `6b9fe82`（标签 `1.2.3`）。v1.3.0 的隔离集成基础为 `d941bca`，全量回归 178 项通过。预览使用 Node.js 24+ 自带的 SQLite，后续前端和 TypeScript 工程化沿用版本规划。
+
+| 模块 | 当前实现 | 接续开发重点 |
+| --- | --- | --- |
+| 数据与迁移 | `database/sqlite.mjs`、`database/migrations/`、`database/legacy-import.mjs`、`database/niuma-migrate.mjs` | 在备份副本上完成旧服务与浏览器两端对账，确认全部来源及回执 |
+| 任务与归类 | `database/task-service.mjs`、`database/catalog-service.mjs` | 将正式 Web 和收件入口接入统一事务，覆盖历史数据与手工归属 |
+| 消息接入 | `database/workspace-adapters.mjs` | 实际微信、钉钉、听记联调，确认重试、去重、任务状态及删除回执 |
+| 报告与复盘 | `database/report-service.mjs` | 验证正式模板、AI 润色及历史草稿迁移 |
+| 自动化与通知 | `database/job-service.mjs` | 接入实际调度器及发送器，继承旧版发送回执，完成重启恢复验收 |
+| Web 与 MCP | `database/preview-server.mjs`、`preview/`、`database/preview-mcp.mjs` | 迁移正式界面数据访问、权限、刷新同步及外部 Agent 兼容能力 |
+
+后续优先解决 D03 对账阻断项，再完成 I01、U01 的正式入口切换与 Q01 升级回滚验收。正式发布前需逐项验证标签对应的代码、安装包、历史数据及真实通道。预览启动见 [独立工作台](../preview/README.md)。
+
 ## 现状与目标架构
 
 当前 Web 由多个原生 JavaScript 文件组成，任务主体在浏览器 localStorage 中，服务端 JSON 保存消息、编号、通知配置和部分任务投影。浏览器负责消费部分微信任务更新，报告使用浏览器快照和后台收件素材。现状已有稳定编号、去重和若干授权隔离机制，迁移时继续沿用这些约定。
@@ -32,7 +47,7 @@ flowchart TD
 
 ### 技术选型
 
-- 后端逐步采用 Node.js + TypeScript + Fastify，SQLite 持久化和 Drizzle ORM 数据访问层。v1.3.0 首先验证 SQLite 驱动与目标 Node.js 运行时的 ARM、Intel、Docker 打包兼容性，定下版本并锁定依赖，再做正式数据迁移。
+- v1.3.0 已选定 Node.js 24 LTS 自带 `node:sqlite`，通过原生 JavaScript 服务模块实现 SQLite 数据访问，D02 已完成 ARM、x64（Rosetta）及 Docker 的驱动和基础契约验证。后续按实际业务复杂度评估 TypeScript、Fastify 与 Drizzle ORM 的引入及兼容性。
 - 前端计划在 v1.5.0 使用 Vue 3 + TypeScript、Vite、Vue Router、Pinia。v1.3.0 通过现有界面和兼容接口逐步迁移数据访问，保持用户可以正常使用。
 - 持久化作业队列基于 SQLite，事件与实时界面更新采用 SSE。自动化服务必须支持重启、幂等执行和状态追踪。
 - 保留现有 macOS 启动方式，后续将自动构建 ARM、Intel 安装包。验证升级、备份、恢复与回滚后再发布生产版本。
@@ -101,4 +116,4 @@ D01 与现有 UI/接口梳理、测试夹具准备可并行。D02 确认数据�
 | 2026-12-19 | v1.2.3 收尾 | 消息识别与历史补记、AI 补判恢复、微信失败有限重试、版本统一和新增回归覆盖 | 建立 refactor/v1.3.0，优先完成 D01、D02 |
 | 2026-12-19 | D01 / refactor/v1.3.0（稳定基线 6b9fe82） | 完成旧数据、写入入口和授权映射。v1.2.3 验收 150 项测试，Apple Silicon 桌面包签名与自检通过；ARM SQLite 驱动预研通过 | D02 核 Intel 与 Docker 运行时，确定驱动并建立首版 schema 和事务测试；未迁移真实数据 |
 | 2026-12-19 | D02 / refactor/v1.3.0 | 首版 SQLite schema、约束和迁移器通过；macOS ARM/x64 各 156 项，Docker ARM64/AMD64 各 6 项 | D03 用合成旧数据做只读预演、对账与回滚；S01 可按数据契约实现统一任务写入 |
-| 2026-12-19 | v1.3.0 整体验收 / refactor/v1.3.0 | SQLite、迁移对账、统一任务与归类、报告复盘、通知回执、隔离 Web 和 MCP；旧入口继续运行 | 不切换真实微信、钉钉、听记或私网同步，待旧版数据和送达回执对账后再部署 |
+| 2026-12-19 | v1.3.0 隔离集成验收 / refactor/v1.3.0（d941bca） | SQLite、迁移对账、统一任务与归类、报告复盘、通知回执、隔离 Web 和 MCP；全量 178 项测试通过 | 完成旧版数据及送达回执对账，随后验证正式 Web、微信、钉钉、听记、私网同步和升级回滚 |
