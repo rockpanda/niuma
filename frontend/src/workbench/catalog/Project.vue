@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import type { ProjectModel } from './types'
 import Heading from './Heading.vue'
+import Metrics from './Metrics.vue'
+import TaskGroups from './TaskGroups.vue'
 import Glyph from './Glyph.vue'
 import ProgressBar from './ProgressBar.vue'
 defineProps<{model:ProjectModel}>()
@@ -14,6 +16,8 @@ defineProps<{model:ProjectModel}>()
     <p v-if="model.item.summary" class="workspace-summary">{{ model.item.summary }}</p>
     <button type="button" class="project-progress-link" data-project-metric="allTasks" :aria-pressed="model.showingAll"><ProgressBar :model="model.progress"/><span class="project-progress-hint">{{ model.showingAll?'收起全部任务 ':'查看全部任务 ' }}<Glyph name="right"/></span></button>
   </section>
-  <div data-project-detail-tail/>
+  <Metrics :items="model.metrics" :detail="model.detail"/>
+  <TaskGroups :groups="model.groups"/>
+  <div data-vue-project-review/>
   <section v-if="model.archived.length" class="tool-tile project-section workspace-unassigned"><h3>归档任务所在清单</h3><div class="tool-controls workspace-tabs"><button v-for="list in model.archived" :key="list.id" class="secondary" :data-view="'list:'+list.id">{{ list.name }}</button></div></section>
 </template>

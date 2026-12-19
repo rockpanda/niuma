@@ -351,17 +351,39 @@ function catalogProject(p) {
   const status=projectStatus(p);
   return {id:p.id,name:p.name,owner:p.owner,status,statusLabel:projectStatuses[status],startDate:p.startDate,dueDate:p.dueDate,summary:p.summary};
 }
+function catalogMetricModel(items,scope) {
+  return items.map(([label,value,glyph,tint,key])=>({label,value,glyph,tint,key,active:projectMetric.scope===scope&&projectMetric.key===key}));
+}
+function catalogMetricDetail(title,rows,{showProject=false,empty="暂无符合条件的任务"}={}) {
+  const {pages,current,offset,end}=projectMetricPaging(rows.length,projectMetric.page);
+  projectMetric.page=current;
+  const tasks=rows.slice(offset,end);
+  return {detail:{title,total:rows.length,pages,page:current,first:offset+1,end,empty,
+    rows:tasks.map(t=>({id:t.id,projectId:showProject?t.projectId:undefined,
+      projectName:showProject?projectName(t.projectId):undefined}))},tasks};
+}
+function catalogTaskGroup(title,items,empty,kind,expanded) {
+  return {title,total:items.length,empty,kind,expanded,more:items.length>projectSummaryLimit,
+    rows:items.slice(0,projectSummaryLimit).map(t=>{
+      const late=overdue(t);
+      return {id:t.id,title:t.title,caption:listName(t.list)+(t.date?" · "+shortDate(t.date):""),late,done:Boolean(t.done),
+        status:late?"已逾期":kind==="risk"?"等反馈":stages[stage(t)]};
+    })};
+}
 function catalogOverview() {
   const items=data.projects??[], tasks=activeTasks();
   const lateTasks=tasks.filter(t=>projectFor(t.projectId)&&overdue(t)).sort(dueOrder);
+  const metric=projectMetric.scope==="@projects"&&projectMetric.key==="late"?
+    catalogMetricDetail("项目逾期任务",lateTasks,{showProject:true,empty:"暂无项目逾期任务"}):{};
   return {model:{kind:"projects",heading:catalogHeading("项目总览","按项目查看进度、风险和交付节点。"),
       filter:projectFilter,statuses:[["all","全部状态"],...Object.entries(projectStatuses)],
+      metrics:catalogMetricModel(overviewMetricItems(items,lateTasks),"@projects"),detail:metric.detail,
       hasProjects:Boolean(items.length),unassigned:tasks.filter(t=>!t.projectId).length,
       items:items.filter(p=>projectFilter==="all"||projectStatus(p)===projectFilter).map(p=>{
         const related=tasks.filter(t=>t.projectId===p.id),late=related.filter(overdue).length;
         const next=related.filter(t=>!t.done&&t.milestone&&t.date>=today).sort(dueOrder)[0];
         return {...catalogProject(p),progress:projectProgress(related),late,nextDate:next?.date,nextLabel:next?shortDate(next.date):""};
-      })}, metrics:projectOverviewMetrics(items,lateTasks)};
+      })},tasks:metric.tasks};
 }
 function catalogBoardModel(lanes) {
   const unassigned=boardProject==="", project=projectFor(boardProject);
@@ -395,9 +417,12 @@ function progressBar({done,total,percent}) {
 const projectBadge=p=>'<span class="workspace-status"'+attr("data-project-status",projectStatus(p))+'>'+projectStatuses[projectStatus(p)]+'</span>';
 const overdue = t => !t.done&&Boolean(t.date&&t.date<today);
 const dueOrder = (a,b) => a.date.localeCompare(b.date)||a.time.localeCompare(b.time);
+function overviewMetricItems(items,lateTasks) {
+  return [["全部项目",items.length,"folder","project","all"],["进行中",items.filter(p=>projectStatus(p)==="active").length,"clock","active","active"],
+    ["已完成",items.filter(p=>projectStatus(p)==="completed").length,"checkcircle","success","completed"],["项目逾期任务",lateTasks.length,"alert","risk","late"]];
+}
 function projectOverviewMetrics(items,lateTasks) {
-  return workspaceStats([["全部项目",items.length,"folder","project","all"],["进行中",items.filter(p=>projectStatus(p)==="active").length,"clock","active","active"],
-    ["已完成",items.filter(p=>projectStatus(p)==="completed").length,"checkcircle","success","completed"],["项目逾期任务",lateTasks.length,"alert","risk","late"]],"@projects")+
+  return workspaceStats(overviewMetricItems(items,lateTasks),"@projects")+
     (projectMetric.scope==="@projects"&&projectMetric.key==="late"?
       projectMetricDetails("项目逾期任务",lateTasks,{showProject:true,empty:"暂无项目逾期任务"}):"");
 }
@@ -437,6 +462,16 @@ function projectOverview(p,useVue=false) {
     risk:["风险与待跟进",[...late,...waiting]]
   };
   const shown=projectMetric.scope===view&&Object.hasOwn(slices,projectMetric.key)?slices[projectMetric.key]:null;
+  const metricItems=[["待完成",progress.total-progress.done,"layers","project","open"],["已完成",progress.done,"checkcircle","success","done"],["逾期任务",late.length,"alert","risk","late"],
+    ["交付节点",milestones.filter(t=>t.done).length+"/"+milestones.length,"flag","planning","milestones"]];
+  if(useVue) {
+    const metric=shown?catalogMetricDetail(...shown):{};
+    const groups=[catalogTaskGroup("风险与待跟进",[...late,...waiting],"暂无逾期或等反馈任务","risk",shown===slices.risk),
+      catalogTaskGroup("交付节点",milestones,"暂无交付节点","milestones",shown===slices.milestones)];
+    return {model:{kind:"project",heading:catalogHeading(p.name),item:catalogProject(p),progress,
+      metrics:catalogMetricModel(metricItems,view),detail:metric.detail,groups,
+      showingAll:shown===slices.allTasks,archived:archivedLists.map(id=>({id,name:listName(id)}))},tasks:metric.tasks,reviewProject:p};
+  }
   const summaryList=(title,items,empty,kind)=>'<section class="tool-tile project-section"><h3 class="visual-section-title">'+visualMark(kind==="risk"?"alert":"flag",kind==="risk"?"risk":"planning")+title+' <small>'+items.length+'</small></h3>'+
     (items.length?'<div class="project-task-list">'+items.slice(0,projectSummaryLimit).map(t=>'<div class="project-task'+(t.done?' tile-done':'')+'">'+smallTask(t)+
       '<span class="workspace-status'+(overdue(t)?' workspace-late':'')+'">'+(overdue(t)?"已逾期":kind==="risk"?"等反馈":stages[stage(t)])+'</span></div>').join("")+'</div>'+
@@ -446,13 +481,10 @@ function projectOverview(p,useVue=false) {
         (shown===slices[kind==="risk"?"risk":"milestones"]?"收起明细":"查看全部 "+items.length+" 项")+
         icon("right")+'</button>':""):
       '<p class="tool-empty">'+empty+'</p>')+'</section>';
-  const tail=workspaceStats([["待完成",progress.total-progress.done,"layers","project","open"],["已完成",progress.done,"checkcircle","success","done"],["逾期任务",late.length,"alert","risk","late"],
-      ["交付节点",milestones.filter(t=>t.done).length+"/"+milestones.length,"flag","planning","milestones"]],view)+
+  const tail=workspaceStats(metricItems,view)+
     (shown?projectMetricDetails(...shown):"")+
     '<div class="project-sections">'+summaryList("风险与待跟进",[...late,...waiting],"暂无逾期或等反馈任务","risk")+
     summaryList("交付节点",milestones,"暂无交付节点")+'</div>'+projectReviewSection(p);
-  if(useVue) return {model:{kind:"project",heading:catalogHeading(p.name),item:catalogProject(p),progress,
-    showingAll:shown===slices.allTasks,archived:archivedLists.map(id=>({id,name:listName(id)}))},tail};
   return '<button class="workspace-back" data-view="projects">'+icon("left")+'项目总览</button>'+
     pageHeading(esc(p.name),"",'<div class="tool-controls">'+listButton("编辑项目","board-project-edit","edit")+
       '<button class="secondary"'+attr("data-open-board",p.id)+'>'+icon("board")+'项目看板</button>'+listButton("新建任务","project-task-add","plus",true)+'</div>')+
@@ -1320,9 +1352,9 @@ function renderPanel() {
     const target=node.querySelector("[data-vue-catalog]");
     ui.renderCatalog(target,catalog.model);
     mountedCatalog={ui,target};
-    // These nested sections still share legacy task rows and review actions.
-    if(catalog.metrics!==undefined) target.querySelector("[data-project-overview-metrics]").outerHTML=catalog.metrics;
-    if(catalog.tail!==undefined) target.querySelector("[data-project-detail-tail]").outerHTML=catalog.tail;
+    // Retain the shared task row and reporting renderer until their own adapters are mounted.
+    target.querySelectorAll("[data-project-task-row]").forEach((node,index)=>{node.outerHTML=taskHtml(catalog.tasks[index]);});
+    if(catalog.reviewProject) target.querySelector("[data-vue-project-review]").outerHTML=projectReviewSection(catalog.reviewProject);
   }
   mountReportingPanel(node,project);
   if(useGrid) {

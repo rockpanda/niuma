@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import type { ProjectsModel } from './types'
 import Heading from './Heading.vue'
+import Metrics from './Metrics.vue'
 import Glyph from './Glyph.vue'
 import ProgressBar from './ProgressBar.vue'
 defineProps<{model:ProjectsModel}>()
 </script>
 <template>
   <Heading :model="model.heading"><div class="tool-controls"><label class="tool-control">项目状态 <select id="project-filter" :value="model.filter"><option v-for="[id,label] in model.statuses" :key="id" :value="id">{{ label }}</option></select></label><button class="primary tool-button" id="board-project-add"><Glyph name="plus"/>新建项目</button></div></Heading>
-  <div data-project-overview-metrics/>
+  <Metrics :items="model.metrics" :detail="model.detail"/>
   <div class="workspace-cards">
     <button v-for="item in model.items" :key="item.id" class="tool-tile project-card" :data-view="'project:'+item.id" :data-project-status="item.status">
       <div class="project-card-head"><span class="project-card-name"><span class="visual-mark visual-mark-section" data-visual-tone="project" aria-hidden="true"><Glyph name="folder"/></span><strong>{{ item.name }}</strong></span><span class="workspace-status" :data-project-status="item.status">{{ item.statusLabel }}</span></div>
