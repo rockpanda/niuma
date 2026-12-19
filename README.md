@@ -2,6 +2,13 @@
 
 把微信、钉钉和会议听记变成可追溯的任务，再用任务进度整理日报、周报和复盘。桌面版默认在本机运行。
 
+## 版本与开发进度
+
+- **v1.2.3** 为稳定基线，源码标签为 `1.2.3`。桌面安装包以发布页实际提供的版本为准。
+- **v1.3.0 Preview** 已完成 SQLite、统一任务服务、报告与复盘、自动化状态及独立工作台的第一轮集成验收。开发在 [refactor/v1.3.0](https://github.com/rockpanda/niuma/tree/refactor/v1.3.0) 分支继续，使用 Node.js 24+。正式升级与真实通道联调待完成。
+
+开发 Agent 可查看重构分支的 [工程化路线与交接记录](https://github.com/rockpanda/niuma/blob/refactor/v1.3.0/docs/ENGINEERING-ROADMAP.md)、[预览运行说明](https://github.com/rockpanda/niuma/blob/refactor/v1.3.0/preview/README.md) 和 [协作指南](https://github.com/rockpanda/niuma/blob/refactor/v1.3.0/AGENTS.md)。
+
 ## 下载与安装
 
 [下载 macOS 通用版](https://github.com/rockpanda/niuma/releases/latest) · 支持 Apple 芯片和 Intel，要求 macOS 13.5 或更新版本。
