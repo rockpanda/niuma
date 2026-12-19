@@ -3,6 +3,7 @@
 const collaboration = {overview:null, taskId:"", error:"", loading:false};
 const isPersonalHearing=()=>document.body?.dataset?.hearingPersonal==="true";
 const collabApi = async (path, body, timeout=30000) => {
+  if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) return sqliteIntakeApi(path,body);
   const response = await fetch("/api/collab/"+path,{
     ...(typeof AbortSignal!=="undefined"&&AbortSignal.timeout?{signal:AbortSignal.timeout(timeout)}:{}),
     ...(body === undefined ? {} : {
@@ -13,6 +14,68 @@ const collabApi = async (path, body, timeout=30000) => {
   if(!response.ok) throw Object.assign(new Error(result.error??"协作服务暂时不可用"),{status:response.status});
   return result;
 };
+const sqliteImGroups={inbox:"pending",tasks:"task",archive:"archived"};
+function sqliteImRow(row) {
+  const task=row.tasks?.find(task=>task.deletedAt===null)??row.tasks?.[0];
+  const text=row.body??row.excerpt??"";
+  const status=({pending:"review",task:"imported",archived:"archived",reconcile:"imported"})[row.group];
+  return {id:row.id,text,status,revision:row.revision,taskId:task?.id,
+    source:row.channel,created:row.receivedAt,canRestore:row.canRestore,canArchive:row.canArchive,
+    archiveReason:row.group==="archived"?(task?.deletedAt!=null?"task-deleted":task?.status==="done"&&!row.canRestore?"task-completed":null):null,
+    archivedFrom:task?"imported":"review",
+    draft:{title:task?.title??text.replace(/\s+/gu," ").trim().slice(0,120),date:task?.dueDate??"",time:task?.dueTime??"",remindAt:""}};
+}
+function sqliteHearingRecord(row) {
+  const {tasks=[],...meeting}=row;
+  return {...meeting,taskIds:tasks.filter(task=>task.deletedAt===null).map(task=>task.id),tasks:[]};
+}
+async function sqliteIntakeApi(path,body) {
+  const [route,query=""]=path.split("?");
+  const args=new URLSearchParams(query);
+  const url=(api,params)=>"/api/"+api+"?"+new URLSearchParams(params);
+  const request=workbenchSqliteRequest;
+  if(route==="hearing/records"&&body===undefined) {
+    if(args.has("id")) return sqliteHearingRecord(await request(url("meetings/detail",{id:args.get("id")})));
+    const reply=await request(url("meetings",{page:args.get("before")||"1",q:args.get("q")||"",month:args.get("from")?new Date(Date.parse(args.get("from"))+86400000).toISOString().slice(0,7):""}));
+    return {items:reply.items.map(row=>({...row,taskIds:row.taskIds??[]})),next:reply.page<reply.pages?String(reply.page+1):null,
+      months:reply.months.map(row=>row.month).filter(month=>month!=="unknown"),archiveSearch:true};
+  }
+  if(route==="hearing/records/update"&&body!==undefined) {
+    const {revision,...payload}=body;
+    const result=await request("/api/meetings/update",{...payload,expectedRevision:revision});
+    return sqliteHearingRecord(result.meeting);
+  }
+  if(route==="hearing/records/delete"&&body!==undefined) return request("/api/meetings/delete",{id:body.id,expectedRevision:body.revision});
+  if(route==="im/inbox"&&body===undefined&&!args.has("pending")) {
+    const {items,counts,page,pages,total,months}=await request(url("messages",{page:args.get("page")||"1",q:args.get("q")||"",
+      channel:args.get("source")||"",month:args.get("month")||"",group:sqliteImGroups[args.get("group")]??"pending"}));
+    return {items:items.map(sqliteImRow),counts:{inbox:counts.pending,tasks:counts.task,archive:counts.archived},page,pages,total,months,canImport:false,canArchiveImported:true};
+  }
+  if(route==="im/task-source"&&body===undefined) return sqliteImRow(await request(url("messages/detail",{id:args.get("id")})));
+  if(["im/confirm","im/archive","im/restore"].includes(route)&&body!==undefined) {
+    const row=imInbox.items.find(row=>row.id===body.id);
+    if(!row?.revision) throw Error("请先刷新并打开消息详情");
+    const payload={id:body.id,expectedRevision:row.revision};
+    if(route==="im/confirm") {
+      if(body.remindAt) throw Error("SQLite 联调暂不支持消息转任务时设置提醒，请留空后再保存");
+      const result=await request("/api/messages/convert",{...payload,draft:{title:body.title,dueDate:body.date,dueTime:body.time}});
+      await refreshWorkbenchSqlite();
+      return result;
+    }
+    const result=await request("/api/messages/archive",{...payload,restore:route==="im/restore"});
+    return sqliteImRow(result.message);
+  }
+  throw Object.assign(Error("SQLite 联调暂未接入这项功能"),{status:501});
+}
+async function loadSqliteImDetail(id) {
+  if(!id) return;
+  try {
+    const row=await collabApi("im/task-source?"+new URLSearchParams({id}));
+    if(imInbox.selected===id) imInbox.items=imInbox.items.map(item=>item.id===id?row:item);
+  } catch(error) {
+    if(imInbox.selected===id&&view==="im") toast(error.message);
+  }
+}
 async function refreshCollab() {
   if(collaboration.loading) return;
   collaboration.loading=true;
@@ -29,7 +92,7 @@ async function refreshCollab() {
 function hearingAssignment(row) {
   return intakeRules.hearingAssignment(row,activeLists(),projectAssignmentIndex());
 }
-const isHearingRecordDeleted=id=>Boolean(id&&Object.hasOwn(data.hearingDeletedRecords??{},id));
+const isHearingRecordDeleted=id=>Boolean(!(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite())&&id&&Object.hasOwn(data.hearingDeletedRecords??{},id));
 function missingHearingTask(row) {
   return !isHearingRecordDeleted(row.recordId)&&["pending","imported"].includes(row.status)&&
     !data.tasks.some(task=>task.id==="hearing-"+row.id)&&
@@ -552,7 +615,7 @@ function canRecoverImTask(row) {
 }
 function openImTaskRecovery(row) {
   refreshImWorkspace();
-  const id="im-"+row.id;
+  const id=row.taskId??"im-"+row.id;
   if(data.tasks.some(task=>task.id===id)) return locateWorkspaceTask(id);
   if(!canRecoverImTask(row)) return toast("这条消息已归档、任务已删除，或当前工作区不是任务接收端");
   modal("补建任务",'<p class="settings-note">当前工作区缺少「'+esc(row.draft.title)+'」。如果其他浏览器或设备已有这条任务，请先在那里查看或使用私有同步。</p>'+
@@ -713,7 +776,7 @@ function refreshImInbox(afterChange=false,background=false) {
   return imInboxRequest;
 }
 async function readImInbox(background) {
-  const workspaceChanged=!dialog.open&&refreshImWorkspace();
+  const workspaceChanged=!(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite())&&!dialog.open&&refreshImWorkspace();
   let redraw=true,stamp=++imNavIssued;
   const {group,page,search,source,month}=imInbox;
   const current=()=>group===imInbox.group&&page===imInbox.page&&search===imInbox.search&&source===imInbox.source&&month===imInbox.month;
@@ -742,6 +805,7 @@ async function readImInbox(background) {
       imInbox.showDetail=false;
     }
     Object.assign(imInbox,update);
+    if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) await loadSqliteImDetail(imInbox.selected);
   } catch(error) {
     setImNavCount(undefined,stamp);
     if(!current()) {redraw=false;return;}
@@ -785,7 +849,7 @@ function imEmptyState() {
     const state=imInbox.weixin?.state;
     const needsBind=state==="unbound"||state==="expired";
     const intro=needsBind?"扫码后，发给微信 ClawBot 的消息会自动收进来。":
-      state==="retrying"?"微信暂时断开，罗盘正在重连。":state?"收到需要核对的消息后，会在这里显示。":"重启罗盘服务后即可连接微信机器人。";
+      state==="retrying"?"微信暂时断开，罗盘正在重连。":state?"收到需要核对的消息后，会在这里显示。":typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()?"SQLite 联调不连接外部消息服务。":"重启罗盘服务后即可连接微信机器人。";
     return imEmptyNotice(icon("chat"),needsBind?"连接微信机器人":"暂时没有待确认消息",intro,
       needsBind?listButton(state==="expired"?"重新扫码":"扫码连接","im-weixin-welcome","chat",true):
         imInbox.counts?.archive?'<button type="button" class="secondary" data-im-group="archive">'+icon("archive")+'查看已归档</button>':"");
@@ -844,7 +908,7 @@ function imConversion(row) {
     '归档</button><button type="submit" class="primary">'+icon("checkcircle")+'转成任务</button></div></form>';
 }
 function imDetail(row) {
-  const task=data.tasks.find(item=>item.id==="im-"+row.id);
+  const task=data.tasks.find(item=>item.id===(row.taskId??"im-"+row.id));
   let action;
   if(row.status==="review") {
     const outcomes={unconfigured:"尚未配置消息提取模型",unclear:"AI 补判后仍无法确定待办",evidence:"AI 补判结果缺少可核对的日期或行动",failed:"AI 模型调用失败"};
@@ -880,7 +944,7 @@ function imDetail(row) {
       '<p class="im-task-context">'+esc(context)+'</p>'+due+'<div class="im-actions im-task-footer">'+
       '<span class="im-task-status'+(task?.done?" is-done":ready?" is-pending":"")+'">'+icon(task?.done?"checkcircle":ready?"clock":task?"layers":"search")+caption+'</span>'+
       '<div class="im-task-buttons">'+
-      (row.status==="imported"&&imInbox.canArchiveImported?listButton("归档消息","im-archive","archive"):"")+
+      (row.status==="imported"&&imInbox.canArchiveImported&&row.canArchive!==false?listButton("归档消息","im-archive","archive"):"")+
       (canRecover?'<button class="secondary" type="button" data-im-task-action="recover"'+attr("data-im-row",row.id)+'>'+icon("restore")+'补建任务</button>':"")+
       '<button class="'+(task||canSync?"primary":"secondary")+'" type="button"'+attr("data-im-task-action",actionKind)+
       attr("data-im-row",row.id)+'>'+icon(actionKind==="search"?"search":"right")+label+'</button></div></div></div>';
@@ -912,7 +976,7 @@ function imInboxVueModel() {
   const bind={label:wx==="expired"?"重新扫码":"扫码连接",id:"im-weixin-welcome",icon:"chat",style:"primary tool-button"};
   const notice=filtering?{icon:"search",title:"没有匹配的消息",detail:"试试其他关键词、月份或消息来源。"}:inbox?
     {icon:"chat",title:needsBind?"连接微信机器人":"暂时没有待确认消息",
-      detail:needsBind?"扫码后，发给微信 ClawBot 的消息会自动收进来。":wx==="retrying"?"微信暂时断开，罗盘正在重连。":wx?"收到需要核对的消息后，会在这里显示。":"重启罗盘服务后即可连接微信机器人。",
+      detail:needsBind?"扫码后，发给微信 ClawBot 的消息会自动收进来。":wx==="retrying"?"微信暂时断开，罗盘正在重连。":wx?"收到需要核对的消息后，会在这里显示。":typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()?"SQLite 联调不连接外部消息服务。":"重启罗盘服务后即可连接微信机器人。",
       action:needsBind?bind:counts.archive?{group:"archive",label:"查看已归档",icon:"archive"}:undefined}:
     {icon:archive?"archive":"checkcircle",title:archive?"还没有归档消息":"还没有任务记录",
       detail:archive?"手动归档，以及完成或删除任务后的来源消息会保存在这里。":"消息转成任务后，可在这里查看任务进度和原文。",
@@ -922,12 +986,12 @@ function imInboxVueModel() {
   const rows=items.map(r=>{
     const date=new Date(r.created);
     const meta=imSources[r.source]+(r.archiveReason==="task-completed"?" · 完成后归档":r.status==="ready"?" · 待同步":r.automatic?(r.automaticMethod==="ai"?" · AI 辅助创建":" · 自动创建"):"");
-    return {id:r.id,title:tasks.get("im-"+r.id)?.title??r.draft.title,source:imSources[r.source],wechat:fromWechat(r.source),meta,
+    return {id:r.id,title:tasks.get(r.taskId??"im-"+r.id)?.title??r.draft.title,source:imSources[r.source],wechat:fromWechat(r.source),meta,
       day:imDay.format(date),stamp:imTime.format(date),match:r.match};
   });
   let detail;
   if(row) {
-    const task=data.tasks.find(t=>t.id==="im-"+row.id);
+    const task=data.tasks.find(t=>t.id===(row.taskId??"im-"+row.id));
     const base={id:row.id,source:imSources[row.source],wechat:fromWechat(row.source),stamp:imDate.format(new Date(row.created)),
       text:row.text,taskFirst:["ready","imported"].includes(row.status)};
     if(row.status==="review") {
@@ -938,7 +1002,7 @@ function imInboxVueModel() {
     } else if(row.status==="archived") {
       const finished=row.archiveReason==="task-completed",deleted=row.archiveReason==="task-deleted",actions=[];
       if(finished) actions.push(task?{kind:"locate",label:"查看已完成任务",icon:"right"}:{kind:"search",label:"按标题查找任务"});
-      else if(!deleted) actions.push({id:"im-restore",label:row.archivedFrom==="imported"?"恢复到任务记录":"恢复到待确认",icon:"restore",style:"secondary tool-button"});
+      else if(!deleted&&row.canRestore!==false) actions.push({id:"im-restore",label:row.archivedFrom==="imported"?"恢复到任务记录":"恢复到待确认",icon:"restore",style:"secondary tool-button"});
       if(imInbox.canDeleteArchive) actions.push({id:"im-delete-archive",label:"删除消息",icon:"trash",style:"im-archive-delete"});
       detail={...base,mode:"archive",caption:finished?"任务完成 · 自动归档":deleted?"任务已删除 · 自动归档":"",statusIcon:finished?"checkcircle":"archive",statusTone:finished?"is-done":"",actions};
     } else {
@@ -949,7 +1013,7 @@ function imInboxVueModel() {
       const kind=task?"locate":canSync?"sync":ready?"settings":"search";
       const label=task?"跳转到任务":canSync?"同步并定位":ready?"查看接收设置":"按标题查找任务";
       const dates=task??row.draft,actions=[];
-      if(row.status==="imported"&&imInbox.canArchiveImported) actions.push({id:"im-archive",label:"归档消息",icon:"archive",style:"secondary tool-button"});
+      if(row.status==="imported"&&imInbox.canArchiveImported&&row.canArchive!==false) actions.push({id:"im-archive",label:"归档消息",icon:"archive",style:"secondary tool-button"});
       if(canRecover) actions.push({kind:"recover",label:"补建任务",icon:"restore"});
       actions.push({kind,label,icon:kind==="search"?"search":"right",style:task||canSync?"primary":"secondary"});
       detail={...base,mode:"task",context,title:task?.title??row.draft.title,actions,
@@ -1544,11 +1608,11 @@ document.addEventListener("submit",event=>{
       const id=form.dataset.message;
       const draft=readImForm(form);
       if(draft.time&&!draft.date) return toast("请先选择截止日期，或清除截止时间");
-      await collabApi("im/confirm",{id,...draft});
+      const result=await collabApi("im/confirm",{id,...draft});
       imEdits.delete(id);
       Object.assign(imInbox,{search:"",searchInput:"",source:"",month:""});
       await showImGroup("tasks",1,id);
-      toast(data.tasks.some(task=>task.id==="im-"+id)?"已转成任务，可从这里跳转":"已保存，等待接收设备同步");
+      toast(data.tasks.some(task=>task.id===(result?.task?.id??"im-"+id))?"已转成任务，可从这里跳转":"已保存，等待接收设备同步");
       return;
     }
 
@@ -1568,9 +1632,9 @@ document.addEventListener("click",event=>{
   if(button.dataset.imTaskAction) {
     const row=imInbox.items.find(item=>item.id===button.dataset.imRow);
     if(!row) return;
-    const id="im-"+row.id;
+    const id=row.taskId??"im-"+row.id;
     if(button.dataset.imTaskAction==="locate") {
-      refreshImWorkspace();
+      if(!(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()))refreshImWorkspace();
       if(!locateWorkspaceTask(id)&&!data.tasks.some(task=>task.id===id)) search(row.draft.title);
       return;
     }
@@ -1594,6 +1658,10 @@ document.addEventListener("click",event=>{
   if(button.dataset.imSelect||button.id==="im-back") {
     imInbox.showDetail=Boolean(button.dataset.imSelect);
     imInbox.selected=button.dataset.imSelect??imInbox.selected;
+    if(button.dataset.imSelect&&typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) {
+      void loadSqliteImDetail(imInbox.selected).then(()=>{if(view==="im")renderImPanel(true);});
+      return;
+    }
     renderImPanel(true);
     if(imInbox.showDetail) $("im-back")?.focus();
     return;

@@ -15,6 +15,7 @@ const safeUrl=value=>{
   const url=new URL(value);
   return ['http:','https:'].includes(url.protocol)&&!url.username&&!url.password?url.href:null;
 };
+const messageMonthSql="strftime('%Y-%m',received_at/1000,'unixepoch','+8 hours')";
 const monthSql="coalesce(strftime('%Y-%m',recorded_at,'+8 hours'),'unknown')";
 const queryText=value=>{
   if(typeof value!=='string'||value.length>200) fail(400,'搜索内容过长');
@@ -44,7 +45,7 @@ export function createIntakeService(db,{clock=Date.now}={}) {
   const messageView=`WITH relevant AS (
     SELECT * FROM messages WHERE deleted_at IS NULL AND channel NOT IN ('hearing','harness','mcp')
       AND ($channel='' OR channel=$channel) AND ($q='' OR instr(lower(coalesce(body,'')),lower($q))>0)
-      AND ($id='' OR id=$id)
+      AND ($id='' OR id=$id) AND ($month='' OR ${messageMonthSql}=$month)
   ), links AS (
     SELECT m.id,count(t.id) AS linked,
       coalesce(sum(CASE WHEN t.deleted_at IS NULL AND t.status IN ('todo','doing','waiting') THEN 1 ELSE 0 END),0) AS active,
@@ -93,7 +94,7 @@ export function createIntakeService(db,{clock=Date.now}={}) {
       ORDER BY coalesce(julianday(recorded_at),0) DESC,id LIMIT ? OFFSET ?`).all(...args,pageSize,pagination.offset);
     return {...pagination,months,items:rows.map(row=>{
       const linked=linkedMeeting(row).filter(task=>task.deletedAt===null);
-      return {id:row.id,title:row.title,recordedAt:row.recorded_at,excerpt:row.excerpt,
+      return {id:row.id,title:row.title,recordedAt:row.recorded_at,excerpt:row.excerpt,taskIds:linked.map(task=>task.id),
         pending:linked.filter(task=>openStatuses.has(task.status)).length,completed:linked.filter(task=>task.status==='done').length};
     })};
   }
@@ -102,14 +103,14 @@ export function createIntakeService(db,{clock=Date.now}={}) {
     const row=meetingById.get(id);
     if(!row||row.deleted_at!==null) fail(404,'会议纪要不存在');
     return {id:row.id,title:row.title,recordedAt:row.recorded_at,summary:row.summary??'',
-      sourceUrl:safeUrl(row.source_url),revision:sha([row.title,row.summary]),tasks:linkedMeeting(row).map(taskShape)};
+      sourceUrl:safeUrl(row.source_url),revision:sha([row.title,row.summary,row.source_url]),tasks:linkedMeeting(row).map(taskShape)};
   }
-  function updateMeeting({id,title,summary,expectedRevision}={}) {
-    if(typeof title!=='string'||!title.trim()||title.length>240||typeof summary!=='string'||!summary.trim()||summary.length>80000) fail(400,'请填写纪要标题与正文');
+  function updateMeeting({id,title,summary,sourceUrl,expectedRevision}={}) {
+    if(typeof title!=='string'||!title.trim()||title.length>240||typeof summary!=='string'||summary.length>80000||(sourceUrl===undefined&&!summary.trim())||(sourceUrl!==undefined&&!safeUrl(sourceUrl))) fail(400,'请填写纪要标题与正文');
     return inTransaction(db,()=>{
       const current=getMeeting(id);
       if(current.revision!==expectedRevision) fail(409,'纪要已更新，请刷新后再核对');
-      db.prepare('UPDATE meetings SET title=?,summary=? WHERE id=?').run(title.trim(),summary.trim(),id);
+      db.prepare('UPDATE meetings SET title=?,summary=?,source_url=coalesce(?,source_url) WHERE id=?').run(title.trim(),summary.trim(),safeUrl(sourceUrl),id);
       return getMeeting(id);
     });
   }
@@ -134,7 +135,8 @@ export function createIntakeService(db,{clock=Date.now}={}) {
       const assignment=catalog.matchAssignment({kind:'hearing',title:draft.title,notes:draft.notes??'',projectName:meeting.title,
         projectId:draft.projectId,listId:draft.listId});
       return tasks.create({title:draft.title,notes:draft.notes??'',...assignment,dueDate:draft.dueDate,dueTime:draft.dueTime,
-        startDate:draft.startDate,startTime:draft.startTime,actor:'web',source:{kind:'hearing',scope:'preview-web',id,itemKey:'manual:'+sha(normalizeTitle(draft.title))}});
+        startDate:draft.startDate,startTime:draft.startTime,priority:draft.priority,status:draft.status,completedDate:draft.completedDate,
+        milestone:draft.milestone,manualProjectChoice:draft.manualProjectChoice,actor:'web',source:{kind:'hearing',scope:'preview-web',id,itemKey:'manual:'+sha(normalizeTitle(draft.title))}});
     });
   }
 
@@ -144,11 +146,14 @@ export function createIntakeService(db,{clock=Date.now}={}) {
     if(!row||row.deleted_at!==null||['hearing','harness','mcp'].includes(row.channel)) fail(404,'消息不存在');
     return row;
   }
-  function listMessages({q='',channel='',group='pending',page=1}={}) {
+  function listMessages({q='',channel='',group='pending',page=1,month=''}={}) {
     q=queryText(q);
     if(!['pending','task','archived','reconcile'].includes(group)||typeof channel!=='string'||channel.length>40) fail(400,'筛选条件无效');
     page=pageOf(page);
-    const params={channel,q,id:''};
+    if(month!==''&&!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) fail(400,'月份无效');
+    const params={channel,q,id:'',month};
+    const months=db.prepare(messageView+'SELECT DISTINCT '+messageMonthSql+' AS month FROM classified WHERE group_name=$group ORDER BY month DESC')
+      .all({...params,month:'',group}).map(row=>row.month).filter(Boolean);
     const counts={pending:0,task:0,archived:0,reconcile:0};
     for(const count of db.prepare(messageView+'SELECT group_name,count(*) AS count FROM classified GROUP BY group_name').all(params)) {
       counts[count.group_name]=count.count;
@@ -160,11 +165,11 @@ export function createIntakeService(db,{clock=Date.now}={}) {
     const items=rows.map(row=>({id:row.id,channel:row.channel,receivedAt:row.received_at,excerpt:row.excerpt,
       group,tasks:linkedMessage(row).map(link=>taskShape(link.task))}));
     const channels=db.prepare("SELECT DISTINCT channel FROM messages WHERE deleted_at IS NULL AND channel NOT IN ('hearing','harness','mcp') ORDER BY channel").all().map(row=>row.channel);
-    return {...pagination,counts,channels,items};
+    return {...pagination,counts,channels,months,items};
   }
   function getMessage(id) {
     const row=visibleMessage(id), links=linkedMessage(row);
-    const group=db.prepare(messageView+'SELECT group_name FROM classified').get({channel:'',q:'',id}).group_name;
+    const group=db.prepare(messageView+'SELECT group_name FROM classified').get({channel:'',q:'',id,month:''}).group_name;
     const restorable=row.state==='archived_review'||
       (row.state==='archived_task'||row.state==='archived')&&links.some(link=>link.task.deletedAt===null&&openStatuses.has(link.task.status))&&
         !links.some(link=>['task-completed','task-deleted'].includes(link.reason));

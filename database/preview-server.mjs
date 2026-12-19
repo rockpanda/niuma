@@ -135,7 +135,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
         const page=searchParams.get('page')??1, q=searchParams.get('q')??'', id=searchParams.get('id')??'';
         if(pathname==='/api/meetings') return send(200,intake.listMeetings({q,page,month:searchParams.get('month')??''}));
         if(pathname==='/api/meetings/detail') return send(200,intake.getMeeting(id));
-        if(pathname==='/api/messages') return send(200,intake.listMessages({q,page,channel:searchParams.get('channel')??'',group:searchParams.get('group')??'pending'}));
+        if(pathname==='/api/messages') return send(200,intake.listMessages({q,page,month:searchParams.get('month')??'',channel:searchParams.get('channel')??'',group:searchParams.get('group')??'pending'}));
         if(pathname==='/api/messages/detail') return send(200,intake.getMessage(id));
         if(pathname==='/api/reviews') {
           const filters={};
