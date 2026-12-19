@@ -1,0 +1,83 @@
+import { DatabaseSync } from 'node:sqlite';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+
+const readMigration = (id, name) => Object.freeze({
+  id, name, sql: readFileSync(new URL('./migrations/' + name + '.sql', import.meta.url), 'utf8')
+});
+export const migrations = Object.freeze([
+  readMigration(1, '001-task-core'),
+  readMigration(2, '002-workflow-records')
+]);
+const digest = text => createHash('sha256').update(text, 'utf8').digest('hex');
+const ledgerSql = `CREATE TABLE IF NOT EXISTS schema_migrations (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, checksum TEXT NOT NULL, applied_at INTEGER NOT NULL
+) STRICT`;
+const appId = 0x4e49554d; // NIUM. Do not open unknown or newer databases as writable workspaces.
+
+// The callback is synchronous; SQLite transactions must not span an await.
+export function inTransaction(db, fn) {
+  if (typeof fn !== 'function' || fn.constructor?.name === 'AsyncFunction') throw new TypeError('SQLite transaction callback must be synchronous');
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = fn(db);
+    if (typeof result?.then === 'function') throw new TypeError('SQLite transaction callback must be synchronous');
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch {}
+    throw error;
+  }
+}
+
+export function applyMigrations(db, plan = migrations) {
+  if (!plan.every((m,i) => m.id === i + 1 && typeof m.name === 'string' && typeof m.sql === 'string') ||
+      new Set(plan.map(m => m.name)).size !== plan.length) throw new Error('Invalid migration order');
+  if (db.prepare('PRAGMA foreign_keys').get().foreign_keys !== 1) throw new Error('Foreign keys must be enabled');
+  // One immediate transaction serializes upgrades and rolls the whole attempt back on failure.
+  return inTransaction(db, () => {
+    const currentApp = db.prepare('PRAGMA application_id').get().application_id;
+    const version = db.prepare('PRAGMA user_version').get().user_version;
+    if (currentApp !== appId) {
+      const populated = db.prepare("SELECT 1 FROM sqlite_schema WHERE substr(name,1,7)<>'sqlite_' LIMIT 1").get();
+      if (currentApp || version || populated) throw new Error('Not a Niuma SQLite database');
+      db.exec('PRAGMA application_id=' + appId);
+    }
+    if (version > plan.length) throw new Error('Database schema is newer than this build');
+    if (version && !db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='schema_migrations'").get()) {
+      throw new Error('Missing migration ledger');
+    }
+    db.exec(ledgerSql);
+    const present = db.prepare('SELECT id,name,checksum FROM schema_migrations ORDER BY id').all();
+    if (present.length !== version) throw new Error('Migration ledger disagrees with schema version');
+    for (const [i,row] of present.entries()) {
+      const expected=plan[i];
+      if (!expected || row.id !== expected.id || row.name !== expected.name || row.checksum !== digest(expected.sql)) {
+        throw new Error('Applied migration does not match this build: ' + row.id);
+      }
+    }
+    const insert=db.prepare('INSERT INTO schema_migrations (id,name,checksum,applied_at) VALUES(?,?,?,?)');
+    const applied=[];
+    for (const entry of plan.slice(version)) {
+      db.exec(entry.sql);
+      insert.run(entry.id,entry.name,digest(entry.sql),Date.now());
+      applied.push(entry.id);
+    }
+    if (db.prepare('PRAGMA foreign_key_check').get()) throw new Error('Unresolved foreign key after migration');
+    if (applied.length) db.exec('PRAGMA user_version=' + plan.length);
+    return { version:plan.length, applied };
+  });
+}
+
+export function openDatabase(path) {
+  if (typeof path !== 'string' || !path) throw new TypeError('A SQLite path is required');
+  const db = new DatabaseSync(path);
+  try {
+    db.exec('PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON; PRAGMA busy_timeout=3000');
+    applyMigrations(db);
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
