@@ -15,6 +15,7 @@ import {createIntakeService} from './intake-service.mjs';
 import {createPreviewEvents} from './preview-events.mjs';
 import {getPreviewOperations} from './preview-operations.mjs';
 import {createWorkspaceAdapters} from './workspace-adapters.mjs';
+import {createPreviewHearingImport,hearingImportRoutes} from './preview-hearing-import.mjs';
 
 const fail=(status,t)=>{throw Object.assign(Error(t),{status});};
 const sha=s=>createHash('sha256').update(s).digest();
@@ -47,9 +48,8 @@ function previewAssets(frontendDirectory) {
   }
   return assets;
 }
-async function readBody(req) {
+async function readBody(req,limit=1024*1024) {
   if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']??'')) fail(415,'需要 JSON');
-  const limit=1024*1024;
   const chunks=[];let n=0;
   for await(const chunk of req) {n+=chunk.length;if(n>limit) fail(413,'请求过大');chunks.push(chunk);}
   let data;
@@ -58,9 +58,10 @@ async function readBody(req) {
   return data;
 }
 
-export function createPreviewServer({db,key,clock=Date.now,frontendDirectory}={}) {
+export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,hearingImportToken}={}) {
   if(typeof key!=='string'||key.length<16||key.length>256) throw Error('请设置 16–256 字符的 NIUMA_PREVIEW_KEY');
   const assets=previewAssets(frontendDirectory);
+  const hearingImport=createPreviewHearingImport(db,{token:hearingImportToken,ownerKey:key,clock});
   const tasks=createTaskService(db,{clock}), catalog=createCatalogService(db,{clock}), reports=createReportService(db,{clock});
   const intake=createIntakeService(db,{clock});
   const organizer=createOrganizer(db,{tasks,catalog,clock});
@@ -76,9 +77,18 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory}={}
         req.headers.origin&&req.headers.origin!==origin||
         req.headers['sec-fetch-site']&&!['same-origin','none'].includes(req.headers['sec-fetch-site'])) fail(403,'仅允许从本机预览地址访问');
       if(!['GET','POST'].includes(req.method)) fail(405,'请求方式不支持');
-      if(req.method==='POST'&&req.headers.origin!==origin) fail(403,'请求来源无效');
       if(typeof req.url!=='string'||!req.url.startsWith('/')||req.url.startsWith('//')) fail(400,'无效的路径');
       const {pathname,searchParams}=new URL(req.url,origin);
+      const hearingRoute=hearingImportRoutes.get(pathname);
+      if(hearingRoute) {
+        if(!hearingImport) fail(404,'听记预览导入未启用');
+        if(req.method!=='POST') fail(405,'请求方式不支持');
+        if(searchParams.size) fail(400,'听记导入不接受查询参数');
+        hearingImport.guard(req,port);
+        const result=hearingImport.write(hearingRoute,await readBody(req,hearingRoute==='record'?80000:16000));
+        return send(result.httpStatus,result.body);
+      }
+      if(req.method==='POST'&&req.headers.origin!==origin) fail(403,'请求来源无效');
       if(req.method==='GET'&&assets.has(pathname)) {
         const {content,mime}=assets.get(pathname);
         res.writeHead(200,{...headers,'Content-Type':mime+'; charset=utf-8'});return res.end(content);
@@ -202,7 +212,7 @@ function cli() {
       adapters.acceptDraft({kind:'weixin',scope:'demo',id:'demo-message',body:'请跟进测试环境的迁移排期。'});
       adapters.acceptDraft({kind:'dingtalk',scope:'demo',id:'demo-message-2',body:'整理测试方案',draft:{title:'整理测试方案',projectId:project.id,dueDate:date}});
     }
-    const server=createPreviewServer({db,key,frontendDirectory});
+    const server=createPreviewServer({db,key,frontendDirectory,hearingImportToken:process.env.NIUMA_PREVIEW_HEARING_TOKEN});
     server.once('close',clean);
     server.once('error',error=>{clean();console.error(error.code==='EADDRINUSE'?'预览端口已占用':'预览服务无法启动');process.exitCode=1;});
     for(const signal of ['SIGINT','SIGTERM']) process.once(signal,()=>{server.closeEventStreams();server.close();server.closeIdleConnections();});

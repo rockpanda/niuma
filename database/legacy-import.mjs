@@ -137,11 +137,16 @@ function makePlan(browser, server={}) {
     // Preserve original body state, undo state, hand edits and component material instead of generating a fresh report.
     append('report_items',[id,'legacy:draft',null,period,safeJson(r)]);
   }
+  const reviewIds=new Set();
   for (const [bucket,kind] of [['reviews','daily'],['projectReviews','project']]) {
     for (const r of list(browser,bucket)) {
+      req(obj(r)&&date(r.day),'Invalid review in '+bucket);
       const project=kind==='project'?r.projectId:null;
-      req(obj(r)&&key(r.id)&&date(r.day)&&(project===null||sets.projects.has(project)),'Invalid review in '+bucket);
-      append('reviews',[r.id,kind,project,r.day,safeJson(r)]);
+      // The classic daily editor saves by date without generating an ID.
+      const id=key(r.id)?r.id:kind==='daily'?'legacy-daily:'+r.day:null;
+      req(id&&!reviewIds.has(id)&&(project===null||sets.projects.has(project)),'Invalid or duplicate review in '+bucket);
+      reviewIds.add(id);
+      append('reviews',[id,kind,project,r.day,safeJson(r)]);
     }
   }
   const defaultCategories=[['idea','方案灵感'],['need','客户需求'],['case','技术案例'],['trend','行业观察'],['memo','备忘']];

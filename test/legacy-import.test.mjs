@@ -21,6 +21,7 @@ const fixture=()=>({
     attachmentFiles:[{id:'a',body:'YWJj'}],taskTemplates:[{id:'template1',name:'定制模板',title:'任务默认名',steps:['核验']}],
     noteCategories:[['my-category','自定义分类']],notes:[{id:'note1',title:'灵感',type:'my-category',text:'正文',updated:89}],
     reportDrafts:{'week-2026-11-30':{text:'人工周报',previousBody:{text:'上一版'}}},
+    reviews:[{day:'2026-12-01',wins:'旧版人工复盘',issues:'',next:''}],
     projectReviews:[{id:'rev1',projectId:'p',day:'2026-12-01',reflection:'项目回看'}]
   },
   server:{
@@ -56,6 +57,7 @@ test('旧包预演和正式产物对账：编号、手写正文、附件、删�
   assert.equal(db.prepare('SELECT category_id FROM ideas').get().category_id,'my-category');
   assert.equal(db.prepare('SELECT count(*) AS n FROM idea_categories').get().n,1);
   assert.equal(db.prepare('SELECT body FROM reports').get().body,'人工周报');
+  assert.equal(JSON.parse(db.prepare("SELECT body_json FROM reviews WHERE id='legacy-daily:2026-12-01'").get().body_json).wins,'旧版人工复盘');
   assert.equal(JSON.parse(db.prepare('SELECT snapshot_json FROM report_items').get().snapshot_json).previousBody.text,'上一版');
   assert.equal(db.prepare("SELECT body FROM messages WHERE id='row-deleted'").get().body,null);
   assert.equal(db.prepare('SELECT task_id FROM task_sources').get().task_id,'im-row');
