@@ -1,0 +1,136 @@
+import {createServer} from 'node:http';
+import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
+import {readFileSync,mkdtempSync,rmSync,lstatSync,realpathSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {pathToFileURL} from 'node:url';
+import {parseArgs} from 'node:util';
+import {openDatabase} from './sqlite.mjs';
+import {createTaskService} from './task-service.mjs';
+import {createCatalogService} from './catalog-service.mjs';
+import {createReportService} from './report-service.mjs';
+import {openPreviewWorkspace} from './preview-mcp.mjs';
+
+const fail=(status,t)=>{throw Object.assign(Error(t),{status});};
+const sha=s=>createHash('sha256').update(s).digest();
+const same=(a,b)=>timingSafeEqual(sha(a),sha(b));
+const headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff',
+  'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"};
+const assets={'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/style.css':['style.css','text/css']};
+async function readBody(req) {
+  if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']??'')) fail(415,'需要 JSON');
+  const limit=1024*1024;
+  const chunks=[];let n=0;
+  for await(const chunk of req) {n+=chunk.length;if(n>limit) fail(413,'请求过大');chunks.push(chunk);}
+  let data;
+  try {data=JSON.parse(Buffer.concat(chunks).toString('utf8'));} catch {fail(400,'无效的请求');}
+  if(!data||typeof data!=='object'||Array.isArray(data)) fail(400,'无效的请求');
+  return data;
+}
+
+export function createPreviewServer({db,key,clock=Date.now}={}) {
+  if(typeof key!=='string'||key.length<16||key.length>256) throw Error('请设置 16–256 字符的 NIUMA_PREVIEW_KEY');
+  const tasks=createTaskService(db,{clock}), catalog=createCatalogService(db,{clock}), reports=createReportService(db,{clock});
+  const sessions=new Map(), ttl=12*3600000, maxSessions=10;
+  let failures=[];
+  const server=createServer(async(req,res)=>{
+    const send=(status,body)=>{res.writeHead(status,{...headers,'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(body));};
+    const port=server.address()?.port, host='127.0.0.1:'+port, origin='http://'+host;
+    try {
+      if(req.socket.remoteAddress!=='127.0.0.1'||req.headers.host!==host||
+        ['forwarded','x-forwarded-for','x-forwarded-host','x-forwarded-proto'].some(h=>req.headers[h])||
+        req.headers.origin&&req.headers.origin!==origin||
+        req.headers['sec-fetch-site']&&!['same-origin','none'].includes(req.headers['sec-fetch-site'])) fail(403,'仅允许从本机预览地址访问');
+      if(!['GET','POST'].includes(req.method)) fail(405,'请求方式不支持');
+      if(req.method==='POST'&&req.headers.origin!==origin) fail(403,'请求来源无效');
+      if(typeof req.url!=='string'||!req.url.startsWith('/')||req.url.startsWith('//')) fail(400,'无效的路径');
+      const {pathname,searchParams}=new URL(req.url,origin);
+      if(req.method==='GET'&&Object.hasOwn(assets,pathname)) {
+        const [file,mime]=assets[pathname];
+        const content=readFileSync(new URL('../preview/'+file,import.meta.url));
+        res.writeHead(200,{...headers,'Content-Type':mime+'; charset=utf-8'});return res.end(content);
+      }
+      const now=clock();
+      for(const [id,expires] of sessions) if(expires<=now) sessions.delete(id);
+      if(pathname==='/api/session'&&req.method==='POST') {
+        failures=failures.filter(t=>t>now-60000);
+        if(failures.length>=8) fail(429,'尝试过多，请稍后再试');
+        const {key:supplied}=await readBody(req);
+        if(typeof supplied!=='string'||supplied.length>256||!same(key,supplied)) {failures.push(now);fail(401,'口令错误');}
+        failures=[];
+        while(sessions.size>=maxSessions) sessions.delete(sessions.keys().next().value);
+        const id=randomBytes(32).toString('base64url');
+        sessions.set(id,now+ttl);
+        res.setHeader('Set-Cookie','niuma_preview='+id+'; Path=/api/; HttpOnly; SameSite=Strict; Max-Age='+ttl/1000);
+        return send(200,{ok:true});
+      }
+      const token=(req.headers.cookie??'').match(/(?:^|;\s*)niuma_preview=([\w-]{43})(?:;|$)/u)?.[1];
+      if(!sessions.has(token)) fail(401,'请先解锁预览');
+      if(pathname==='/api/workspace'&&req.method==='GET') {
+        const kind=searchParams.get('kind')??'daily';
+        const day=searchParams.get('day')||new Date(now+28800000).toISOString().slice(0,10);
+        const materials=reports.getMaterials(kind,day);
+        return send(200,{tasks:tasks.list({includeClosed:true}), projects:catalog.listProjects(),lists:catalog.listLists(),
+          report:{draft:reports.getReport(kind,day),materials}, reviews:reports.listReviews({from:materials.periodStart,to:materials.periodEnd}),
+          kind:materials.kind,day});
+      }
+      if(req.method==='POST') {
+        const body=await readBody(req);
+        const {id,expectedRevision,patch,action,result,text}=body;
+        if(pathname==='/api/tasks/create') {
+          const {title,notes,projectId,listId,dueDate,dueTime,startDate,startTime,priority}=body;
+          const assignment=catalog.matchAssignment({kind:'web',title,notes:notes??'',projectId,listId});
+          return send(201,{task:tasks.create({title,notes,dueDate,dueTime,startDate,startTime,priority,...assignment,actor:'web'})});
+        }
+        if(pathname==='/api/tasks/update') return send(200,{task:tasks.update(id,patch,{expectedRevision,actor:'web'})});
+        if(pathname==='/api/tasks/transition') return send(200,{task:tasks.transition(id,action,{expectedRevision,result,actor:'web'})});
+        if(pathname==='/api/tasks/progress') return send(200,{task:tasks.recordProgress(id,text,{expectedRevision,actor:'web'})});
+        if(pathname==='/api/reports/save') return send(200,{report:reports.saveReport({kind:body.kind,day:body.day,body:body.body,expectedRevision})});
+        if(pathname==='/api/reviews/save') return send(200,{review:reports.saveReview(body)});
+        if(pathname==='/api/projects/create') return send(201,{project:catalog.createProject({name:body.name})});
+        if(pathname==='/api/lists/create') return send(201,{list:catalog.createList({name:body.name})});
+      }
+      fail(404,'接口不存在');
+    } catch(error) {
+      if(res.headersSent||res.destroyed) return res.destroy();
+      send(error.status??500,{error:error.status?error.message:'预览服务处理失败'});
+    }
+  });
+  return server;
+}
+
+function cli() {
+  const {values}=parseArgs({options:{demo:{type:'boolean'},workspace:{type:'string'},port:{type:'string',default:'64130'},help:{type:'boolean'}}});
+  if(values.help) {console.log('用法：NIUMA_PREVIEW_KEY=… node database/preview-server.mjs (--demo | --workspace <迁移结果目录>) [--port 64130]');return;}
+  if(Boolean(values.demo)===Boolean(values.workspace)) throw Error('必须且只能选择 --demo 或 --workspace <迁移结果目录>');
+  const key=process.env.NIUMA_PREVIEW_KEY;
+  if(typeof key!=='string'||key.length<16||key.length>256) throw Error('请先设置至少 16 字符的 NIUMA_PREVIEW_KEY');
+  const port=Number(values.port);
+  if(!Number.isInteger(port)||port<1024||port>65535||[64034,64035,4177].includes(port)) throw Error('请选择独立的非既有罗盘端口');
+  const path=values.demo?mkdtempSync(join(tmpdir(),'niuma-v13-demo-')):realpathSync(values.workspace);
+  const dbPath=join(path,'workspace.sqlite');
+  if(!values.demo) {
+    const ready=join(path,'READY.json');
+    if(!lstatSync(dbPath).isFile()||lstatSync(dbPath).isSymbolicLink()||!lstatSync(ready).isFile()||lstatSync(ready).isSymbolicLink()) {
+      throw Error('需要迁移工具完成对账的独立工作区（带 READY.json）');
+    }
+  }
+  let db;
+  const clean=()=>{if(db) db.close();if(values.demo) rmSync(path,{recursive:true,force:true});};
+  try {
+    db=values.demo?openDatabase(dbPath):openPreviewWorkspace(path,{writable:true});
+    if(values.demo) {
+      const catalog=createCatalogService(db), tasks=createTaskService(db);
+      const project=catalog.createProject({name:'示例客户交付'}),list=catalog.createList({name:'客户项目'});
+      tasks.create({title:'核对迁移预演清单',projectId:project.id,listId:list.id,notes:'这是一条合成示例，不属于真实工作区。'});
+    }
+    const server=createPreviewServer({db,key});
+    server.once('close',clean);
+    server.once('error',error=>{clean();console.error(error.code==='EADDRINUSE'?'预览端口已占用':'预览服务无法启动');process.exitCode=1;});
+    for(const signal of ['SIGINT','SIGTERM']) process.once(signal,()=>{server.close();server.closeIdleConnections();});
+    server.listen(port,'127.0.0.1',()=>console.log('牛马罗盘 v1.3.0 隔离预览：http://127.0.0.1:'+port));
+  } catch(error) {clean();throw error;}
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) {
+  try {cli();} catch(error) {console.error(error.message);process.exitCode=1;}
+}

@@ -1,0 +1,212 @@
+import { randomUUID } from 'node:crypto';
+import { inTransaction } from './sqlite.mjs';
+
+const open = new Set(['todo', 'doing', 'waiting']);
+const kinds = new Set(['web', 'weixin', 'dingtalk', 'feishu', 'hearing', 'harness', 'mcp', 'legacy']);
+const fields = Object.freeze({ title:'title', notes:'notes', status:'status', listId:'list_id', projectId:'project_id',
+  priority:'priority', startDate:'start_date', startTime:'start_time', dueDate:'due_date', dueTime:'due_time',
+  completedDate:'completed_date', closedAt:'closed_at', deletedAt:'deleted_at', createdAt:'created_at',
+  updatedAt:'updated_at', revision:'revision' });
+const writable = Object.keys(fields).slice(0,10);
+const select = 'SELECT t.id,n.number,' + Object.entries(fields).map(([js,sql])=>'t.'+sql+' AS '+js).join(',') +
+  ' FROM tasks t JOIN task_numbers n ON n.task_id=t.id';
+const makeError = (code,status,message) => Object.assign(new Error(message),{code,status});
+const invalid = m => makeError('INVALID_INPUT',400,m);
+const conflict = m => makeError('CONFLICT',409,m);
+const missing = () => makeError('NOT_FOUND',404,'Task not found');
+function text(value, label, max, required=false) {
+  if (typeof value !== 'string' || value.length>max || value.includes('\0') || (required&&!value.trim())) throw invalid('Invalid '+label);
+  return required?value.trim():value;
+}
+function object(value,label) {
+  if (!value || typeof value!=='object'||Array.isArray(value)) throw invalid('Invalid '+label);
+  return value;
+}
+function date(value,label) {
+  if (value==null || value==='') return null;
+  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw invalid('Invalid '+label);
+  const ms=Date.parse(value+'T00:00:00Z');
+  if(!Number.isFinite(ms)||new Date(ms).toISOString().slice(0,10)!==value) throw invalid('Invalid '+label);
+  return value;
+}
+function time(value,label) {
+  if(value==null||value==='') return null;
+  if(typeof value!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) throw invalid('Invalid '+label);
+  return value;
+}
+const optionalId=(value,label)=>value==null||value===''?null:text(value,label,240,true);
+const dayInBeijing=ms=>new Date(ms+8*3600000).toISOString().slice(0,10);
+const asObject=row=>row?{...row}:null;
+
+export function createTaskService(db,{clock=Date.now,id=randomUUID}={}) {
+  const byId=db.prepare(select+' WHERE t.id=?');
+  const byNumber=db.prepare(select+' WHERE n.number=?');
+  const sourceRead=db.prepare('SELECT task_id FROM task_sources WHERE source_kind=? AND source_scope=? AND source_id=? AND item_key=?');
+  const sourceWrite=db.prepare('INSERT INTO task_sources(source_kind,source_scope,source_id,item_key,task_id) VALUES(?,?,?,?,?)');
+  const activityWrite=db.prepare('INSERT INTO task_activities(id,task_id,kind,actor,detail,occurred_at,recorded_at) VALUES(?,?,?,?,?,?,?)');
+  const listRead=db.prepare('SELECT deleted_at,archived_at FROM lists WHERE id=?');
+  const projectRead=db.prepare('SELECT deleted_at FROM projects WHERE id=?');
+  const reserve=db.prepare('INSERT INTO task_numbers(task_id,number) VALUES(?,?)');
+  const numberForId=db.prepare('SELECT number FROM task_numbers WHERE task_id=?');
+  const sequence=db.prepare('SELECT high_water FROM task_number_sequence WHERE id=1');
+  const insertColumns=['id',...Object.values(fields)];
+  const insert=db.prepare('INSERT INTO tasks('+insertColumns.join(',')+') VALUES('+insertColumns.map(()=>'?').join(',')+')');
+  const save=db.prepare('UPDATE tasks SET '+Object.values(fields).map(c=>c+'=?').join(',')+' WHERE id=? AND revision=?');
+  const activitiesRead=db.prepare('SELECT id,kind,actor,detail,occurred_at AS occurredAt,recorded_at AS recordedAt FROM task_activities WHERE task_id=? ORDER BY recorded_at,rowid');
+  const get=taskId=>asObject(byId.get(text(taskId,'task id',240,true)));
+  function getByNumber(value) {
+    if(typeof value==='string'&&/^#?[1-9]\d*$/.test(value)) value=Number(value.replace(/^#/,''));
+    if(!Number.isSafeInteger(value)||value<=0) throw invalid('Invalid task number');
+    return asObject(byNumber.get(value));
+  }
+  function list(options={}) {
+    const {includeClosed=false,includeDeleted=false,projectId,listId}=object(options,'list options');
+    if(typeof includeClosed!=='boolean'||typeof includeDeleted!=='boolean') throw invalid('Invalid list filter');
+    const predicates=[],bindings=[];
+    if(!includeClosed) predicates.push("t.status<>'closed'");
+    if(!includeDeleted) predicates.push('t.deleted_at IS NULL');
+    for(const [key,value] of [['project_id',projectId],['list_id',listId]]) if(value!==undefined) {
+      const ref=optionalId(value,key);
+      if(ref===null) predicates.push('t.'+key+' IS NULL');
+      else {predicates.push('t.'+key+'=?');bindings.push(ref);}
+    }
+    return db.prepare(select+(predicates.length?' WHERE '+predicates.join(' AND '):'')+' ORDER BY n.number').all(...bindings).map(asObject);
+  }
+  function currentTime() {
+    const now=clock();
+    if(!Number.isSafeInteger(now)||now<0||now>8640000000000000-8*3600000) throw invalid('Invalid current time');
+    return now;
+  }
+  const newId=()=>text(id(),'generated id',240,true);
+  function scopes(input) {
+    if (input==null) return null;
+    object(input,'source');
+    if(!kinds.has(input.kind)) throw invalid('Invalid source kind');
+    return [input.kind,text(input.scope,'source scope',240,true),text(input.id,'source id',240,true),text(input.itemKey,'source item key',240,true)];
+  }
+  function taskFields(value,previous={}) {
+    const result={...previous};
+    for(const key of writable) if(Object.hasOwn(value,key)) result[key]=value[key];
+    result.title=text(result.title,'title',240,true);
+    result.notes=text(result.notes??'','notes',40000);
+    result.priority=text(result.priority??'','priority',40);
+    result.listId=optionalId(result.listId,'list id');
+    result.projectId=optionalId(result.projectId,'project id');
+    for(const prefix of ['start','due']) {
+      const d=prefix+'Date', h=prefix+'Time';
+      result[d]=date(result[d],d); result[h]=time(result[h],h);
+      if(result[h]&&!result[d]) throw invalid('Time requires date');
+    }
+    if(result.startDate&&result.dueDate&&(result.startDate>result.dueDate||
+        result.startDate===result.dueDate&&result.startTime&&result.dueTime&&result.startTime>=result.dueTime)) throw invalid('Invalid task date range');
+    return result;
+  }
+  function verifyRefs(value,previous={}) {
+    for(const [key,stmt] of [['listId',listRead],['projectId',projectRead]]) if(value[key]&&value[key]!==previous[key]) {
+      const row=stmt.get(value[key]);
+      if(!row||row.deleted_at!=null||row.archived_at!=null) throw invalid('Unavailable '+key);
+    }
+  }
+  function event(taskId,kind,options,now,detail='') {
+    const actor=text(options.actor??'','actor',240);
+    const when=date(options.occurredOn,'occurredOn');
+    activityWrite.run(newId(),taskId,kind,actor,detail,when?Date.parse(when+'T00:00:00+08:00'):now,now);
+  }
+  function create(input) {
+    object(input,'task');
+    const src=scopes(input.source);
+    return inTransaction(db,()=>{
+      if(src) {
+        const existing=sourceRead.get(...src);
+        if(existing) return get(existing.task_id);
+      }
+      const now=currentTime();
+      const task=taskFields(input);
+      task.status??='todo';
+      if(!open.has(task.status)&&task.status!=='done') throw invalid('Invalid initial task status');
+      task.completedDate=date(input.completedDate,'completedDate');
+      if((task.status==='done')!==Boolean(task.completedDate)) throw invalid('Completed task requires a completed date');
+      verifyRefs(task);
+      task.id=input.id===undefined?newId():text(input.id,'task id',240,true);
+      if(numberForId.get(task.id)) throw conflict('Task ID already allocated');
+      task.createdAt=task.updatedAt=now; task.revision=1;
+      task.closedAt=task.deletedAt=null;
+      const high=sequence.get().high_water;
+      if(!Number.isSafeInteger(high)||high>=Number.MAX_SAFE_INTEGER) throw conflict('No available task number');
+      reserve.run(task.id,high+1);
+      insert.run(...insertColumns.map((_,i)=>i===0?task.id:task[Object.keys(fields)[i-1]]));
+      if(src) sourceWrite.run(...src,task.id);
+      event(task.id,'created',task.status==='done'?{...input,occurredOn:task.completedDate}:input,now);
+      return get(task.id);
+    });
+  }
+  function mutate(taskId,options,apply) {
+    object(options,'operation options');
+    if(!Number.isSafeInteger(options.expectedRevision)||options.expectedRevision<1) throw invalid('Expected revision is required');
+    return inTransaction(db,()=>{
+      const task=get(taskId);
+      if(!task) throw missing();
+      if(task.revision!==options.expectedRevision) throw conflict('Task revision changed');
+      const now=Math.max(currentTime(),task.updatedAt);
+      const {next,kind,detail}=apply(task,now);
+      if(!next) return task;
+      const updated={...next,updatedAt:now,revision:task.revision+1};
+      if(save.run(...Object.keys(fields).map(key=>updated[key]),task.id,task.revision).changes!==1) throw conflict('Task revision changed');
+      event(task.id,kind,options,now,detail);
+      return get(task.id);
+    });
+  }
+  function update(taskId,patch,options={}) {
+    object(patch,'task patch');
+    if(Object.keys(patch).some(k=>!writable.includes(k))) throw invalid('Unsupported task field');
+    return mutate(taskId,options,task=>{
+      if(task.deletedAt!==null||!open.has(task.status)) throw conflict('Task is not open');
+      const next=taskFields(patch,task);
+      if(!open.has(next.status)) throw invalid('Use a transition to complete or close');
+      verifyRefs(next,task);
+      const changed=writable.filter(k=>task[k]!==next[k]);
+      return changed.length?{next,kind:'updated',detail:changed.join(',')}:{};
+    });
+  }
+  function transition(taskId,action,options={}) {
+    if(!['complete','close','reopen','delete','restore'].includes(action)) throw invalid('Invalid transition');
+    return mutate(taskId,options,(current,now)=>{
+      const detail=text(options.result??'','result',40000);
+      const task={...current};
+      if(action==='restore') {
+        if(task.deletedAt===null) return {};
+        task.deletedAt=null;
+      } else {
+        if(task.deletedAt!==null) {
+          if(action==='delete') return {};
+          throw conflict('Task is deleted');
+        }
+        if(action==='delete') task.deletedAt=now;
+        if(action==='close') {
+          if(task.status==='closed'&&!detail) return {};
+          if(task.status==='done') throw conflict('Reopen a completed task before closing it');
+          task.closedAt??=now; task.completedDate=null; task.status='closed';
+        }
+        if(action==='complete') {
+          if(task.status==='done'&&!detail&&options.occurredOn===undefined) return {};
+          task.completedDate=date(options.occurredOn,'occurredOn')??task.completedDate??dayInBeijing(now);
+          task.closedAt=null; task.status='done';
+        }
+        if(action==='reopen') {
+          if(open.has(task.status)) return {};
+          task.closedAt=task.completedDate=null; task.status='todo';
+        }
+      }
+      return {next:task,kind:action,detail};
+    });
+  }
+  function recordProgress(taskId,progress,options={}) {
+    const detail=text(progress,'progress',40000,true);
+    return mutate(taskId,options,task=>{
+      if(task.deletedAt!==null||!open.has(task.status)) throw conflict('Task is not open');
+      return {next:{...task,status:task.status==='todo'?'doing':task.status},kind:'progress',detail};
+    });
+  }
+  const activities=taskId=>activitiesRead.all(text(taskId,'task id',240,true)).map(asObject);
+  return {create,get,getByNumber,list,update,transition,recordProgress,activities};
+}

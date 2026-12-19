@@ -15,18 +15,25 @@ const ledgerSql = `CREATE TABLE IF NOT EXISTS schema_migrations (
 ) STRICT`;
 const appId = 0x4e49554d; // NIUM. Do not open unknown or newer databases as writable workspaces.
 
-// The callback is synchronous; SQLite transactions must not span an await.
+const active = new WeakMap();
+
+// Only nested calls in a transaction owned by this helper use a savepoint.
 export function inTransaction(db, fn) {
   if (typeof fn !== 'function' || fn.constructor?.name === 'AsyncFunction') throw new TypeError('SQLite transaction callback must be synchronous');
-  db.exec('BEGIN IMMEDIATE');
+  const outer = active.get(db);
+  const name = outer ? 'niuma_nested_' + (++outer.sequence) : null;
+  db.exec(name ? 'SAVEPOINT '+name : 'BEGIN IMMEDIATE');
+  if (!outer) active.set(db,{sequence:0});
   try {
     const result = fn(db);
     if (typeof result?.then === 'function') throw new TypeError('SQLite transaction callback must be synchronous');
-    db.exec('COMMIT');
+    db.exec(name ? 'RELEASE '+name : 'COMMIT');
     return result;
   } catch (error) {
-    try { db.exec('ROLLBACK'); } catch {}
+    try { db.exec(name ? 'ROLLBACK TO '+name+'; RELEASE '+name : 'ROLLBACK'); } catch {}
     throw error;
+  } finally {
+    if (!outer) active.delete(db);
   }
 }
 

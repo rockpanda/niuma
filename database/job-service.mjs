@@ -1,0 +1,89 @@
+import { randomUUID } from 'node:crypto';
+import { inTransaction } from './sqlite.mjs';
+
+const required = (value, name) => {
+  if (typeof value !== 'string' || !value.trim() || value.length > 240) throw new TypeError('Invalid '+name);
+  return value;
+};
+const integer = (value, name, min=0) => {
+  if (!Number.isSafeInteger(value) || value<min) throw new TypeError('Invalid '+name);
+  return value;
+};
+const shape = row => row ? Object.fromEntries(Object.entries(row).map(([k,v])=>[k.replace(/_([a-z])/g,(_,c)=>c.toUpperCase()),v])) : null;
+
+export function createJobService(db,{clock=Date.now,id=randomUUID,maxAttempts=3,leaseMs=60_000,retryMs=30_000}={}) {
+  integer(maxAttempts,'maxAttempts',1);
+  integer(leaseMs,'leaseMs',1);
+  integer(retryMs,'retryMs');
+  const sql=(s,...args)=>db.prepare(s).run(...args);
+  const one=(s,...args)=>shape(db.prepare(s).get(...args));
+  const time=()=>integer(clock(),'clock');
+  const get=id=>one('SELECT * FROM automation_jobs WHERE id=?',id);
+  const getNotification=id=>one('SELECT * FROM notifications WHERE id=?',id);
+  const transaction=fn=>inTransaction(db,fn);
+  function enqueue({kind,key,runAfter=time()}) {
+    required(kind,'kind'); required(key,'key'); integer(runAfter,'runAfter');
+    return transaction(()=>{
+      sql("INSERT INTO automation_jobs(id,kind,idempotency_key,state,run_after) VALUES(?,?,?,'queued',?) ON CONFLICT(kind,idempotency_key) DO NOTHING",id(),kind,key,runAfter);
+      return one('SELECT * FROM automation_jobs WHERE kind=? AND idempotency_key=?',kind,key);
+    });
+  }
+  function claim({kind}={}) {
+    if (kind!==undefined) required(kind,'kind');
+    return transaction(()=>{
+      const now=time();
+      sql("UPDATE automation_jobs SET state='failed',lease_until=NULL,last_error_code='LEASE_EXPIRED' WHERE state='running' AND lease_until<=? AND attempt>=?",now,maxAttempts);
+      const row=one(`SELECT * FROM automation_jobs WHERE attempt<? AND
+        ((state='queued' AND run_after<=?) OR (state='running' AND lease_until<=?))
+        AND (? IS NULL OR kind=?) ORDER BY CASE state WHEN 'running' THEN lease_until ELSE run_after END,id LIMIT 1`,maxAttempts,now,now,kind??null,kind??null);
+      if (!row) return null;
+      sql("UPDATE automation_jobs SET state='running',attempt=attempt+1,lease_until=? WHERE id=?",integer(now+leaseMs,'leaseUntil'),row.id);
+      return get(row.id);
+    });
+  }
+  function finish({id,attempt,leaseUntil},code,retryable=false) {
+    required(id,'id'); integer(attempt,'attempt',1); integer(leaseUntil,'leaseUntil',1);
+    return transaction(()=>{
+      const now=time(), retry=code!==null && retryable===true && attempt<maxAttempts;
+      const state=code===null?'succeeded':retry?'queued':'failed';
+      const result=sql(`UPDATE automation_jobs SET state=?, lease_until=NULL, last_error_code=?,
+        run_after=CASE WHEN ? THEN ? ELSE run_after END
+        WHERE id=? AND state='running' AND attempt=? AND lease_until=? AND lease_until>?`,
+        state,code,Number(retry),retry?integer(now+retryMs,'retry time'):now,id,attempt,leaseUntil,now);
+      return result.changes ? get(id) : null;
+    });
+  }
+  function cancel(id) {
+    required(id,'id');
+    return transaction(()=>sql("UPDATE automation_jobs SET state='cancelled',lease_until=NULL WHERE id=? AND state IN ('queued','running')",id).changes ? get(id):null);
+  }
+  function queueNotification({channel,bindingRef,scheduleKey}) {
+    required(channel,'channel'); required(bindingRef,'bindingRef'); required(scheduleKey,'scheduleKey');
+    return transaction(()=>{
+      sql("INSERT INTO notifications(id,channel,binding_ref,schedule_key,state) VALUES(?,?,?,?,'queued') ON CONFLICT(channel,binding_ref,schedule_key) DO NOTHING",id(),channel,bindingRef,scheduleKey);
+      return one('SELECT * FROM notifications WHERE channel=? AND binding_ref=? AND schedule_key=?',channel,bindingRef,scheduleKey);
+    });
+  }
+  function reserveNotification(id) {
+    required(id,'id');
+    return transaction(()=>{
+      const now=time();
+      // Record unknown first. A crash around delivery cannot cause a duplicate send.
+      const r=sql(`UPDATE notifications SET state='unknown',attempt=attempt+1,attempted_at=?,failure_code=NULL
+        WHERE id=? AND attempt<? AND (state='queued' OR (state='failed' AND attempted_at<=?))`,now,id,maxAttempts,now-retryMs);
+      return r.changes ? getNotification(id):null;
+    });
+  }
+  function settleNotification({id,attempt,outcome,receipt=null,code=null}) {
+    required(id,'id'); integer(attempt,'attempt',1);
+    if (!['sent','unknown','failed'].includes(outcome)) throw new TypeError('Invalid notification outcome');
+    if (outcome==='failed') required(code,'definite rejection code');
+    if (receipt!==null) required(receipt,'receipt');
+    return transaction(()=>{
+      const r=sql("UPDATE notifications SET state=?, provider_receipt=?,failure_code=? WHERE id=? AND state='unknown' AND attempt=?",outcome,receipt,outcome==='failed'?code:null,id,attempt);
+      return r.changes ? getNotification(id):null;
+    });
+  }
+  return {enqueue,claim,get,complete:lease=>finish(lease,null),fail:lease=>finish(lease,required(lease.code,'code'),lease.retryable),
+    cancel,queueNotification,reserveNotification,settleNotification,getNotification};
+}

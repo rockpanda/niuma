@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>牛马罗盘 · SQLite 试用工作台</title><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script></head>
+<body><header><div class="shell"><strong>牛马罗盘</strong><span>SQLite 试用工作台</span></div></header>
+<main class="shell"><p id="notice" role="status" aria-live="polite">正在检查会话…</p>
+<section id="login" class="panel" hidden><h1>连接本机工作台</h1><form id="signin"><label>所有者口令 <input name="key" type="password" autocomplete="current-password" required></label><button>连接</button></form></section>
+<div id="workspace" hidden>
+<section class="panel"><div class="heading"><h1>任务</h1><button id="reload" class="quiet" type="button">刷新</button></div>
+<form id="create" class="grid"><label>任务名称 <input name="title" maxlength="260" required></label><label>项目 <select name="projectId" data-catalog="projects"></select></label><label>清单 <select name="listId" data-catalog="lists"></select></label><label>截止日期 <input name="dueDate" type="date"></label><label class="wide">描述 <input name="notes" maxlength="3000"></label><button>创建任务</button></form>
+<div class="search"><label>搜索任务 <input id="query" type="search" placeholder="名称、编号、描述"></label><button class="quiet" id="clear" type="button">清除</button></div><div id="tasks"></div>
+<form id="edit" class="grid editor" hidden><div class="heading wide"><h2 id="editing">编辑任务</h2><button class="quiet" id="editCancel" type="button">取消</button></div><label>任务名称 <input name="title" maxlength="260" required></label><label>项目 <select name="projectId" data-catalog="projects"></select></label><label>清单 <select name="listId" data-catalog="lists"></select></label><label>状态 <select name="status"><option value="todo">待处理</option><option value="doing">进行中</option><option value="waiting">等反馈</option></select></label><label>截止日期 <input name="dueDate" type="date"></label><label class="wide">描述 <textarea name="notes" rows="3" maxlength="3000"></textarea></label><button>保存任务</button></form>
+<form id="progress" class="editor" hidden><label>处理结果或进展 <input name="text" required></label><div class="actions"><button id="progressSubmit">保存进展</button><button class="quiet" id="progressCancel" type="button">取消</button></div></form>
+</section>
+<section class="panel"><h2>项目与清单</h2><div class="grid"><form id="addProject"><label>新项目 <input name="name" required maxlength="60"></label><button class="quiet">添加项目</button></form><form id="addList"><label>新清单 <input name="name" required maxlength="60"></label><button class="quiet">添加清单</button></form></div></section>
+<section class="panel"><h2>报告与复盘</h2><div class="grid"><label>报告类型 <select id="kind"><option value="daily">日报</option><option value="weekly">周报</option></select></label><label>报告日期 <input id="day" type="date"></label></div><p id="period" class="muted"></p><h3>工作素材</h3><ul id="materials"></ul><form id="report"><label>报告正文 <textarea name="body" rows="8" placeholder="这里仅保存草稿，不会发送"></textarea></label><button>保存草稿</button></form><h3>复盘</h3><ul id="reviews"></ul></section>
+</div></main></body></html>

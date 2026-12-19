@@ -25,3 +25,8 @@ workspace.json
 collab.json
 settings.json
 *.command
+
+# SQLite user workspaces are never source files
+*.sqlite
+*.sqlite-*
+!preview/启动预览.command
