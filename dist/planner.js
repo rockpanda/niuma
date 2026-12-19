@@ -18,10 +18,13 @@ const presetRules=new Map([
 const savedFilterValue=id=>"saved:"+id;
 const savedRule=value=>rules().find(rule=>savedFilterValue(rule.id)===value);
 const selectedRule=value=>presetRules.get(value)??savedRule(value);
-function filterOptions(value,calendar=false) {
+function plannerFilterEntries(calendar=false) {
   const presets=[...presetRules].filter(([,rule])=>!calendar||rule.dateMode!=="none");
-  return options([["","全部任务"],...presets.map(([id,rule])=>[id,rule.name]),
-    ...rules().map(rule=>[savedFilterValue(rule.id),rule.name])],value);
+  return [["","全部任务"],...presets.map(([id,rule])=>[id,rule.name]),
+    ...rules().map(rule=>[savedFilterValue(rule.id),rule.name])];
+}
+function filterOptions(value,calendar=false) {
+  return options(plannerFilterEntries(calendar),value);
 }
 const listChoices=selected=>[["all","全部清单"],["inbox","收集箱"],...data.lists.map(l=>["list:"+l.id,l.name+(l.deletedAt?"（历史移除）":l.archivedAt?"（已归档）":"")]),
   ...(selected.startsWith("list:")&&!listFor(selected.slice(5))?[[selected,"已删除的清单"]]:[])];
@@ -142,6 +145,26 @@ function plannerTimeline() {
         '<strong>'+esc(e.t.title)+'</strong><small>'+dateText+'</small></button>';
     }).join("")+'</div></div></div>'+daySummary(day,items);
 }
+// Vue consumes data only; the existing delegated actions remain the authority.
+function calendarPlanningModel(kind) {
+  if(plannerFilter&&!selectedRule(plannerFilter)) plannerFilter="";
+  const day=plannerDay, items=plannerTasks(day), label=dateLabel(day), date=parseDate(day);
+  const common={kind,day,dayLabel:label,glyph:"calendar",tone:"planning",bounds:[calendarMin,calendarMax],
+    filter:plannerFilter,filters:plannerFilterEntries(true).map(([id,label])=>({id,label})),
+    tasks:items.map(t=>planningSmallTask(t,scheduleLabel(t)))};
+  if(kind==="month") return {...common,title:"日历月视图",summary:date.getFullYear()+" 年 "+(date.getMonth()+1)+" 月",
+    days:monthDays(day).map(current=>{
+      if(!dateInBounds(current)) return {day:"",label:"",inMonth:false,today:false,tasks:[]};
+      const tasks=plannerTasks(current);
+      return {day:current,label:dateLabel(current)+"，"+tasks.length+"项任务",inMonth:current.slice(0,7)===day.slice(0,7),
+        today:current===currentDay(),tasks:tasks.map(t=>planningSmallTask(t,scheduleLabel(t)))};
+    })};
+  const {events,laneCount}=placeIntervals(items,day);
+  return {...common,title:"日历时间轴",summary:label,laneCount,
+    allDay:items.filter(t=>!intervalOnDay(t,day)).map(t=>planningSmallTask(t,scheduleLabel(t))),
+    events:events.map(({t,start,end,point,lane})=>({task:planningSmallTask(t,scheduleLabel(t)),start,end,lane,
+      label:point?(t.startTime||t.time):clockLabel(start)+"–"+clockLabel(end)}))};
+}
 function movePlannerDay(delta) {
   if(view==="timeline") return addDays(plannerDay,delta);
   const d=parseDate(plannerDay),year=d.getFullYear(), month=d.getMonth()+delta;
@@ -164,14 +187,33 @@ function filterPanel() {
     '<span class="filter-result-count">'+rows.length+' 项任务</span></div>'+
     '<div class="task-group">'+(rows.map(taskHtml).join("")||'<p class="empty">没有符合条件的任务。</p>')+'</div>';
 }
+function filterPlanningModel() {
+  const rule=selectedRule(filterId);
+  return {kind:"filters",title:"筛选器",summary:"选择常用筛选，或保存自定义条件供日历复用。",
+    glyph:"filter",tone:"neutral",filter:rule?filterId:"",editable:Boolean(savedRule(filterId)),
+    filters:plannerFilterEntries().map(([id,label])=>({id,label})),
+    tasks:activeTasks().filter(task=>ruleMatches(task,rule)).sort(compareTasks).map(planningWeekTask)};
+}
 function editRule(r) {
   const rule=r??emptyRule;
-  modal(r?"编辑筛选器":"新建筛选器",'<form id="custom-filter-form"><div class="fields">'+
+  const title=r?"编辑筛选器":"新建筛选器",ui=globalThis.NiumaBoardUI;
+  const priorityOptions={all:"所有优先级",...Object.fromEntries(Object.entries(priorities).map(([k,v])=>[k,v[0]]))};
+  if(typeof ui?.renderWorkbenchFilterForm==="function"&&typeof ui?.unmountWorkbenchFilterForm==="function") {
+    modal(title,'<div data-vue-filter-form style="display:contents"></div>');
+    const target=dialog.querySelector("[data-vue-filter-form]");
+    ui.renderWorkbenchFilterForm(target,{rule,editing:Boolean(r),selects:[
+      {name:"list",label:"所属清单",options:listChoices(rule.list)},
+      {name:"state",label:"状态",options:Object.entries(stateRules)},
+      {name:"priority",label:"优先级",options:Object.entries(priorityOptions)},
+      {name:"dateMode",label:"日期范围",options:Object.entries(dateRules)}
+    ]});
+    dialog.addEventListener("close",()=>ui.unmountWorkbenchFilterForm(target),{once:true});
+  } else modal(title,'<form id="custom-filter-form"><div class="fields">'+
     field("筛选器名称",'<input name="name" required maxlength="40"'+attr("value",rule.name)+'>',true)+
     field("关键词",'<input name="query" maxlength="100"'+attr("value",rule.query)+'>')+
     field("标签（精确匹配）",'<input name="tag" maxlength="100"'+attr("value",rule.tag)+'>')+
     field("所属清单",'<select name="list">'+options(listChoices(rule.list),rule.list)+'</select>')+
-    selectField("状态","state",stateRules,rule.state)+selectField("优先级","priority",{all:"所有优先级",...Object.fromEntries(Object.entries(priorities).map(([k,v])=>[k,v[0]]))},rule.priority)+
+    selectField("状态","state",stateRules,rule.state)+selectField("优先级","priority",priorityOptions,rule.priority)+
     selectField("日期范围","dateMode",dateRules,rule.dateMode)+
     '<div class="fields full" id="custom-filter-dates"'+(rule.dateMode==="range"?"":" hidden")+'>'+
     field("区间起始日",'<input type="date" name="from" min="1900-01-01" max="9999-12-31"'+attr("value",rule.from??"")+'>')+

@@ -713,6 +713,57 @@ function matrix() {
           '<p class="matrix-empty">暂无任务</p>')+'</section>';
     }).join("")+'</div>';
 }
+function planningSmallTask(t,scheduleLabel="") {
+  return {id:t.id,title:t.title,list:listName(t.list),tone:listColor(t.list),dueLabel:t.date?shortDate(t.date):"",
+    scheduleLabel,done:t.done};
+}
+function planningWeekTask(t) {
+  const [priorityLabel,priorityColor]=priorities[t.priority];
+  const displayDay=day=>{
+    if(day===today) return "今天";
+    const [year,month,date]=day.split("-");
+    return (year===today.slice(0,4)?"":year+"年")+Number(month)+"月"+Number(date)+"日";
+  };
+  const stamp=(day,hour,label)=>({datetime:day+(hour?"T"+hour:""),label});
+  const moment=(day,hour)=>displayDay(day)+(hour?" "+hour:"");
+  const date=t.date||t.startDate,hour=t.date?t.time:t.startTime;
+  const range=t.startDate&&t.date&&(t.startDate!==t.date||t.startTime&&t.time);
+  const schedule=range?[stamp(t.startDate,t.startTime,moment(t.startDate,t.startTime)),
+    stamp(t.date,t.time,t.startDate===t.date?t.time:moment(t.date,t.time))]:date?[stamp(date,hour,moment(date,hour))]:[];
+  const steps=t.steps??[];
+  return {...planningSmallTask(t),priorityLabel:t.priority==="none"?"":priorityLabel,priorityColor,schedule,
+    schedulePrefix:range?"日程":t.date?"截止":"开始",late:Boolean(!t.done&&t.date<today),
+    repeated:t.repeat&&t.repeat!=="none"?repeatOptions[t.repeat]:"",
+    reminded:planner?.hasReminders(t)??Boolean(t.reminder&&t.reminder!=="none"),
+    statusLabel:!t.done&&stage(t)!=="todo"?stages[stage(t)]:"",
+    checklistLabel:steps.length?steps.filter(s=>s.done).length+"/"+steps.length:"",
+    attachmentCount:t.attachments?.length??0,tags:t.tags.split(/[，,]/).map(s=>s.trim()).filter(Boolean)};
+}
+function weekPlanningModel() {
+  const today=currentDay(),day=weekDay||today,first=weekStart(day),last=addDays(first,6);
+  const tasks=activeTasks().filter(t=>(t.date||t.startDate)>=first&&(t.startDate||t.date)<=last);
+  const items=tasks.filter(t=>taskOnDay(t,day)).sort(compareTasks);
+  const monthAndDay=value=>Number(value.slice(5,7))+" 月 "+Number(value.slice(8,10))+" 日";
+  const summary=first.slice(0,4)+" 年 "+monthAndDay(first)+" 至 "+
+    (first.slice(0,4)===last.slice(0,4)?"":last.slice(0,4)+" 年 ")+monthAndDay(last);
+  const days=Array.from({length:7},(_,index)=>{
+    const day=addDays(first,index), count=tasks.filter(task=>taskOnDay(task,day)).length;
+    return {day,count,weekday:"周"+"一二三四五六日"[index],today:day===today,
+      label:dateLabel(day)+(day===today?"，今天":"")+"，"+count+" 项任务"};
+  });
+  return {kind:"week",title:"周计划",summary,glyph:"calendar",tone:"planning",day,dayLabel:dateLabel(day),today:day===today,days,
+    tasks:items.map(planningWeekTask),done:items.filter(t=>t.done).length};
+}
+function quadrantPlanningModel() {
+  const tasks=activeTasks().filter(t=>!t.done).sort(compareTasks), day=currentDay();
+  const groups=[
+    [true,true,"立即处理","red","bolt"],[false,true,"安排执行","blue","calendar"],
+    [true,false,"尽快协调","amber","chat"],[false,false,"有空再做","green","clock"]
+  ].map(([urgent,important,label,color,glyph],index)=>({id:"matrix-quadrant-"+(index+1),label,color,glyph,
+    detail:(important?"重要":"不重要")+" · "+(urgent?"紧急":"不紧急"),
+    tasks:tasks.filter(t=>Boolean(t.date&&t.date<=day)===urgent&&(t.priority==="high")===important).map(t=>planningSmallTask(t))}));
+  return {kind:"matrix",title:"四象限",summary:"高优先级为重要，今天到期或逾期为紧急。",glyph:"grid",tone:"project",groups};
+}
 function organizerTemplateInfo(t) {
   const info=[
     t.list&&activeLists().some(list=>list.id===t.list)&&listName(t.list),
@@ -1141,7 +1192,7 @@ async function copyReview(f) {
 }
 toolsNav.push(["notes","灵感与资料库","spark"],["review","每日复盘","note"]);
 const panels={lists:listManagement,projects,board,week,matrix,templates:templatePanel,notes:libraryPanel,review:reviewPanel};
-let mountedBoardGrid;
+let mountedBoardGrid, mountedPlanningPanel;
 function renderPanel() {
   endBoardDrag();
   const node=$("advanced-panel");
@@ -1152,6 +1203,10 @@ function renderPanel() {
   if(mountedCatalog) {
     mountedCatalog.ui.unmountCatalog(mountedCatalog.target);
     mountedCatalog=undefined;
+  }
+  if(mountedPlanningPanel) {
+    mountedPlanningPanel.ui.unmountWorkbenchPlanning(mountedPlanningPanel.target);
+    mountedPlanningPanel=undefined;
   }
   node.hidden=!isTool();
   if(node.hidden) {node.innerHTML="";return false;}
@@ -1164,6 +1219,16 @@ function renderPanel() {
   const useCatalog=hasCatalogUI(ui);
   const useGrid=view==="board"&&typeof ui?.renderBoardGrid==="function"&&typeof ui?.unmountBoardGrid==="function";
   const lanes=view==="board"?boardLanes():undefined;
+  const usePlanning=!project&&typeof ui?.renderWorkbenchPlanning==="function"&&typeof ui?.unmountWorkbenchPlanning==="function";
+  const planningModel=usePlanning&&(view==="week"?weekPlanningModel():view==="matrix"?quadrantPlanningModel():
+    view==="filters"&&typeof filterPlanningModel==="function"?filterPlanningModel():
+    (view==="month"||view==="timeline")&&typeof calendarPlanningModel==="function"?calendarPlanningModel(view):null);
+  if(planningModel) {
+    node.replaceChildren();
+    ui.renderWorkbenchPlanning(node,planningModel);
+    mountedPlanningPanel={ui,target:node};
+    return true;
+  }
   const catalog=useCatalog?(project?projectOverview(project,true):view==="projects"?catalogOverview():
     view==="lists"?{model:catalogListsModel()}:lanes?{model:catalogBoardModel(lanes)}:undefined):undefined;
   node.innerHTML=lanes?board(lanes,useGrid,Boolean(catalog)):catalog?catalogHost:project?projectOverview(project):panels[view]();
