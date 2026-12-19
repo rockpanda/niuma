@@ -128,7 +128,7 @@ export function createReportService(db,{clock=Date.now,id=randomUUID}={}) {
         AND ($from IS NULL OR r.occurred_on >= $from) AND ($to IS NULL OR r.occurred_on <= $to)
       ORDER BY r.occurred_on DESC,r.id`).all({kind:kind??null,project:projectId??null,from:from??null,to:to??null}).map(asReview);
   }
-  function saveReview({id:reviewId,kind,projectId=null,occurredOn,body}={}) {
+  function saveReview({id:reviewId,kind,projectId=null,occurredOn,body,expectedBody}={}) {
     reviewKind(kind); stamp(occurredOn);
     if(projectId!==null) key(projectId,'项目编号');
     if(kind==='project'&&!projectId) fail(400,'项目复盘必须关联项目');
@@ -136,13 +136,18 @@ export function createReportService(db,{clock=Date.now,id=randomUUID}={}) {
     return inTransaction(db,()=>{
       if(projectId!==null&&!db.prepare('SELECT 1 FROM projects WHERE id=?').get(projectId)) fail(400,'关联项目不存在');
       if(reviewId===undefined) {
+        if(expectedBody!==undefined&&(expectedBody!==null||db.prepare(
+          'SELECT 1 FROM reviews WHERE kind=? AND project_id IS ? AND occurred_on=?'
+        ).get(kind,projectId,occurredOn))) fail(409,'该日期的复盘已保存，请重新加载');
         reviewId=id();
         db.prepare('INSERT INTO reviews(id,kind,project_id,occurred_on,body_json) VALUES(?,?,?,?,?)').run(reviewId,kind,projectId,occurredOn,str);
       } else {
         key(reviewId,'复盘编号');
-        const existing=db.prepare('SELECT kind FROM reviews WHERE id=?').get(reviewId);
+        const existing=db.prepare('SELECT kind,project_id,occurred_on,body_json FROM reviews WHERE id=?').get(reviewId);
         if(!existing) fail(404,'复盘不存在');
         if(existing.kind!==kind) fail(409,'不能改变已保存的复盘类型');
+        if(expectedBody!==undefined&&(existing.project_id!==projectId||existing.occurred_on!==occurredOn||
+          existing.body_json!==json(expectedBody))) fail(409,'复盘已在其他页面修改，请重新加载');
         db.prepare('UPDATE reviews SET project_id=?,occurred_on=?,body_json=? WHERE id=?').run(projectId,occurredOn,str,reviewId);
       }
       return asReview(db.prepare('SELECT r.*,p.name AS project_name FROM reviews r LEFT JOIN projects p ON p.id=r.project_id WHERE r.id=?').get(reviewId));

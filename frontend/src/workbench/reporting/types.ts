@@ -10,6 +10,7 @@ export interface ReportModel {
   kind: 'day'|'week'; day: string; start: string; end: string; min: string; isCurrent: boolean
   hearingNotice: string; updateNotice: string; writing: boolean; text: string; bodyNotice: string
   hasText: boolean; generationLabel: string; generating: boolean; canUndo: boolean; updating: boolean
+  sqlite?:boolean; bodyReadOnly?:boolean; saveStatus?:string; integrationNote?:string
   canSaveSupplement: boolean; included: number; tasks: number; done: number; excluded: number
   categories: ReportCategory[]; group: ReportGroup|null
 }
@@ -26,10 +27,11 @@ export interface ReviewHistoryModel {
 export interface DailyReviewModel {
   day: string; current: boolean; writing: boolean; saved: boolean; snapshot: boolean; recordCount: number
   query: string; kind: string; sort: string; values: ReviewFields
+  status?:string; saveDisabled?:boolean
   completed: {id: string; title: string; available: boolean}[]
 }
 export interface ProjectReviewModel {
-  existingToday: boolean; history: ReviewHistoryModel
+  existingToday: boolean; history: ReviewHistoryModel; disabled?:boolean; status?:string
 }
 export interface ProjectReviewEditorModel {
   name: string; metric: string; day: string; existing: boolean; editable: boolean; values: ReviewFields

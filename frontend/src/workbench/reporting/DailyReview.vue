@@ -15,7 +15,7 @@ defineProps<{model:DailyReviewModel}>()
       <div class="review-editor-header"><div class="review-editor-date">
         <label class="tool-control">复盘日期 <input type="date" id="review-date" required min="1900-01-01" max="9999-12-31" :value="model.day"></label>
         <button v-if="!model.current" type="button" class="secondary" id="review-current">回到今天</button>
-      </div><small class="review-save-state" role="status">{{ model.saved?'已保存':'未保存' }}</small></div>
+      </div><small class="review-save-state" role="status">{{ model.status||(model.saved?'已保存':'未保存') }}</small></div>
       <div class="review-editor-context" :title="model.snapshot?'统计为保存时快照':undefined">
         <h3 class="review-completed-title"><ReportingIcon name="checkcircle"/>已完成任务 <strong>{{ model.completed.length }}</strong></h3>
         <ul v-if="model.completed.length" class="review-task-list">
@@ -29,7 +29,7 @@ defineProps<{model:DailyReviewModel}>()
       </div>
       <form class="review-form review-composer" id="review-form">
         <div class="review-compose-grid"><ReviewFieldSet :values="model.values"/></div>
-        <div class="tool-controls review-composer-actions"><button class="primary"><ReportingIcon name="check"/>保存复盘</button><button class="secondary" type="button" id="copy-review"><ReportingIcon name="copy"/>复制复盘</button></div>
+        <div class="tool-controls review-composer-actions"><button class="primary" :disabled="model.saveDisabled"><ReportingIcon name="check"/>保存复盘</button><button class="secondary" type="button" id="copy-review"><ReportingIcon name="copy"/>复制复盘</button></div>
       </form>
     </section>
     <section class="tool-tile review-history review-archive-card" id="review-view-history" aria-label="复盘记录" :hidden="model.writing">

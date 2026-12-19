@@ -27,6 +27,83 @@ let weeklyUpdating=false, weeklyUpdateNotice="";
 let reportBodyJob=null, reportBodyNotice=null;
 let projectAiBusy=false, projectAiNotice="";
 
+// The preview uses server revisions. Never write its contents into the legacy localStorage workspace.
+const sqliteReporting=()=>typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite();
+const sqliteReportDrafts=new Map();
+let sqliteReportSequence=0;
+function sqliteReportEntry(type=reportState.type,day=reportState.day) {
+  const id=reportKey(type,day);
+  if(!sqliteReportDrafts.has(id)) sqliteReportDrafts.set(id,{id,type,day,text:"",stored:"",revision:0,loaded:false,error:"",saving:false,timer:0,materials:null,reviews:[]});
+  return sqliteReportDrafts.get(id);
+}
+const sqliteReportActive=entry=>view==="reports"&&entry.id===reportKey(reportState.type,reportState.day);
+function sqliteReportStatus(entry) {
+  return entry.error||(entry.saving?"正在保存…":!entry.loaded?"正在读取 SQLite 草稿…":
+    entry.text!==entry.stored?"等待保存…":entry.revision?"已保存到 SQLite":"待填写");
+}
+async function saveSqliteReport(entry) {
+  entry.timer=0;
+  if(!entry.loaded||entry.saving||entry.conflict||entry.text===entry.stored) return;
+  entry.saving=true;entry.error="";
+  const text=entry.text,expectedRevision=entry.revision;
+  if(sqliteReportActive(entry)) refreshReportWriting();
+  try {
+    const {report}=await workbenchSqliteRequest("/api/reports/save",{kind:entry.type,day:entry.day,body:text,expectedRevision});
+    entry.revision=report.revision;entry.stored=report.body;
+  } catch(error) {
+    entry.conflict=error.status===409||/已修改/.test(error.message);
+    entry.error=entry.conflict?"报告已在其他页面修改。当前文字已保留，请先复制再重新打开，未覆盖服务器。":error.message||"SQLite 草稿保存失败，当前文字已保留";
+  } finally {
+    entry.saving=false;
+    if(!entry.error&&entry.text!==entry.stored) scheduleSqliteReport(entry);
+    if(sqliteReportActive(entry)) refreshReportWriting();
+  }
+}
+function scheduleSqliteReport(entry) {
+  if(entry.timer) clearTimeout(entry.timer);
+  entry.timer=setTimeout(()=>void saveSqliteReport(entry),420);
+}
+async function loadSqliteReport({materialsOnly=false}={}) {
+  const {type,day}=reportState, entry=sqliteReportEntry(type,day), ticket=++sqliteReportSequence;
+  if(!entry.conflict) entry.error="";
+  try {
+    const query=new URLSearchParams({kind:type,day});
+    const {report,reviews}=await workbenchSqliteRequest("/api/workspace?"+query);
+    if(ticket!==sqliteReportSequence||!sqliteReportActive(entry)) return;
+    entry.materials=report.materials;
+    entry.reviews=reviews.filter(row=>row.kind==="daily").map(row=>({day:row.occurredOn,...row.body}));
+    if(!materialsOnly&&!entry.saving&&!entry.timer&&entry.text===entry.stored&&!entry.conflict) {
+      entry.revision=report.draft?.revision??0;
+      entry.stored=entry.text=report.draft?.body??"";
+      reportState.text=entry.text;
+    }
+    entry.loaded=true;
+    if(materialsOnly) weeklyUpdateNotice="汇总已更新 · "+entry.materials.items.length+" 条任务素材 · 正文未改动";
+  } catch(error) {
+    if(ticket===sqliteReportSequence) entry.error=error.message||"无法读取 SQLite 报告";
+  } finally {
+    if(ticket===sqliteReportSequence&&sqliteReportActive(entry)) {
+      const focused=document.activeElement?.id;
+      if(focused==="report-text"&&entry.loaded&&!$("report-text").readOnly&&$("report-text").value===entry.text) refreshReportWriting();
+      else {renderPanel();if(focused?.startsWith("report-")) $(focused)?.focus();}
+    }
+  }
+}
+function sqliteReportRows(state) {
+  const entry=sqliteReportEntry(state.type,state.day);
+  const statuses={todo:"待处理",doing:"进行中",waiting:"等反馈",done:"已完成",closed:"已关闭"};
+  const rows=(entry.materials?.items??[]).map(item=>({
+    id:item.itemKey,taskId:item.taskId,text:item.title,original:item.title,status:statuses[item.status]??"",
+    category:classifyReportLine(item.title+" "+item.notes),project:item.projectName??"",date:item.occurredOn,dateLabel:"依据日期",
+    source:item.sources?.some(source=>source.kind==="hearing")?"听记任务":"任务",dueDate:item.dueDate
+  }));
+  for(const review of entry.reviews) for(const [field,category] of [["wins",""],["issues","issues"],["next","next"]]) {
+    for(const text of reportLines(review[field])) rows.push({id:JSON.stringify(["review",review.day,field,text]),text,original:text,
+      category:category||classifyReportLine(text),date:review.day,source:"复盘"});
+  }
+  return rows;
+}
+
 const reportInRange = (day,start,end)=>Boolean(day&&day>=start&&day<=end);
 const reportCategory = id=>reportDimensions.some(([key])=>key===id);
 const reportCategoryLabel = (id,type)=>id==="next"&&type==="week"?"下周计划":reportDimensions.find(([key])=>key===id)?.[1];
@@ -40,6 +117,11 @@ function reportKey(type,day) {
   return type+"-"+reportPeriod(type,day).start;
 }
 function reportDraftFor(type,day,workspace=data) {
+  if(sqliteReporting()) {
+    const entry=sqliteReportEntry(type,day);
+    return {type,day,phase:entry.phase??"write",text:entry.text,generatedBody:"",generatedAt:0,reviewed:"",
+      edits:{},extras:[],reviewedExtras:[],bodyMaterials:null,previousBody:null};
+  }
   const draft=workspace.reportDrafts?.[reportKey(type,day)];
   const storedText=typeof draft?.text==="string"?draft.text:"";
   const generatedBody=typeof draft?.generatedBody==="string"?draft.generatedBody:"";
@@ -58,7 +140,7 @@ function reportDraftFor(type,day,workspace=data) {
     previousBody:draft?.previousBody&&typeof draft.previousBody.text==="string"&&typeof draft.previousBody.appliedText==="string"?draft.previousBody:null};
 }
 function restoreReportDraft(useCurrent=false) {
-  const selection=data.reportSelection;
+  const selection=sqliteReporting()?(reportState.type?{type:reportState.type,day:reportState.day}:null):data.reportSelection;
   const type=selection?.type==="week"?"week":"day";
   const day=!useCurrent&&reportDayValid(selection?.day)?selection.day:currentDay();
   if(useCurrent&&reportState.type&&reportKey(type,day)!==reportKey(reportState.type,reportState.day)) weeklyUpdateNotice="";
@@ -69,6 +151,15 @@ function restoreReportDraft(useCurrent=false) {
   reportAi.status="";
 }
 function storeReportDraft() {
+  if(sqliteReporting()) {
+    const entry=sqliteReportEntry();
+    entry.phase=reportState.phase;
+    if(!entry.loaded) return false;
+    const changed=entry.text!==reportState.text;
+    entry.text=reportState.text;
+    if(changed&&!entry.conflict) {entry.error="";scheduleSqliteReport(entry);}
+    return !entry.error;
+  }
   const {type,day,phase,text,reviewed,edits,extras,reviewedExtras,generatedBody,generatedAt,bodyMaterials,previousBody}=reportState;
   data.reportSelection={type,day};
   const oldDrafts=data.reportDrafts;
@@ -157,6 +248,7 @@ const reportIdentity = text=>text.normalize("NFKC").replace(/^\s*【跟进引导
 const validReportExtra = row=>row&&typeof row.id==="string"&&typeof row.text==="string"&&row.text.trim()&&reportCategory(row.category);
 
 function reportRows(state=reportState,workspace=data) {
+  if(sqliteReporting()) return sqliteReportRows(state);
   const period=reportPeriod(state.type,state.day);
   const {start,end}=period;
   const now=state.asOf??currentDay();
@@ -507,6 +599,11 @@ async function updateReportData() {
   weeklyUpdating=true;
   weeklyUpdateNotice="";
   renderPanel();
+  if(sqliteReporting()) {
+    try { await loadSqliteReport({materialsOnly:true}); }
+    finally {weeklyUpdating=false;if(view==="reports"){renderPanel();$("weekly-update")?.focus();}}
+    return;
+  }
   try {
     await syncReportHearingTasks();
     if(view!=="reports"||selected!==reportKey(reportState.type,reportState.day)) return;
@@ -627,10 +724,13 @@ function reportWorkspaceModel() {
     rows:current.rows.slice(first,first+reportPageSize).map(reportItemModel)}:null;
   const tasks=included.flatMap(row=>[row,...row.merged]).filter(row=>row.taskId);
   const hasText=Boolean(reportState.text.trim());
+  const entry=sqliteReporting()?sqliteReportEntry(type,day):null;
   return {kind:type,day,start,end,min:calendarMin,isCurrent:reportKey(type,day)===reportKey(type,currentDay()),
     hearingNotice:reportHearingSyncNotice,updateNotice:weeklyUpdateNotice,writing:reportState.phase==="write",text:reportState.text,
     bodyNotice:reportBodyNoticeText(review),hasText,generating:Boolean(reportBodyJob),
     generationLabel:reportBodyJob?.id===reportBodyKey()?"正在更新…":hasText?"更新正文":"生成"+reportNames[type],
+    sqlite:Boolean(entry),bodyReadOnly:entry?!entry.loaded:false,saveStatus:entry?sqliteReportStatus(entry):"",
+    integrationNote:entry?(entry.error||"SQLite 联调：正文自动保存，素材只读；未接入 AI 生成和微信发送。"):"",
     canUndo:reportCanUndo(),updating:weeklyUpdating,canSaveSupplement:type==="day"&&Boolean(reportState.extras.length),
     included:included.length,tasks:tasks.length,done:tasks.filter(row=>row.status==="已完成").length,excluded:omitted.length,categories,group};
 }
@@ -678,6 +778,7 @@ function syncReportHearingTasks() {
   return reportHearingSync;
 }
 function openReportWorkspace() {
+  if(sqliteReporting()) return void loadSqliteReport();
   if(!weeklyUpdating) void syncReportHearingTasks();
   if(reportState.phase==="write") void loadGeneratedReportDraft();
 }
@@ -686,7 +787,7 @@ function setReportPhase(phase) {
   storeReportDraft();
   renderPanel();
   $(phase==="write"?"report-text":"report-review-step")?.focus();
-  if(phase==="write") void loadGeneratedReportDraft();
+  if(phase==="write"&&!sqliteReporting()) void loadGeneratedReportDraft();
 }
 function confirmReport(review,keepText=false) {
   reportState.reviewed=review.body;
@@ -811,6 +912,13 @@ function checkReportAi() {
 }
 function refreshReportWriting(saved=true) {
   if(view!=="reports"||reportState.phase!=="write") return;
+  if(sqliteReporting()) {
+    const entry=sqliteReportEntry(), status=$("weekly-save-status");
+    if(status) status.textContent=sqliteReportStatus(entry);
+    const copy=$("copy-report");
+    if(copy) copy.hidden=!reportState.text.trim();
+    return;
+  }
   const hasText=Boolean(reportState.text.trim());
   const generate=$("report-week-generate"),status=$("weekly-save-status");
   if(!generate||!status) return;
@@ -1228,6 +1336,11 @@ function selectReportPeriod(type,day,focus) {
   openReportWorkspace();
 }
 document.addEventListener("change",event=>{
+  if(sqliteReporting()&&view==="reports"&&event.target.id==="report-text") {
+    const entry=sqliteReportEntry();
+    if(entry.timer) clearTimeout(entry.timer);
+    void saveSqliteReport(entry);
+  }
   if(view==="reports"&&event.target.id==="report-day") selectReportPeriod(reportState.type,event.target.value,"report-day");
 });
 document.addEventListener("input",event=>{
@@ -1242,6 +1355,8 @@ document.addEventListener("click",async event=>{
   const button=event.target.closest("button");
   if(button?.id==="weekly-update") return updateReportData();
   if(view!=="reports"||!button) return;
+  if(sqliteReporting()&&(button.dataset.reportEdit||button.dataset.reportAi||
+    ["report-body-undo","report-week-generate","report-week-send","report-add","report-confirm","report-ai-connect","report-ai-recheck","report-ai-review"].includes(button.id))) return;
   if(button.dataset.reportType&&button.dataset.reportType!==reportState.type) return selectReportPeriod(button.dataset.reportType,currentDay(),button.id);
   if(button.id==="report-period-current") return selectReportPeriod(reportState.type,currentDay(),"report-day");
   if(button.id==="report-review-step") setReportPhase("review");

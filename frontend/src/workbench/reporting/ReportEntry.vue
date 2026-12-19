@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { ReportItem } from './types'
 import ReportingIcon from './ReportingIcon.vue'
-defineProps<{row: ReportItem}>()
+defineProps<{row: ReportItem; readOnly?:boolean}>()
 </script>
 <template>
   <li class="report-entry">
@@ -14,7 +14,7 @@ defineProps<{row: ReportItem}>()
       <span v-if="row.status" class="report-status-pill" :data-tone="row.tone">{{ row.status }}</span><span v-else class="report-row-spacer"/>
       <span v-if="row.date" class="report-entry-date"><span v-if="row.dateLabel">{{ row.dateLabel }}</span><time :datetime="row.date">{{ row.date.replaceAll('-','/') }}</time></span>
     </div>
-    <button type="button" class="report-edit-button" :data-report-edit="row.id" :aria-label="'校对 '+row.title"><ReportingIcon name="edit"/>校对</button>
-    <details v-if="row.merged.length" class="report-merged"><summary>合并条目 {{ row.merged.length }}</summary><ul><ReportEntry v-for="entry in row.merged" :key="entry.id" :row="entry"/></ul></details>
+    <button type="button" class="report-edit-button" :data-report-edit="row.id" :disabled="readOnly" :aria-label="'校对 '+row.title"><ReportingIcon name="edit"/>校对</button>
+    <details v-if="row.merged.length" class="report-merged"><summary>合并条目 {{ row.merged.length }}</summary><ul><ReportEntry v-for="entry in row.merged" :key="entry.id" :row="entry" :read-only="readOnly"/></ul></details>
   </li>
 </template>

@@ -1152,6 +1152,108 @@ function reviewHistoryMarkup(records,sort="recent",compactProject=false) {
         '>打开当日复盘</button>')+'</div></details>';
   }).join("")||'<p class="tool-empty">暂无符合条件的复盘。</p>';
 }
+// SQLite preview reviews stay out of the original localStorage data.
+const sqliteReviewMode=()=>typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite();
+const sqliteReviewDates=new Map(),sqliteProjectReviewPages=new Map(),sqliteReviewRows=new Map();
+const sqliteReviewLoads=new Set();
+let sqliteReviewHistorySequence=0,sqliteReviewHistoryTimer=0,sqliteReviewSaving=false;
+const sqliteReviewFromApi=row=>({
+  ...reviewFieldModel(row.body??{}),
+  id:row.id,projectId:row.projectId,projectName:row.projectName,day:row.occurredOn,
+  snapshot:row.body?.snapshot,sqliteBody:row.body
+});
+const sqliteReviewRowsFromApi=result=>result.items.map(row=>{
+  const record=sqliteReviewFromApi(row);
+  sqliteReviewRows.set(record.id,record);
+  return record;
+});
+function requestSqliteReviews(filters) {
+  return workbenchSqliteRequest("/api/reviews?"+new URLSearchParams(filters));
+}
+function sqliteReviewPageModel(result,projectId="") {
+  const local=reviewHistoryModel(sqliteReviewRowsFromApi(result),1,"recent",projectId);
+  return {...local,total:result.total,page:result.page,pages:result.pages,
+    first:(result.page-1)*reviewPageSize+1,last:Math.min(result.page*reviewPageSize,result.total)};
+}
+function loadSqliteReviewDay(day) {
+  if(sqliteReviewDates.has(day)||sqliteReviewLoads.has(day)) return;
+  sqliteReviewLoads.add(day);
+  void requestSqliteReviews({kind:"daily",from:day,to:day}).then(result=>{
+    const [record]=sqliteReviewRowsFromApi(result);
+    sqliteReviewDates.set(day,{record});
+  }).catch(error=>sqliteReviewDates.set(day,{error:error.message||"复盘读取失败"})).finally(()=>{
+    sqliteReviewLoads.delete(day);
+    if(view==="review"&&reviewPane==="write"&&reviewDate===day) {
+      const active=document.activeElement,field=active?.form?.id==="review-form"?active.name:"";
+      renderPanel();
+      if(field) $("review-form")?.elements[field]?.focus();
+    }
+  });
+}
+function loadSqliteProjectReview(projectId,page) {
+  const cacheKey=projectId+":"+page;
+  if(sqliteProjectReviewPages.has(cacheKey)||sqliteReviewLoads.has(cacheKey)) return;
+  sqliteReviewLoads.add(cacheKey);
+  // Fetch today's saved row separately so editor revision is correct even on an older history page.
+  const day=currentDay();
+  void Promise.all([
+    requestSqliteReviews({kind:"project",projectId,page:String(page)}),
+    requestSqliteReviews({kind:"project",projectId,from:day,to:day})
+  ]).then(([results,today])=>{
+    const [record]=sqliteReviewRowsFromApi(today);
+    const current=sqliteReviewPageModel(results,projectId);
+    sqliteProjectReviewPages.set(cacheKey,{history:current,existingToday:Boolean(record),today:record});
+  }).catch(error=>sqliteProjectReviewPages.set(cacheKey,{error:error.message||"项目复盘读取失败"})).finally(()=>{
+    sqliteReviewLoads.delete(cacheKey);
+    if(currentProject()?.id===projectId&&(projectReviewPages.get(projectId)??1)===page) renderPanel();
+  });
+}
+function resetSqliteProjectReviews(projectId) {
+  for(const key of sqliteProjectReviewPages.keys()) if(key.startsWith(projectId+":")) sqliteProjectReviewPages.delete(key);
+}
+function renderSqliteReviewHistory(host) {
+  if(reviewPane!=="history") return;
+  const ticket=++sqliteReviewHistorySequence,query=reviewQuery.trim(),kind=reviewType,sort=reviewSort,page=reviewPage;
+  clearTimeout(sqliteReviewHistoryTimer);
+  const request=new URLSearchParams({page:String(page),sort,q:query.slice(0,200)});
+  if(kind!=="all") request.set("kind",kind);
+  sqliteReviewHistoryTimer=setTimeout(async()=>{
+    try {
+      const result=await requestSqliteReviews(request);
+      if(ticket!==sqliteReviewHistorySequence||!host.isConnected||reviewPane!=="history") return;
+      const model=sqliteReviewPageModel(result);
+      // Preserve server's requested ordering; use row identities to restore it after shaping.
+      const positions=new Map(result.items.map((row,index)=>[row.id,index]));
+      model.rows.sort((a,b)=>positions.get(a.id)-positions.get(b.id));
+      reviewPage=model.page;$("review-history-count").textContent=model.total+" 条";
+      const ui=supportsReporting("renderReviewHistoryList");
+      ui?.renderReviewHistoryList(host,model);
+    } catch(error) {
+      if(ticket===sqliteReviewHistorySequence&&host.isConnected) $("review-history-count").textContent=error.message||"复盘读取失败";
+    }
+  },160);
+}
+async function saveSqliteReview({original,kind,projectId=null,day,values,snapshot},form) {
+  if(sqliteReviewSaving) return null;
+  sqliteReviewSaving=true;
+  const enabled=[...form.elements].filter(control=>"disabled" in control&&!control.disabled);
+  for(const control of enabled) control.disabled=true;
+  try {
+    const {review}=await workbenchSqliteRequest("/api/reviews/save",{
+      ...(original?{id:original.id}:{}),kind,projectId,occurredOn:day,
+      expectedBody:original?.sqliteBody??null,body:{...values,...(snapshot?{snapshot}:{})}
+    });
+    const record=sqliteReviewFromApi(review);
+    sqliteReviewRows.set(record.id,record);
+    return record;
+  } catch(error) {
+    toast((error.message||"复盘保存失败")+"。当前编辑未覆盖服务器。");
+    return null;
+  } finally {
+    sqliteReviewSaving=false;
+    for(const control of enabled) if(control.isConnected) control.disabled=false;
+  }
+}
 function reviewHistoryModel(records,requested,sort="recent",projectId="") {
   const ordered=[...records].sort((a,b)=>(sort==="oldest"?a.day.localeCompare(b.day):b.day.localeCompare(a.day))||
     (b.updated??0)-(a.updated??0));
@@ -1169,14 +1271,26 @@ function reviewHistoryModel(records,requested,sort="recent",projectId="") {
 }
 const reviewFieldModel=review=>Object.fromEntries(reviewFields.map(([key])=>[key,review[key]??""]));
 function dailyReviewModel() {
-  const day=reviewDate,saved=data.reviews.find(row=>row.day===day);
+  const day=reviewDate,entry=sqliteReviewMode()?sqliteReviewDates.get(day):null;
+  if(sqliteReviewMode()) loadSqliteReviewDay(day);
+  const saved=sqliteReviewMode()?entry?.record:data.reviews.find(row=>row.day===day);
   const {completed}=saved?.snapshot??dailySnapshot(day);
   return {day,current:day===currentDay(),writing:reviewPane==="write",saved:Boolean(saved),snapshot:Boolean(saved?.snapshot),
-    recordCount:data.reviews.length+data.projectReviews.length,query:reviewQuery,kind:reviewType,sort:reviewSort,
+    recordCount:sqliteReviewMode()?0:data.reviews.length+data.projectReviews.length,query:reviewQuery,kind:reviewType,sort:reviewSort,
+    status:sqliteReviewMode()?(entry?.error||(!entry?"正在读取 SQLite 复盘…":saved?"已保存到 SQLite":"未保存")):"",
+    saveDisabled:sqliteReviewMode()&&(!entry||Boolean(entry.error)),
     values:reviewFieldModel(reviewDrafts.get(day)??saved??{}),
     completed:completed.map(item=>({...item,available:data.tasks.some(task=>task.id===item.id&&!listFor(task.list)?.deletedAt)}))};
 }
 function projectReviewModel(project) {
+  if(sqliteReviewMode()) {
+    const page=projectReviewPages.get(project.id)??1,key=project.id+":"+page;
+    loadSqliteProjectReview(project.id,page);
+    const loaded=sqliteProjectReviewPages.get(key);
+    if(loaded?.history) return loaded;
+    return {history:reviewHistoryModel([],page,"recent",project.id),existingToday:false,disabled:true,
+      status:loaded?.error||"正在读取 SQLite 项目复盘…"};
+  }
   const records=data.projectReviews.filter(record=>record.projectId===project.id);
   const history=reviewHistoryModel(records,projectReviewPages.get(project.id)??1,"recent",project.id);
   projectReviewPages.set(project.id,history.page);
@@ -1198,6 +1312,7 @@ function reviewHistoryPage(records,requested,sort="recent",projectId="") {
 function renderReviewHistory() {
   const host=$("review-history-results");
   if(!host) return;
+  if(sqliteReviewMode()) return renderSqliteReviewHistory(host);
   const query=reviewQuery.trim().toLocaleLowerCase();
   const records=[...data.reviews,...data.projectReviews].filter(record=>
     (reviewType==="all"||reviewType===(record.projectId?"project":"daily"))&&
@@ -1274,7 +1389,9 @@ function projectReviewSection(project) {
 }
 function editProjectReview(project,record) {
   const day=record?.day??currentDay();
-  const original=record??data.projectReviews.find(row=>row.projectId===project.id&&row.day===day);
+  const entry=sqliteReviewMode()&&project?sqliteProjectReviewPages.get(project.id+":"+(projectReviewPages.get(project.id)??1)):null;
+  if(sqliteReviewMode()&&!record&&!entry?.history) return;
+  const original=record??(sqliteReviewMode()?entry?.today:data.projectReviews.find(row=>row.projectId===project.id&&row.day===day));
   const name=project?.name??original.projectName;
   const snapshot=original?.snapshot;
   const renderer=supportsReporting("renderProjectReviewEditor");
@@ -1287,7 +1404,7 @@ function editProjectReview(project,record) {
     editable:Boolean(project),values:reviewFieldModel(original??{})
   });
   if(!project) return;
-  $("project-review-form").onsubmit=event=>{
+  $("project-review-form").onsubmit=async event=>{
     event.preventDefault();
     const live=projectFor(project.id);
     if(!live) return toast("项目已移除");
@@ -1296,15 +1413,26 @@ function editProjectReview(project,record) {
     if(!reviewHasText(values)) return toast("请填写至少一项复盘内容");
     const date=fields.day.value;
     if(!validDay(date)) return reportInput(fields.day,"请选择复盘日期");
-    if(!original&&data.projectReviews.some(row=>row.projectId===live.id&&row.day===date)) return reportInput(fields.day,"这个日期已有项目复盘，请打开原记录编辑");
+    if(!sqliteReviewMode()&&!original&&data.projectReviews.some(row=>row.projectId===live.id&&row.day===date)) return reportInput(fields.day,"这个日期已有项目复盘，请打开原记录编辑");
     const tasks=activeTasks().filter(task=>task.projectId===live.id);
     const next={...values,id:original?.id??uid(),projectId:live.id,projectName:live.name,day:date,updated:Date.now(),
       snapshot:snapshot??{total:tasks.length,done:tasks.filter(task=>task.done).length}};
+    if(sqliteReviewMode()) {
+      const form=event.currentTarget;
+      if(await saveSqliteReview({original,kind:"project",projectId:live.id,day:date,values,snapshot:next.snapshot},form)) {
+        resetSqliteProjectReviews(live.id);
+        if(dialog.open&&form.isConnected) dialog.close();
+        if(currentProject()?.id===live.id) renderPanel();
+        toast("项目复盘已保存到 SQLite");
+      }
+      return;
+    }
     if(commitOrganizer({...data,projectReviews:[...data.projectReviews.filter(row=>row.id!==next.id),next]},"已保存项目复盘")) dialog.close();
   };
 }
 function reviewText(f) {
-  const items=(data.reviews.find(row=>row.day===reviewDate)?.snapshot??dailySnapshot(reviewDate)).completed;
+  const saved=sqliteReviewMode()?sqliteReviewDates.get(reviewDate)?.record:data.reviews.find(row=>row.day===reviewDate);
+  const items=(saved?.snapshot??dailySnapshot(reviewDate)).completed;
   return [reviewDate+" 每日复盘","完成事项\n"+(items.map(t=>"- "+t.title).join("\n")||"暂无"),
     "成果与收获\n"+f.wins.value.trim(),"卡点与改进\n"+f.issues.value.trim(),"下一步\n"+f.next.value.trim()].join("\n\n");
 }
@@ -1432,10 +1560,23 @@ function renderPanel() {
   if(view==="notes") renderNotes();
   if(view==="review") {
     renderReviewHistory();
-    $("review-form").onsubmit=event=>{
+    $("review-form").onsubmit=async event=>{
       event.preventDefault();
       const values=reviewValues(event.currentTarget.elements,true);
       if(!reviewHasText(values)) return toast("请填写至少一项复盘内容");
+      if(sqliteReviewMode()) {
+        const day=reviewDate,entry=sqliteReviewDates.get(day),form=event.currentTarget;
+        if(!entry||entry.error) return;
+        const original=entry.record;
+        const record=await saveSqliteReview({original,kind:"daily",day,values,snapshot:original?.snapshot??dailySnapshot(day)},form);
+        if(record) {
+          sqliteReviewDates.set(day,{record});
+          if(form.isConnected) reviewDrafts.delete(day);
+          if(view==="review"&&reviewDate===day) renderPanel();
+          toast("每日复盘已保存到 SQLite");
+        }
+        return;
+      }
       const previous=data.reviews.find(row=>row.day===reviewDate);
       const record={...values,day:reviewDate,updated:Date.now(),snapshot:previous?.snapshot??dailySnapshot(reviewDate)};
       if(commitOrganizer({...data,reviews:[...data.reviews.filter(row=>row.day!==reviewDate),record]},"已保存复盘")) {
@@ -1690,7 +1831,7 @@ document.addEventListener("click",event=>{
   }
   if(b.id==="project-review-add"&&currentProject()) editProjectReview(currentProject());
   if(a.openProjectReview) {
-    const record=data.projectReviews.find(row=>row.id===a.openProjectReview);
+    const record=sqliteReviewMode()?sqliteReviewRows.get(a.openProjectReview):data.projectReviews.find(row=>row.id===a.openProjectReview);
     if(record) editProjectReview(projectFor(record.projectId),record);
   }
 });
