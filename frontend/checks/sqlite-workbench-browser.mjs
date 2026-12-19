@@ -125,6 +125,25 @@ try {
   assert.ok(materials.report.materials.items.some(row=>JSON.stringify(row).includes(done.id)));
 
   await checkSqliteCatalog(evaluate,poll);
+  await evaluate("navigate('hearing');loadHearingRecords()");
+  await poll(()=>evaluate("Boolean(document.querySelector('[data-hearing-record=fixture-meeting]'))"),'hearing list');
+  await evaluate("document.querySelector('[data-hearing-record=fixture-meeting]').click()");
+  await poll(()=>evaluate("Boolean(document.querySelector('#hearing-edit'))"),'hearing details');
+  await evaluate("document.querySelector('#hearing-edit').click();");
+  await evaluate("(()=>{const f=document.querySelector('#hearing-edit-form');f.elements.summary.value='## 已校对\\n- 核对合成环境';f.requestSubmit()})()");
+  await poll(()=>evaluate("!document.querySelector('#dialog').open&&document.querySelector('#advanced-panel').innerText.includes('已校对')"),'hearing proofread save');
+  assert.ok(db.prepare("SELECT summary FROM meetings WHERE id='fixture-meeting'").get().summary.includes('已校对'));
+  await evaluate("document.querySelector('#hearing-manual-task').click()");
+  await evaluate("(()=>{const f=document.querySelector('#task-form');f.elements.title.value='联调听记关联任务';f.requestSubmit()})()");
+  const linked=await poll(()=>evaluate("data.tasks.find(t=>t.title==='联调听记关联任务')"),'hearing to task');
+  assert.equal(linked.hearingRecordId,'fixture-meeting');
+  await evaluate("navigate('im');showImGroup('inbox')");
+  await poll(()=>evaluate("Boolean(document.querySelector('[data-im-select]'))"),'message inbox');
+  await evaluate("document.querySelector('[data-im-select]').click()");
+  await evaluate("(()=>{const f=document.querySelector('#im-convert-form');f.elements.title.value='联调消息生成任务';f.requestSubmit()})()");
+  const converted=await poll(()=>evaluate("data.tasks.find(t=>t.title==='联调消息生成任务')"),'message to task');
+  assert.ok(createTaskService(db).get(converted.id));
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM task_sources WHERE task_id=? AND source_kind='weixin'").get(converted.id).n,1);
   await stop();
   db.close();
   db=openDatabase(dbPath);
@@ -134,7 +153,7 @@ try {
   assert.ok(await evaluate("data.tasks.some(t=>t.id==='"+done.id+"'&&t.done)"));
   assert.equal(createTaskService(db).get(task.id).number,task.number);
   assert.ok(createTaskService(db).get(task.id).deletedAt);
-  console.log('Original Vue workbench ↔ SQLite: auth, task creation/editor/checklist/tags, board stage, completion to report materials, stale conflict, delete and restart persistence passed.');
+  console.log('Original Vue workbench ↔ SQLite: auth, task creation/editor/checklist/tags, board stage, completion to report materials, stale conflict, hearing proofread/link, message conversion, delete and restart persistence passed.');
 } finally {
   socket?.close();
   if(child?.pid&&child.exitCode===null){const exited=once(child,'exit');child.kill();await exited;}

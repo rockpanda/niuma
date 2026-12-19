@@ -1002,7 +1002,7 @@ function listEditor(existing) {
     if(!name) return reportInput(form.elements.name,"请输入清单名称");
     const live=existing&&listFor(existing.id);
     if(existing&&(!live||live.deletedAt)) return toast("该清单已移出，请刷新后重试");
-    if(document.body.dataset.workbenchSqlite==="true") {
+    if(document.body?.dataset?.workbenchSqlite==="true") {
       const submit=form.querySelector(".modal-foot .primary");
       pendingSqliteSave=true;
       submit.disabled=true;

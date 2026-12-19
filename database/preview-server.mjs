@@ -2,6 +2,7 @@ import {createBoardService} from './board-service.mjs';
 import {createOrganizer} from './organizer-service.mjs';
 import {readLegacyLayoutPreference} from './legacy-layout.mjs';
 import {createServer} from 'node:http';
+import {spawn} from 'node:child_process';
 import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
 import {readFileSync,readdirSync,mkdtempSync,rmSync,lstatSync,realpathSync} from 'node:fs';
 import {join} from 'node:path';
@@ -226,7 +227,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
 }
 
 function cli() {
-  const {values}=parseArgs({options:{demo:{type:'boolean'},workspace:{type:'string'},port:{type:'string',default:'64130'},ui:{type:'string',default:'classic'},help:{type:'boolean'}}});
+  const {values}=parseArgs({options:{demo:{type:'boolean'},workspace:{type:'string'},port:{type:'string',default:'64130'},ui:{type:'string',default:'classic'},open:{type:'boolean'},help:{type:'boolean'}}});
   if(values.help) {console.log('用法：node database/preview-server.mjs (--demo | --workspace <迁移结果目录>) [--port 64130] [--ui classic|vue|workbench]');return;}
   if(Boolean(values.demo)===Boolean(values.workspace)) throw Error('必须且只能选择 --demo 或 --workspace <迁移结果目录>');
   const generated=process.env.NIUMA_PREVIEW_KEY===undefined;
@@ -267,6 +268,10 @@ function cli() {
     server.listen(port,'127.0.0.1',()=>{
       console.log('牛马罗盘 v1.3.0 隔离预览：http://127.0.0.1:'+port);
       if(generated)console.log('临时预览口令：'+key);
+      if(values.open&&workbenchDirectory&&process.platform==='darwin') {
+        const browser=spawn('/usr/bin/open',['http://127.0.0.1:'+port+'/'],{stdio:'ignore'});
+        browser.on('error',()=>{});
+      }
     });
   } catch(error) {clean();throw error;}
 }

@@ -58,9 +58,11 @@ async function refreshWorkbenchSqlite() {
   workbenchSqliteState.request=request;
   try {
     const snapshot=await request;
+    const first=!workbenchSqliteState.authenticated;
     applyWorkbenchSqlite(snapshot);
     workbenchSqliteState.authenticated=true;
     render();
+    if(first&&view==="reports"&&typeof openReportWorkspace==="function") openReportWorkspace();
     return true;
   } catch(error) {
     if(error.status===401) {

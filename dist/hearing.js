@@ -45,14 +45,15 @@ function openIntakeModal(title,model) {
   const target=$(vueIntakeModalId);
   if(!target) return false;
   target.style.display="contents";
+  const closed=()=>{if(!dialog.open||!target.isConnected)cleanup();};
   const cleanup=()=>{
     ui.unmountIntakeModal?.(target);
-    dialog.removeEventListener("close",cleanup);
+    dialog.removeEventListener("close",closed);
     if(activeVueIntakeModal?.target===target) activeVueIntakeModal=undefined;
   };
   activeVueIntakeModal={target,cleanup};
   ui.renderIntakeModal(target,model);
-  dialog.addEventListener("close",cleanup,{once:true});
+  dialog.addEventListener("close",closed);
   return true;
 }
 

@@ -35,3 +35,5 @@ settings.json
 /frontend/build/
 
 !preview/打开原界面验收.command
+
+!preview/打开前后端联调.command

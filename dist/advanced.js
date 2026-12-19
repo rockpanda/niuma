@@ -687,7 +687,7 @@ function projectEditor(existing) {
     const next={...existing,id:existing?.id??uid(),name,owner:fields.owner?.value.trim()??"",
       status:fields.status?.value??projectStatus(existing??{}),startDate,dueDate,
       aliases:fields.aliases?.value.trim()??"",summary:fields.summary?.value.trim()??""};
-    if(document.body.dataset.workbenchSqlite==="true") {
+    if(document.body?.dataset?.workbenchSqlite==="true") {
       const submit=form.querySelector(".modal-foot .primary");
       pendingSqliteSave=true;
       submit.disabled=true;
@@ -724,7 +724,7 @@ function projectEditor(existing) {
     else if(view==="board") renderPanel();
   };
   if(existing) $("project-delete").onclick=()=>{
-    if(document.body.dataset.workbenchSqlite==="true") return toast("SQLite 联调暂不支持删除项目");
+    if(document.body?.dataset?.workbenchSqlite==="true") return toast("SQLite 联调暂不支持删除项目");
     unmountProjectForm();
     if(!openCatalogConfirmation("删除项目",{kind:"project-delete",name:existing.name})) modal("删除项目",'<p>「'+esc(existing.name)+'」中的任务将移至「未分配项目」。</p><div class="modal-foot">'+
       '<button class="secondary" id="project-delete-cancel">取消</button><button class="primary" id="project-delete-confirm">删除项目</button></div>');

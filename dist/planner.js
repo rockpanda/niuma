@@ -207,7 +207,12 @@ function editRule(r) {
       {name:"priority",label:"优先级",options:Object.entries(priorityOptions)},
       {name:"dateMode",label:"日期范围",options:Object.entries(dateRules)}
     ]});
-    dialog.addEventListener("close",()=>ui.unmountWorkbenchFilterForm(target),{once:true});
+    const closeFilter=()=>{
+      if(dialog.open&&target.isConnected) return;
+      dialog.removeEventListener("close",closeFilter);
+      ui.unmountWorkbenchFilterForm(target);
+    };
+    dialog.addEventListener("close",closeFilter);
   } else modal(title,'<form id="custom-filter-form"><div class="fields">'+
     field("筛选器名称",'<input name="name" required maxlength="40"'+attr("value",rule.name)+'>',true)+
     field("关键词",'<input name="query" maxlength="100"'+attr("value",rule.query)+'>')+
