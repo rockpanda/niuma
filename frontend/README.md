@@ -2,7 +2,17 @@
 
 本目录为 v1.3.0 重构分支中提前开展的前端工程化验证，使用 Vue 3、TypeScript、Vite、Pinia 与 Vue Router。页面通过现有 SQLite 预览 HTTP API 读取和修改数据。
 
-## 构建与运行
+
+## 正式入口的原位迁移
+
+v1.2.3 的布局、样式、入口、数据与操作是验收基线。原位迁移在现有 `server.mjs → dist/index.html` 上接入 Vue 组件，不新增用户入口，也不把手写 HTML 注入 Vue。下面的 SQLite 演示是之前的集成试验，不是正式页面验收依据。
+
+- 第一段只迁移项目看板的四列和任务卡片：`src/workbench/BoardGrid.vue`、`BoardTaskCard.vue` 接收有类型的视图数据，继续使用稳定版 `dist/style.css`。看板路由、筛选、任务弹窗、快捷新增、拖拽和状态保存仍复用已有交互，不另建一套业务状态。
+- `npm run build:workbench` 生成正在迁移的前端资源 `dist/workbench-board.js`；改组件时更新生成物，并运行 `npm run test:board`。测试启动原入口和隔离 Chrome，用同一份合成数据对照旧实现与新组件。不需要连接真实工作区。非默认 Chrome 可设置 `CHROME_BIN`。
+- 旧渲染仅用于本阶段比对及资源不可用时回退；不是第二套产品界面。后续逐块迁移顶部筛选和编辑器，再移除对应旧渲染；其余页面保留原样，未迁移不标记为完成。
+- 按模块逐步收敛路由、状态和数据访问。Pinia 不在迁移期间复制业务数据；切换正式服务前须验证既有数据读写、打包和回滚。
+
+## SQLite 演示构建与运行
 
 Node.js 24 或更新版本，在本目录执行：
 

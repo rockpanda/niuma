@@ -249,6 +249,7 @@ function readHearingRecord(body) {
 const assets = {
   '/':['index.html','text/html'], '/style.css':['style.css','text/css'],
   '/app.js':['app.js','text/javascript'], '/intake-rules.js':['intake-rules.js','text/javascript'], '/advanced.js':['advanced.js','text/javascript'],
+  '/workbench-board.js':['workbench-board.js','text/javascript'],
   '/planner.js':['planner.js','text/javascript'], '/reports.js':['reports.js','text/javascript'],
   '/offline.js':['offline.js','text/javascript'], '/private.js':['private.js','text/javascript'], '/collab.js':['collab.js','text/javascript'], '/harness.js':['harness.js','text/javascript'], '/guest.js':['guest.js','text/javascript'],
   '/collaborate.html':['collaborate.html','text/html'], '/hearing.js':['hearing.js','text/javascript']

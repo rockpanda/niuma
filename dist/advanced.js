@@ -409,11 +409,29 @@ function boardCard(t,id) {
     '</article>';
 }
 let boardLane="todo";
-function board() {
+// One source of business truth while the original workbench migrates component by component.
+function boardCardModel(t) {
+  const project=(boardProject==="*"&&t.projectId?projectFor(t.projectId)?.name:"")||"";
+  const list=boardList==="*"?listName(t.list):"";
+  const due=t.date||t.startDate||"";
+  const prefix=/^【跟进引导】\s*/;
+  const followUp=prefix.test(t.title);
+  return {
+    id:t.id,title:t.title,shortTitle:(followUp?t.title.replace(prefix,""):t.title)||t.title,followUp,
+    project,list:list===project?"":list,listColor:listColor(t.list),due,
+    dueLabel:due?(due===currentDay()?"今天":shortDate(due)):"",
+    dueTitle:due?(t.date?"截止 ":"开始 ")+due:"",
+    overdue:Boolean(due&&overdue(t))
+  };
+}
+const boardTasks=()=>activeTasks().filter(t=>(boardProject==="*"||(t.projectId??"")===boardProject)&&
+  (boardList==="*"||t.list===boardList)).sort(compareTasks);
+function boardLanes() {
+  const tasks=boardTasks();
+  return Object.entries(stages).map(([id,label])=>({id,label,items:tasks.filter(t=>stage(t)===id)}));
+}
+function board(lanes=boardLanes(),useVueGrid=false) {
   const project=projectFor(boardProject);
-  const tasks=activeTasks().filter(t=>(boardProject==="*"||(t.projectId??"")===boardProject)&&
-    (boardList==="*"||t.list===boardList)).sort(compareTasks);
-  const lanes=Object.entries(stages).map(([id,label])=>({id,label,items:tasks.filter(t=>stage(t)===id)}));
   const controls='<div class="tool-controls board-controls"><label class="tool-control">项目 <select id="board-project">'+
     options([["*","全部项目"],...projectOptions()],boardProject)+'</select></label>'+
     '<label class="tool-control">清单 <select id="board-list">'+
@@ -424,13 +442,18 @@ function board() {
   return pageHeading("项目看板",boardProject==="*"?"":esc(projectName(boardProject)),listButton("新建任务","project-task-add","plus",true))+
     controls+(boardProject===""&&typeof projectAiStatus==="function"?projectAiStatus():"")+'<div class="control-segment board-lanes" role="group" aria-label="任务状态">'+lanes.map(({id,label,items})=>
       '<button type="button"'+attr("data-board-lane",id)+attr("aria-pressed",String(boardLane===id))+'>'+label+' <small>'+items.length+'</small></button>').join("")+'</div>'+
-    '<div class="board-grid">'+lanes.map(({id,label,items})=>{
+    (useVueGrid?('<div class="board-grid" data-vue-board-grid></div>'):('<div class="board-grid">'+lanes.map(({id,label,items})=>{
       return '<section class="tool-tile board-column'+(boardLane===id?' board-column-current':'')+'"'+attr("data-board-stage",id)+'>'+
         '<header class="board-lane-head"'+attr("data-stage-tone",id)+'><h3>'+icon(boardStageGlyph[id])+'<span>'+label+'</span></h3><small>'+items.length+'</small></header>'+
         '<form class="board-quick" data-board-add="'+id+'"><input name="title" required maxlength="120" aria-label="在'+label+'列新建任务" placeholder="快速新建任务">'+
         '<button class="icon-btn" type="submit" aria-label="在'+label+'列新建任务">'+icon("plus")+'</button></form>'+
         (items.map(t=>boardCard(t,id)).join("")||'<p class="tool-empty board-lane-empty">暂无任务</p>')+'</section>';
-    }).join("")+'</div>';
+    }).join("")+'</div>'));
+}
+function boardGridModel(lanes) {
+  return {activeLane:boardLane, lanes:lanes.map(({id,label,items})=>({
+    id,label,glyph:boardStageGlyph[id],cards:items.map(boardCardModel)
+  }))};
 }
 function addBoardTask(form) {
   const input=form.elements.title, lane=form.dataset.boardAdd;
@@ -991,9 +1014,14 @@ async function copyReview(f) {
 }
 toolsNav.push(["notes","灵感与资料库","spark"],["review","每日复盘","note"]);
 const panels={lists:listManagement,projects,board,week,matrix,templates:templatePanel,notes:libraryPanel,review:reviewPanel};
+let mountedBoardGrid;
 function renderPanel() {
   endBoardDrag();
   const node=$("advanced-panel");
+  if(mountedBoardGrid) {
+    mountedBoardGrid.ui.unmountBoardGrid(mountedBoardGrid.target);
+    mountedBoardGrid=undefined;
+  }
   node.hidden=!isTool();
   if(node.hidden) {node.innerHTML="";return false;}
   $("metrics").hidden=true;
@@ -1001,7 +1029,17 @@ function renderPanel() {
   if(view==="board"&&boardProject&&boardProject!=="*"&&!projectFor(boardProject)) boardProject="*";
   const project=currentProject();
   const hearingScroll=view==="hearing"?node.querySelector(".hearing-records")?.scrollTop:0;
-  node.innerHTML=project?projectOverview(project):panels[view]();
+  const ui=view==="board"?globalThis.NiumaBoardUI:undefined;
+  const useGrid=typeof ui?.renderBoardGrid==="function"&&typeof ui?.unmountBoardGrid==="function";
+  const lanes=view==="board"?boardLanes():undefined;
+  node.innerHTML=project?projectOverview(project):lanes?board(lanes,useGrid):panels[view]();
+  if(useGrid) {
+    const target=node.querySelector("[data-vue-board-grid]");
+    if(target) {
+      ui.renderBoardGrid(target,boardGridModel(lanes));
+      mountedBoardGrid={ui,target};
+    }
+  }
   if(hearingScroll) {
     const records=node.querySelector(".hearing-records");
     if(records) records.scrollTop=hearingScroll;
