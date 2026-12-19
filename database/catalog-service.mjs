@@ -80,11 +80,16 @@ export function createCatalogService(db,{clock=Date.now,id=randomUUID}={}) {
     ).run(key,uniqueProjectName(input?.name),projectStatus(input?.status??'active'),JSON.stringify(aliases(input?.aliases)),projectMetadata({},input));
     return getProject(key);
   }
+  function listMetadata(row,patch) {
+    if(patch.color===undefined) return row?.legacy_json??null;
+    if(typeof patch.color!=='string'||!/^#[a-f0-9]{6}$/i.test(patch.color)) fail(400,'无效的清单颜色');
+    return JSON.stringify({...legacyProject(row??{}),color:patch.color});
+  }
   function createList(input) {
     const key=string(input?.id??id(),'清单编号');
     if(getList(key)) fail(409,'清单编号已存在');
-    db.prepare('INSERT INTO lists(id,name,position) VALUES(?,?,?)'
-    ).run(key,string(input?.name,'清单名',60),position(input?.position??0));
+    db.prepare('INSERT INTO lists(id,name,position,legacy_json) VALUES(?,?,?,?)'
+    ).run(key,string(input?.name,'清单名',60),position(input?.position??0),listMetadata(null,input));
     return getList(key);
   }
   function updateProject(key,patch={}) {
@@ -97,11 +102,12 @@ export function createCatalogService(db,{clock=Date.now,id=randomUUID}={}) {
     return getProject(prior.id);
   }
   function updateList(key,patch={}) {
-    const prior=getList(key);
+    const row=rowFor('lists',key),prior=list(row);
     if(!prior) fail(404,'清单不存在');
-    db.prepare('UPDATE lists SET name=?,position=? WHERE id=?').run(
+    if(prior.deletedAt!==null) fail(409,'清单已移出，请先恢复');
+    db.prepare('UPDATE lists SET name=?,position=?,legacy_json=? WHERE id=?').run(
       patch.name===undefined?prior.name:string(patch.name,'清单名',60),
-      patch.position===undefined?prior.position:position(patch.position),prior.id);
+      patch.position===undefined?prior.position:position(patch.position),listMetadata(row,patch),prior.id);
     return getList(prior.id);
   }
   function archive(table,column,read,key,restore) {

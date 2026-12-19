@@ -671,8 +671,10 @@ function projectEditor(existing) {
   }
   const form=$("project-form");
   form.elements.name.focus();
-  form.onsubmit=event=>{
+  let pendingSqliteSave=false;
+  form.onsubmit=async event=>{
     event.preventDefault();
+    if(pendingSqliteSave) return;
     const fields=form.elements, input=fields.name;
     const name=input.value.trim();
     const projects=data.projects??[];
@@ -685,6 +687,31 @@ function projectEditor(existing) {
     const next={...existing,id:existing?.id??uid(),name,owner:fields.owner?.value.trim()??"",
       status:fields.status?.value??projectStatus(existing??{}),startDate,dueDate,
       aliases:fields.aliases?.value.trim()??"",summary:fields.summary?.value.trim()??""};
+    if(document.body.dataset.workbenchSqlite==="true") {
+      const submit=form.querySelector(".modal-foot .primary");
+      pendingSqliteSave=true;
+      submit.disabled=true;
+      try {
+        const {name,owner,status,startDate,dueDate,aliases,summary}=next;
+        const patch={name,owner,status,startDate,dueDate,aliases,summary};
+        const {project}=await workbenchSqliteRequest(existing?"/api/projects/update":"/api/projects/create",
+          existing?{id:existing.id,patch}:patch);
+        const active=form.isConnected&&dialog.open;
+        if(active) dialog.close();
+        let loaded;
+        try { loaded=await refreshWorkbenchSqlite(); }
+        catch { return toast("项目已保存，暂未刷新工作区。"); }
+        if(loaded===false) return toast("项目已保存，暂未刷新工作区。");
+        if(active) {
+          setBoardFilters(project.id,existing?boardList:"*");
+          if(view==="projects") navigate("project:"+project.id);
+          else if(view==="board") renderPanel();
+        }
+        toast(existing?"已保存项目":"已新建项目");
+      } catch(error) { toast(error?.message||"保存项目失败，请重试"); }
+      finally { pendingSqliteSave=false;submit.disabled=false; }
+      return;
+    }
     const nextProjects=existing?projects.map(p=>p.id===existing.id?next:p):[...projects,next];
     const enableMatching=!existing||existing.name!==name||(existing.aliases??"")!==next.aliases||projectStatus(existing)!==next.status;
     const assignment=enableMatching?assignTasksForSavedProject(next,nextProjects):null;
@@ -697,6 +724,7 @@ function projectEditor(existing) {
     else if(view==="board") renderPanel();
   };
   if(existing) $("project-delete").onclick=()=>{
+    if(document.body.dataset.workbenchSqlite==="true") return toast("SQLite 联调暂不支持删除项目");
     unmountProjectForm();
     if(!openCatalogConfirmation("删除项目",{kind:"project-delete",name:existing.name})) modal("删除项目",'<p>「'+esc(existing.name)+'」中的任务将移至「未分配项目」。</p><div class="modal-foot">'+
       '<button class="secondary" id="project-delete-cancel">取消</button><button class="primary" id="project-delete-confirm">删除项目</button></div>');

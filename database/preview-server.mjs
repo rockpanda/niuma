@@ -203,7 +203,11 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
         if(pathname==='/api/messages/archive') return send(200,{message:intake.archiveMessage(body)});
         if(pathname==='/api/projects/create') return send(201,{project:catalog.createProject(body)});
         if(pathname==='/api/projects/update') return send(200,{project:catalog.updateProject(id,patch)});
-        if(pathname==='/api/lists/create') return send(201,{list:catalog.createList({name:body.name})});
+        if(pathname==='/api/lists/create') return send(201,{list:catalog.createList({name:body.name,color:body.color})});
+        if(pathname==='/api/lists/update') {
+          if(!patch||typeof patch!=="object"||Array.isArray(patch)) fail(400,'缺少清单修改内容');
+          return send(200,{list:catalog.updateList(id,{name:patch.name,color:patch.color})});
+        }
       }
       fail(404,'接口不存在');
     } catch(error) {

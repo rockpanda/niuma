@@ -992,12 +992,34 @@ function listEditor(existing) {
     listTab=listState(listFor(existing.id))==="active"?"active":"archived";
     dialog.close();
   };
-  form.onsubmit=event=>{
+  let pendingSqliteSave=false;
+  form.onsubmit=async event=>{
     event.preventDefault();
+    if(pendingSqliteSave) return;
     const name=form.elements.name.value.trim();
     if(!name) return reportInput(form.elements.name,"请输入清单名称");
     const live=existing&&listFor(existing.id);
     if(existing&&(!live||live.deletedAt)) return toast("该清单已移出，请刷新后重试");
+    if(document.body.dataset.workbenchSqlite==="true") {
+      const submit=form.querySelector(".modal-foot .primary");
+      pendingSqliteSave=true;
+      submit.disabled=true;
+      try {
+        const patch={name,color:form.elements.color.value};
+        const {list}=await workbenchSqliteRequest(existing?"/api/lists/update":"/api/lists/create",
+          existing?{id:existing.id,patch}:patch);
+        const active=form.isConnected&&dialog.open;
+        if(active) dialog.close();
+        let loaded;
+        try { loaded=await refreshWorkbenchSqlite(); }
+        catch { return toast("清单已保存，暂未刷新工作区。"); }
+        if(loaded===false) return toast("清单已保存，暂未刷新工作区。");
+        if(active) navigate("list:"+list.id);
+        toast("已保存清单");
+      } catch(error) { toast(error?.message||"保存清单失败，请重试"); }
+      finally { pendingSqliteSave=false;submit.disabled=false; }
+      return;
+    }
     const next={...live,id:live?.id??uid(),name,color:form.elements.color.value};
     if(existing) data.lists=data.lists.map(l=>l.id===existing.id?next:l);
     else data.lists.push(next);
