@@ -1060,7 +1060,7 @@ async function loadHearingRecords(more=false) {
     Object.assign(hearingRecords,{items:ordered,next,needsOwner:false});
     if(!more) hearingRecords.months=Array.isArray(months)?months:null;
     loaded=true;
-    if(!more) {
+    if(!more&&!(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite())) {
       try { await importHearingInbox(); }
       catch(error) { if(error.status!==404) hearingRecords.error="待办同步失败："+error.message; }
     }

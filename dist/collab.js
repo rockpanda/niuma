@@ -160,6 +160,7 @@ async function pullHearingInbox(pilotId,timeout) {
 const hearingQueueKey="niuma-hearing-status-v1";
 let hearingFlushing=false;
 function hearingQueue() {
+  if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) return {};
   try {return JSON.parse(localStorage.getItem(hearingQueueKey)??"{}");} catch {return {};}
 }
 async function flushHearingStatus() {
@@ -585,6 +586,7 @@ function imTaskFromRow(row) {
   return task;
 }
 function refreshImWorkspace() {
+  if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) return false;
   const stored=localStorage.getItem(key);
   if(!stored||stored===lastWorkspaceValue) return false;
   try {
@@ -1745,6 +1747,7 @@ document.addEventListener("click",event=>{
   });
 });
 function syncImInBackground() {
+  if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) return;
   if(!globalThis.location||dialog.open||view==="im"||!isPersonalHearing()&&localStorage.getItem(imReceiverKey)!=="1") return;
   void importImInbox().catch(()=>{});
 }
