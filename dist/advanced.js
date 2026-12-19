@@ -126,6 +126,8 @@ function finishTaskWithResult(task,result,workspace=data,source="") {
   return Boolean(text);
 }
 function changeStage(t,newStage) {
+  if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) return runWorkbenchSqliteMutation("/api/board/stage",
+    {id:t.id,expectedRevision:t.sqliteRevision,status:newStage},newStage==="done"?"已完成任务":"已移至「"+stages[newStage]+"」");
   if(localStorage.getItem(key)!==lastWorkspaceValue) {
     if(typeof refreshOpenWorkspaceView==="function") refreshOpenWorkspaceView();
     return toast("状态已在其他页面更新，请在最新看板上重试。");
@@ -590,6 +592,9 @@ function addBoardTask(form) {
   const input=form.elements.title, lane=form.dataset.boardAdd;
   const title=input.value.trim();
   if(!title) return reportInput(input,"请输入任务名称");
+  if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) return runWorkbenchSqliteMutation("/api/board/tasks",
+    {title,status:lane,...(boardProject!=="*"?{projectId:boardProject||null}:{}),...(boardList!=="*"?{listId:boardList||null}:{})},
+    "已在「"+stages[lane]+"」新建任务",{onSaved:()=>{input.value="";}});
   const task={...defaultRow(),title,sample:false};
   planner?.recordSave(null,task);
   completeTask(task,lane);

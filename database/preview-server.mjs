@@ -24,12 +24,26 @@ const sha=s=>createHash('sha256').update(s).digest();
 const same=(a,b)=>timingSafeEqual(sha(a),sha(b));
 const headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff',
   'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"};
-function previewAssets(frontendDirectory) {
+function previewAssets(frontendDirectory, workbenchDirectory) {
   const assets=new Map();
   const add=(url,path,mime)=>{
     if(!lstatSync(path).isFile()) throw Error('无效的预览静态文件');
     assets.set(url,{content:readFileSync(path),mime});
   };
+  if(workbenchDirectory) {
+    const names=['intake-rules.js','workbench-board.js','app.js','advanced.js','planner.js','reports.js','collab.js',
+      'hearing.js','private.js','harness.js','workbench-sqlite.js'];
+    for(const name of names) add('/'+name,join(workbenchDirectory,name),'text/javascript');
+    add('/style.css',join(workbenchDirectory,'style.css'),'text/css');
+    const page=join(workbenchDirectory,'index.html');
+    if(!lstatSync(page).isFile()) throw Error('无效的前端入口');
+    const html=readFileSync(page,'utf8')
+      .replace('<body>','<body data-workbench-sqlite="true" data-hearing-personal="true" data-niuma-desktop="true">')
+      .replace('  <script defer src="app.js"></script>', '  <script defer src="workbench-sqlite.js"></script>\n  <script defer src="app.js"></script>');
+    if(!html.includes('data-workbench-sqlite')||!html.includes('workbench-sqlite.js')) throw Error('缺少原界面联调入口');
+    assets.set('/',{content:html,mime:'text/html'});
+    return assets;
+  }
   if(!frontendDirectory) {
     for(const [url,file,mime] of [['/','index.html','text/html'],['/app.js','app.js','text/javascript'],['/style.css','style.css','text/css']]) {
       add(url,fileURLToPath(new URL('../preview/'+file,import.meta.url)),mime);
@@ -60,9 +74,12 @@ async function readBody(req,limit=1024*1024) {
   return data;
 }
 
-export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,hearingImportToken}={}) {
+export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,workbenchDirectory,hearingImportToken}={}) {
   if(typeof key!=='string'||key.length<12||key.length>256) throw Error('请设置 12–256 字符的 NIUMA_PREVIEW_KEY');
-  const assets=previewAssets(frontendDirectory);
+  if(frontendDirectory&&workbenchDirectory) throw Error('前端模式不能叠加');
+  if(workbenchDirectory&&hearingImportToken) throw Error('联调版不能启用真实听记导入');
+  const assets=previewAssets(frontendDirectory,workbenchDirectory);
+  const assetHeaders=workbenchDirectory?{...headers,'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"}:headers;
   const hearingImport=createPreviewHearingImport(db,{token:hearingImportToken,ownerKey:key,clock});
   const tasks=createTaskService(db,{clock}), catalog=createCatalogService(db,{clock}), reports=createReportService(db,{clock});
   const intake=createIntakeService(db,{clock});
@@ -94,7 +111,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,hea
       if(req.method==='POST'&&req.headers.origin!==origin) fail(403,'请求来源无效');
       if(req.method==='GET'&&assets.has(pathname)) {
         const {content,mime}=assets.get(pathname);
-        res.writeHead(200,{...headers,'Content-Type':mime+'; charset=utf-8'});return res.end(content);
+        res.writeHead(200,{...assetHeaders,'Content-Type':mime+'; charset=utf-8'});return res.end(content);
       }
       const now=clock();
       for(const [id,expires] of sessions) if(expires<=now) sessions.delete(id);
@@ -143,7 +160,10 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,hea
         const kind=searchParams.get('kind')??'daily';
         const day=searchParams.get('day')||new Date(now+28800000).toISOString().slice(0,10);
         const materials=reports.getMaterials(kind,day);
-        return send(200,{tasks:tasks.list({includeClosed:true}), projects:catalog.listProjects(),lists:catalog.listLists(),
+        const taskOrigins=workbenchDirectory?db.prepare(`SELECT DISTINCT s.task_id AS taskId,m.id AS hearingRecordId,m.title AS hearingRecordTitle
+          FROM task_sources s JOIN meetings m ON m.id=s.source_id JOIN tasks t ON t.id=s.task_id
+          WHERE s.source_kind='hearing' AND t.deleted_at IS NULL AND m.deleted_at IS NULL ORDER BY s.task_id,m.id`).all():undefined;
+        return send(200,{tasks:tasks.list({includeClosed:true}), projects:catalog.listProjects(),lists:catalog.listLists(),taskOrigins,
           legacyLayout:readLegacyLayoutPreference(db), report:{draft:reports.getReport(kind,day),materials}, reviews:reports.listReviews({from:materials.periodStart,to:materials.periodEnd}),
           kind:materials.kind,day});
       }
@@ -161,10 +181,10 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,hea
         }
 
         if(pathname==='/api/tasks/create') {
-          const {title,notes,projectId,listId,dueDate,dueTime,startDate,startTime,priority,status,milestone}=body;
+          const {id:requestedId,title,notes,projectId,listId,dueDate,dueTime,startDate,startTime,priority,status,milestone,tags,steps}=body;
           if(status!==undefined&&!["todo","doing","waiting"].includes(status)) fail(400,"无效的初始任务状态");
           const assignment=catalog.matchAssignment({kind:'web',title,notes:notes??'',projectId,listId});
-          return send(201,{task:tasks.create({title,notes,dueDate,dueTime,startDate,startTime,priority,status,milestone,manualProjectChoice:projectId===null,...assignment,actor:'web'})});
+          return send(201,{task:tasks.create({...(workbenchDirectory&&requestedId?{id:requestedId}:{}),title,notes,dueDate,dueTime,startDate,startTime,priority,status,milestone,tags,steps,manualProjectChoice:projectId===null,...assignment,actor:'web'})});
         }
         if(pathname==='/api/board/tasks') return send(201,{task:board.quickCreate(body)});
         if(pathname==='/api/board/stage') return send(200,{task:tasks.moveBoardStage(id,body.status,{expectedRevision,actor:'web'})});
@@ -198,12 +218,13 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,hea
 
 function cli() {
   const {values}=parseArgs({options:{demo:{type:'boolean'},workspace:{type:'string'},port:{type:'string',default:'64130'},ui:{type:'string',default:'classic'},help:{type:'boolean'}}});
-  if(values.help) {console.log('用法：node database/preview-server.mjs (--demo | --workspace <迁移结果目录>) [--port 64130] [--ui classic|vue]');return;}
+  if(values.help) {console.log('用法：node database/preview-server.mjs (--demo | --workspace <迁移结果目录>) [--port 64130] [--ui classic|vue|workbench]');return;}
   if(Boolean(values.demo)===Boolean(values.workspace)) throw Error('必须且只能选择 --demo 或 --workspace <迁移结果目录>');
   const generated=process.env.NIUMA_PREVIEW_KEY===undefined;
   const key=generated?randomBytes(9).toString('base64url'):process.env.NIUMA_PREVIEW_KEY;
   if(key.length<12||key.length>256) throw Error('请设置 12–256 字符的 NIUMA_PREVIEW_KEY');
-  if(!['classic','vue'].includes(values.ui)) throw Error('请选择 classic 或 vue 预览界面');
+  if(!['classic','vue','workbench'].includes(values.ui)) throw Error('请选择 classic、vue 或 workbench 预览界面');
+  const workbenchDirectory=values.ui==='workbench'?fileURLToPath(new URL('../dist/',import.meta.url)):undefined;
   const frontendDirectory=values.ui==='vue'?fileURLToPath(new URL('../frontend/build/',import.meta.url)):undefined;
   const port=Number(values.port);
   if(!Number.isInteger(port)||port<1024||port>65535||[64034,64035,4177].includes(port)) throw Error('请选择独立的非既有罗盘端口');
@@ -230,7 +251,7 @@ function cli() {
       adapters.acceptDraft({kind:'weixin',scope:'demo',id:'demo-message',body:'请跟进测试环境的迁移排期。'});
       adapters.acceptDraft({kind:'dingtalk',scope:'demo',id:'demo-message-2',body:'整理测试方案',draft:{title:'整理测试方案',projectId:project.id,dueDate:date}});
     }
-    const server=createPreviewServer({db,key,frontendDirectory,hearingImportToken:process.env.NIUMA_PREVIEW_HEARING_TOKEN});
+    const server=createPreviewServer({db,key,frontendDirectory,workbenchDirectory,hearingImportToken:workbenchDirectory?undefined:process.env.NIUMA_PREVIEW_HEARING_TOKEN});
     server.once('close',clean);
     server.once('error',error=>{clean();console.error(error.code==='EADDRINUSE'?'预览端口已占用':'预览服务无法启动');process.exitCode=1;});
     for(const signal of ['SIGINT','SIGTERM']) process.once(signal,()=>{server.closeEventStreams();server.close();server.closeIdleConnections();});

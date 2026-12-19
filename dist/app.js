@@ -144,6 +144,9 @@ function validBackup(data) {
 }
 let lastWorkspaceValue;
 function read() {
+  if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) {
+    return {lists:[],projects:[],tasks:[],settings:{...defaults}};
+  }
   try {
     lastWorkspaceValue=localStorage.getItem(key);
     const cached=JSON.parse(lastWorkspaceValue);
@@ -236,6 +239,7 @@ function toast(message,undo) {
   toastTimer=setTimeout(()=>{node.hidden=true;},undo?7500:3800);
 }
 function saveWorkspace(workspace=data) {
+  if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) throw Error("不能将联调数据写入旧浏览器存储");
   const value=JSON.stringify(workspace);
   const previous=lastWorkspaceValue;
   localStorage.setItem(key,value);
@@ -253,6 +257,7 @@ function saveWorkspace(workspace=data) {
   if(typeof localChanged==="function") localChanged();
 }
 function persist(message,undo) {
+  if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) return blockWorkbenchSqliteWrite();
   render();
   try {
     saveWorkspace();
@@ -833,9 +838,10 @@ function taskEditor(existing,preset) {
     (t.closedAt?'<button type="button" class="secondary" id="reopen-closed-task">重新打开任务</button><button type="button" class="secondary" id="finish-closed-task">标为已完成</button>':"")+
     '<button type="submit" class="primary">保存任务</button></div></form>',referenceButton);
   const form=$("task-form");
+  const sqlite=typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite();
   if(existing&&typeof syncWorkspaceTaskNumbers==="function") {
     const slot=$("task-reference-slot");
-    void syncWorkspaceTaskNumbers().then(()=>{
+    void (sqlite?Promise.resolve():syncWorkspaceTaskNumbers()).then(()=>{
       if(!slot?.isConnected||typeof intakeRules==="undefined") return;
       const reference=intakeRules.taskReference(workspaceTaskNumber(t.id));
       if(!reference) return;
@@ -863,18 +869,24 @@ function taskEditor(existing,preset) {
   bindTaskTagChooser(form);
   advanced?.bindTaskFields(form);
   planner?.bindTaskFields(form,t);
+  if(sqlite) {
+    // These functions are not persisted by the SQLite integration yet.
+    for(const input of form.querySelectorAll('[name=repeat],#editor-file-add,#editor-reminder-add,.step-alert-time,.reminder-edit input,.reminder-edit select,.remove-editor-reminder')) {
+      input.disabled=true;input.title="本次联调未接入此项";
+    }
+  }
   form.addEventListener("submit",async event=>{
     event.preventDefault();
     const submit=form.querySelector("[type=submit]");
     if(submit.disabled) return;
-    if(!taskEditorIsCurrent()) return staleTaskEditor();
+    if(!sqlite&&!taskEditorIsCurrent()) return staleTaskEditor();
     const title=form.elements.title.value.trim();
     if(!title) return reportInput(form.elements.title,"请输入任务名称");
     if(!existing&&t.hearingRecordId&&typeof isHearingRecordDeleted==="function"&&isHearingRecordDeleted(t.hearingRecordId)) {
       return toast("原听记已删除，无法创建关联任务");
     }
     const date=form.elements.date.value;
-    if(!date && (form.elements.time.value || form.elements.milestone.checked || advanced?.needsDate(form))) return reportInput(form.elements.date,"设置时间、重复、提醒或交付节点时，请填写截止日期");
+    if(!date && (form.elements.time.value || form.elements.milestone.checked || !sqlite&&advanced?.needsDate(form))) return reportInput(form.elements.date,"设置时间、重复、提醒或交付节点时，请填写截止日期");
     const next={...t,title,date,list:form.elements.list.value,priority:form.elements.priority.value,time:form.elements.time.value,
       projectId:form.elements.projectId.value,
       tags:splitTaskTags(form.elements.tags.value).join("，"),notes:form.elements.notes.value.trim(),milestone:form.elements.milestone.checked};
@@ -882,6 +894,15 @@ function taskEditor(existing,preset) {
     if(!existing||title!==t.title||next.list!==t.list||next.projectId!==(t.projectId??"")||next.notes!==t.notes||next.tags!==t.tags) next.sample=false;
     if(planner&&!planner.readRange(form,next)) return;
     advanced?.readTaskFields(form,t,next);
+    if(sqlite) {
+      const draft=nativeWorkbenchDraft(next);
+      const path=existing?"/api/tasks/update":t.hearingRecordId?"/api/meetings/task":"/api/tasks/create";
+      const body=existing?{id:t.id,expectedRevision:t.sqliteRevision,patch:draft}:t.hearingRecordId?{id:t.hearingRecordId,draft}:{...draft,id:t.id};
+      submit.disabled=true;
+      try {await runWorkbenchSqliteMutation(path,body,existing?"已保存任务":"已新建任务",{onSaved:()=>{if(form.isConnected)dialog.close();}});}
+      finally {submit.disabled=false;}
+      return;
+    }
     if(planner) {
       submit.disabled=true;
       try { await planner.saveEditor(form,next); }
@@ -904,6 +925,7 @@ function taskEditor(existing,preset) {
     persist(existing?"已保存任务":"已新建任务");
   });
   if(t.closedAt) $("finish-closed-task").onclick=()=>{
+    if(sqlite) return workbenchSqliteTaskTransition(t,"complete","已标为完成",{onSaved:()=>dialog.close()});
     if(!taskEditorIsCurrent()) return staleTaskEditor();
     const live=data.tasks.find(task=>task.id===t.id);
     if(!live?.closedAt) return;
@@ -912,6 +934,7 @@ function taskEditor(existing,preset) {
     persist("已标为完成");
   };
   if(t.closedAt) $("reopen-closed-task").onclick=()=>{
+    if(sqlite) return workbenchSqliteTaskTransition(t,"reopen","已重新打开任务",{onSaved:()=>dialog.close()});
     if(localStorage.getItem(key)!==lastWorkspaceValue) return toast("其他标签页已更新，请刷新后再试");
     const live=data.tasks.find(task=>task.id===t.id);
     if(!live?.closedAt) return;
@@ -922,6 +945,7 @@ function taskEditor(existing,preset) {
     persist("已重新打开任务");
   };
   if(existing) $("delete-task").onclick=()=>{
+    if(sqlite) return workbenchSqliteTaskTransition(t,"delete","任务已删除",{onSaved:()=>dialog.close()});
     data.tasks=data.tasks.filter(task=>task.id!==t.id);
     if(typeof setImTaskDeleted==="function") setImTaskDeleted(t,true);
     dialog.close();
@@ -1473,6 +1497,13 @@ $("quick").onsubmit=event=>{
   const title=input.value.trim();
   if(!title) return reportInput(input,"请输入任务名称");
   const t={...defaultRow(),title,sample:false};
+  if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) {
+    const draft=nativeWorkbenchDraft(t);
+    if(!t.list) delete draft.listId;
+    if(!t.projectId) delete draft.projectId;
+    void runWorkbenchSqliteMutation("/api/tasks/create",{...draft,id:t.id},"已新建任务",{onSaved:()=>{input.value="";}});
+    return;
+  }
   if(!t.list) t.list=autoListForNewTask(t);
   planner?.recordSave(null,t);
   data.tasks.push(t);
@@ -1489,6 +1520,7 @@ $("import-file").onchange=async event=>{
   const file=event.currentTarget.files[0];
   event.currentTarget.value="";
   if(!file) return;
+  if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) return toast("请通过迁移工具制作独立验收副本；此处未导入任何数据");
   try {
     const next=JSON.parse(await file.text());
     if(!validBackup(next) || (advanced && !advanced.validData(next))) throw new Error("Invalid backup");

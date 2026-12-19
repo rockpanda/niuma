@@ -42,7 +42,7 @@ function asTask(row) {
   if (!row) return null;
   const {checklistSource, ...task} = row;
   const metadata=checklistMetadata(checklistSource);
-  return {...task, milestone:metadata.milestone===true,steps:taskChecklist(metadata)};
+  return {...task, milestone:metadata.milestone===true,tags:typeof metadata.tags==="string"?metadata.tags:"",steps:taskChecklist(metadata)};
 }
 
 export function createTaskService(db,{clock=Date.now,id=randomUUID}={}) {
@@ -121,6 +121,21 @@ export function createTaskService(db,{clock=Date.now,id=randomUUID}={}) {
     const when=date(options.occurredOn,'occurredOn');
     activityWrite.run(newId(),taskId,kind,actor,detail,when?Date.parse(when+'T00:00:00+08:00'):now,now);
   }
+  function editorMetadata(input,metadata) {
+    if(input.tags!==undefined) metadata.tags=text(input.tags,'tags',100);
+    if(input.steps!==undefined) {
+      if(!Array.isArray(input.steps)||input.steps.length>100) throw invalid('Invalid checklist');
+      const used=new Set();
+      metadata.checklist=input.steps.map(step=>{
+        object(step,'checklist item');
+        const id=text(step.id,'checklist id',240,true);
+        if(used.has(id)||typeof step.done!=='boolean') throw invalid('Invalid checklist item');
+        used.add(id);
+        return {id,title:text(step.title,'checklist title',120,true),done:step.done};
+      });
+    }
+    return metadata;
+  }
   function create(input) {
     object(input,'task');
     if(input.milestone!==undefined&&typeof input.milestone!=='boolean') throw invalid('Invalid milestone flag');
@@ -145,7 +160,7 @@ export function createTaskService(db,{clock=Date.now,id=randomUUID}={}) {
       if(!Number.isSafeInteger(high)||high>=Number.MAX_SAFE_INTEGER) throw conflict('No available task number');
       reserve.run(task.id,high+1);
       insert.run(...insertColumns.map((_,i)=>i===0?task.id:task[Object.keys(fields)[i-1]]));
-      const metadata={};
+      const metadata=editorMetadata(input,{});
       if(input.milestone===true)metadata.milestone=true;
       if(input.manualProjectChoice===true&&task.projectId===null)metadata.projectAssignmentManual=true;
       if(Object.keys(metadata).length)saveMetadata.run(JSON.stringify(metadata),task.id);
@@ -173,7 +188,7 @@ export function createTaskService(db,{clock=Date.now,id=randomUUID}={}) {
   }
   function update(taskId,patch,options={}) {
     object(patch,'task patch');
-    if(Object.keys(patch).some(k=>!writable.includes(k)&&k!=='milestone')) throw invalid('Unsupported task field');
+    if(Object.keys(patch).some(k=>!writable.includes(k)&&!['milestone','tags','steps'].includes(k))) throw invalid('Unsupported task field');
     if(patch.milestone!==undefined&&typeof patch.milestone!=='boolean') throw invalid('Invalid milestone flag');
     return mutate(taskId,options,task=>{
       if(task.deletedAt!==null||!open.has(task.status)) throw conflict('Task is not open');
@@ -183,10 +198,14 @@ export function createTaskService(db,{clock=Date.now,id=randomUUID}={}) {
       const changed=writable.filter(k=>task[k]!==next[k]);
       const milestoneChange=patch.milestone!==undefined&&patch.milestone!==task.milestone;
       const manualUnassign=task.projectId!==null&&next.projectId===null&&options.actor!=='board-rule';
-      if(milestoneChange||manualUnassign){
-        const metadata=checklistMetadata(readMetadata.get(task.id)?.legacy_json);
+      const editorChange=patch.tags!==undefined||patch.steps!==undefined;
+      if(milestoneChange||manualUnassign||editorChange){
+        const metadata=editorMetadata(patch,checklistMetadata(readMetadata.get(task.id)?.legacy_json));
         if(milestoneChange){metadata.milestone=patch.milestone;changed.push('milestone');}
         if(manualUnassign)metadata.projectAssignmentManual=true;
+        if(patch.tags!==undefined&&patch.tags!==task.tags)changed.push('tags');
+        if(patch.steps!==undefined&&JSON.stringify(metadata.checklist)!==JSON.stringify(task.steps))changed.push('steps');
+        if(!changed.length&&!manualUnassign) return {};
         return {next,kind:'updated',detail:changed.join(','),metadata};
       }
       return changed.length?{next,kind:'updated',detail:changed.join(',')}:{};

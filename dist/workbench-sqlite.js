@@ -1,0 +1,126 @@
+"use strict";
+
+// Loaded only in the original-workbench SQLite review mode. The old browser
+// store is never a fallback database when a server write fails.
+function isWorkbenchSqlite() {
+  return document.body?.dataset?.workbenchSqlite==="true";
+}
+const workbenchSqliteState={authenticated:false,busy:false,request:null,pending:false,reloading:false};
+const workbenchLocalPreferences="niuma-sqlite-review-preferences-v1";
+async function workbenchSqliteRequest(path,body) {
+  if(!isWorkbenchSqlite()||typeof path!=="string"||!/^\/api\/(?!\/)/.test(path)) throw Error("联调地址无效");
+  const url=new URL(path,location.origin);
+  if(url.origin!==location.origin) throw Error("联调只能访问本机当前实例");
+  const request=await fetch(url,{credentials:"same-origin",redirect:"error",cache:"no-store",
+    ...(body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})});
+  const answer=await request.json().catch(()=>({error:"联调服务没有返回有效数据"}));
+  if(!request.ok) throw Object.assign(Error(answer.error??"联调请求失败"),{status:request.status});
+  return answer;
+}
+function applyWorkbenchSqlite(snapshot) {
+  const refs=new Map();
+  for(const row of snapshot.taskOrigins??[]) if(!refs.has(row.taskId)) refs.set(row.taskId,row);
+  let preferences;
+  try{preferences=JSON.parse(localStorage.getItem(workbenchLocalPreferences)??"null");}catch{}
+  if(!workbenchSqliteState.authenticated) data.settings={...defaults,...snapshot.legacyLayout,...preferences};
+  const status=row=>["todo","doing","waiting"].includes(row.status)?row.status:"todo";
+  data.lists=snapshot.lists.map((row,index)=>({...row,color:row.color??colors[index%colors.length]}));
+  data.projects=snapshot.projects.map(row=>({...row,aliases:Array.isArray(row.aliases)?row.aliases.join("，"):row.aliases??""}));
+  data.tasks=snapshot.tasks.map(row=>{
+    const origin=refs.get(row.id);
+    return {id:row.id,number:row.number,sqliteRevision:row.revision,title:row.title,notes:row.notes??"",list:row.listId??"",
+      projectId:row.projectId??"",priority:Object.hasOwn(priorities,row.priority)?row.priority:"none",date:row.dueDate??"",
+      time:row.dueTime??"",startDate:row.startDate??"",startTime:row.startTime??"",done:row.status==="done",stage:status(row),
+      closedAt:row.status==="closed"?row.closedAt||1:undefined,completedDate:row.completedDate??"",created:row.createdAt,
+      tags:row.tags??"",milestone:Boolean(row.milestone),steps:row.steps??[],sample:false,
+      hearingRecordId:origin?.hearingRecordId,hearingRecordTitle:origin?.hearingRecordTitle};
+  });
+  if(typeof workspaceTaskNumbers!=="undefined") {
+    workspaceTaskNumbers.clear();
+    for(const task of data.tasks) workspaceTaskNumbers.set(task.id,task.number);
+  }
+}
+async function refreshWorkbenchSqlite() {
+  if(!isWorkbenchSqlite()) return false;
+  if(workbenchSqliteState.request) {
+    try {await workbenchSqliteState.request;} catch {return false;}
+    return refreshWorkbenchSqlite();
+  }
+  const request=workbenchSqliteRequest("/api/workspace");
+  workbenchSqliteState.request=request;
+  try {
+    const snapshot=await request;
+    applyWorkbenchSqlite(snapshot);
+    workbenchSqliteState.authenticated=true;
+    render();
+    return true;
+  } catch(error) {
+    if(error.status===401) {
+      workbenchSqliteState.authenticated=false;
+      if(!dialog.open||!$("workbench-sqlite-unlock")) openWorkbenchSqliteLogin();
+    }
+    return false;
+  } finally {if(workbenchSqliteState.request===request) workbenchSqliteState.request=null;}
+}
+function blockWorkbenchSqliteWrite() {
+  toast("这项操作暂未接入 SQLite，未保存");
+  void refreshWorkbenchSqlite();
+}
+function nativeWorkbenchDraft(row) {
+  const value={
+    title:row.title,notes:row.notes??"",priority:row.priority??"none",
+    projectId:row.projectId||null,listId:row.list||null,
+    startDate:row.startDate||null,startTime:row.startTime||null,dueDate:row.date||null,dueTime:row.time||null,
+    milestone:Boolean(row.milestone),status:["todo","doing","waiting"].includes(row.stage)?row.stage:"todo",
+    tags:row.tags??"",steps:(row.steps??[]).map(step=>({id:step.id||uid(),title:step.title,done:Boolean(step.done)})),
+  };
+  return value;
+}
+async function runWorkbenchSqliteMutation(path,body,message,{onSaved}={}) {
+  if(workbenchSqliteState.busy) return false;
+  if(!workbenchSqliteState.authenticated) {openWorkbenchSqliteLogin();return false;}
+  workbenchSqliteState.busy=true;
+  try {
+    const result=await workbenchSqliteRequest(path,body);
+    onSaved?.(result);
+    const refreshed=await refreshWorkbenchSqlite();
+    toast(refreshed?message:(message+"，请重新打开页面读取最新数据"));
+    return result;
+  } catch(error) {
+    if(error.status===409) toast("记录已变化，本次未保存。请保留修改内容，关闭后重新打开核对。");
+    else toast(error.message||"SQLite 保存失败，本次未保存");
+    return false;
+  } finally {workbenchSqliteState.busy=false;}
+}
+function workbenchSqliteTaskTransition(task,action,message,options={}) {
+  return runWorkbenchSqliteMutation("/api/tasks/transition",{id:task.id,expectedRevision:task.sqliteRevision,action},message,options);
+}
+function openWorkbenchSqliteLogin() {
+  modal("解锁牛马罗盘联调",'<form id="workbench-sqlite-unlock" class="collab-form">'+
+    '<p class="settings-note">原界面现连接独立的 SQLite 验收库。请使用启动窗口显示的临时口令。</p>'+
+    '<label class="field full"><span>临时口令</span><input type="password" name="key" required maxlength="256" autocomplete="off"></label>'+
+    '<p id="workbench-sqlite-auth-status" role="status" class="settings-note"></p>'+
+    '<div class="modal-foot"><button class="primary" type="submit">进入联调</button></div></form>');
+  const form=$("workbench-sqlite-unlock"),status=$("workbench-sqlite-auth-status");
+  form.elements.key.focus();
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    const button=form.querySelector("button[type=submit]");
+    button.disabled=true;
+    try {
+      await workbenchSqliteRequest("/api/session",{key:form.elements.key.value});
+      form.elements.key.value="";
+      if(await refreshWorkbenchSqlite()) dialog.close();
+      else if(status.isConnected) status.textContent="已验证口令，但未能读取工作区；请重试。";
+    } catch(error) {
+      if(status.isConnected) status.textContent=error.message;
+    } finally {button.disabled=false;}
+  };
+}
+document.addEventListener("DOMContentLoaded",()=>{
+  if(!isWorkbenchSqlite()) return;
+  void refreshWorkbenchSqlite().then(ok=>{if(!ok&&!$("workbench-sqlite-unlock"))openWorkbenchSqliteLogin();});
+  globalThis.addEventListener("focus",()=>{
+    if(!dialog.open&&!workbenchSqliteState.busy&&workbenchSqliteState.authenticated) void refreshWorkbenchSqlite();
+  });
+});
