@@ -1051,12 +1051,15 @@ function bindTaskTagChooser(form) {
   const menu=root?.querySelector("#task-tag-options"),toggle=root?.querySelector(".task-tag-toggle");
   if(!menu||!toggle||!input?.addEventListener) return;
   let suggestions=[],used=[],active=-1;
+  const ui=globalThis.NiumaBoardUI;
+  const drawVue=typeof ui?.renderWorkbenchTaskTags==="function"?()=>ui.renderWorkbenchTaskTags(menu,suggestions,active):null;
   const close=()=>{menu.hidden=true;input.setAttribute("aria-expanded","false");toggle.setAttribute("aria-expanded","false");input.removeAttribute("aria-activedescendant");};
   const names=()=>taskTagInventory().map(([name])=>name);
   const open=(browse=false)=>{
     ({rows:suggestions,used}=taskTagSuggestions(input.value,names(),browse));
     active=-1;
-    menu.innerHTML=suggestions.map(({name,create},index)=>'<button type="button" tabindex="-1" role="option" aria-selected="false"'+
+    if(drawVue) drawVue();
+    else menu.innerHTML=suggestions.map(({name,create},index)=>'<button type="button" tabindex="-1" role="option" aria-selected="false"'+
       attr("id","task-tag-option-"+index)+attr("data-tag-option",index)+'>'+
       (create?icon("plus"):'<span class="task-tag-option-dot" aria-hidden="true"></span>')+
       '<span>'+(create?"新建标签：":"")+esc(name)+'</span></button>').join("")||
@@ -1086,7 +1089,8 @@ function bindTaskTagChooser(form) {
     if(!suggestions.length) return;
     active=active<0?(event.key==="ArrowDown"?0:suggestions.length-1):
       (active+(event.key==="ArrowDown"?1:suggestions.length-1))%suggestions.length;
-    for(const option of menu.querySelectorAll("[data-tag-option]")) option.setAttribute("aria-selected",String(Number(option.dataset.tagOption)===active));
+    if(drawVue) drawVue();
+    else for(const option of menu.querySelectorAll("[data-tag-option]")) option.setAttribute("aria-selected",String(Number(option.dataset.tagOption)===active));
     const option=menu.querySelector('[data-tag-option="'+active+'"]');
     input.setAttribute("aria-activedescendant",option.id);
     option.scrollIntoView({block:"nearest"});

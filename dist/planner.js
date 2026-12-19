@@ -483,8 +483,14 @@ function bindFiles(form,t) {
   const draft={kept:[...(t.attachments??[])],added:[]};
   attachmentEditor.set(form,draft);
   const host=$("editor-files"), input=$("editor-file-add");
+  const ui=globalThis.NiumaBoardUI;
   const draw=()=>{
-    host.innerHTML=[...draft.kept,...draft.added].map(a=>'<div class="attachment-row"><button class="result" type="button"'+attr("data-download-file",a.id)+
+    const files=[...draft.kept,...draft.added];
+    if(typeof ui?.renderWorkbenchTaskAttachments==="function") {
+      ui.renderWorkbenchTaskAttachments(host,files.map(({id,name,size})=>({id,name,sizeLabel:fileSize(size)})));
+      return;
+    }
+    host.innerHTML=files.map(a=>'<div class="attachment-row"><button class="result" type="button"'+attr("data-download-file",a.id)+
       '><strong>'+esc(a.name)+'</strong><small>'+fileSize(a.size)+'</small></button>'+
       '<button type="button" class="icon-btn"'+attr("data-remove-file",a.id)+' aria-label="移除附件">'+icon("close")+'</button></div>').join("");
   };
