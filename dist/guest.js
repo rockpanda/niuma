@@ -17,6 +17,17 @@ function node(tag,text,css) {
   if(css) el.className=css;
   return el;
 }
+async function submitGuestReply(id,text,submit) {
+  submit.disabled=true;
+  try {
+    await api("reply",{id,text});
+    await inbox();
+  } catch(error) {
+    byId("guest-status").textContent=error.message;
+  } finally {
+    if(submit.isConnected) submit.disabled=false;
+  }
+}
 function displayRequest(r) {
   const card=node("section",undefined,"tool-tile");
   card.append(node("h3",r.title),node("p",r.detail,"collab-message"));
@@ -35,14 +46,7 @@ function displayRequest(r) {
   form.append(label,submit);
   form.onsubmit=async e=>{
     e.preventDefault();
-    submit.disabled=true;
-    try {
-      await api("reply",{id:r.id,text:input.value});
-      await inbox();
-    } catch(error) {
-      byId("guest-status").textContent=error.message;
-      submit.disabled=false;
-    }
+    await submitGuestReply(r.id,input.value,submit);
   };
   card.append(form);
   return card;
@@ -51,7 +55,11 @@ async function inbox() {
   try {
     const {requests}=await api("inbox");
     const ordered=[...requests.filter(r=>r.id===selectedId),...requests.filter(r=>r.id!==selectedId)];
-    byId("guest-requests").replaceChildren(...ordered.map(displayRequest));
+    const target=byId("guest-requests");
+    const ui=globalThis.NiumaBoardUI;
+    if(typeof ui?.renderGuestRequests==="function") ui.renderGuestRequests(target,
+      ordered.map(r=>({id:r.id,title:r.title,detail:r.detail,reply:r.reply?{text:r.reply.text}:undefined})),submitGuestReply);
+    else target.replaceChildren(...ordered.map(displayRequest));
     byId("guest-status").textContent=requests.length?"":"暂无协作请求";
   } catch(error) {
     byId("guest-status").textContent=error.message;

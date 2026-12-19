@@ -157,20 +157,35 @@ function rankCollaborators(people,value) {
   }).filter(result=>!query||result.score>0).sort((a,b)=>b.score-a.score).map(result=>result.person);
 }
 function collabPanel() {
-  const head=pageHeading("按需协作","选择接收人和共享正文，处理结果后由你写回本地任务。")+
-    operationSteps("按需协作操作步骤",[
+  const head=pageHeading("按需协作","选择接收人和共享正文，处理结果后由你写回本地任务。");
+  const steps=[
       "远程协作从双方都能打开的 HTTPS 工作台开始。输入部署时设置的所有者口令，点击「连接协作服务」。在 Mac 本机试用时，可以从菜单栏「罗盘 → 复制所有者口令」获取口令。",
       "常用联系人点击「邀请成员」，填写姓名、项目和角色。把生成的链接与一次性校验码分别交给对方，请对方先验证加入。只协作一次时，可直接在请求中选择「临时参与者」。",
       "点击「发起协作」，关联本地任务，选接收人并填写共享正文。点击「预览请求」，核对后点击「创建请求并取链接」，把链接发给对方。临时参与者还需要校验码。",
       "对方提交结果后，点「刷新回复」，打开对应请求并核对内容，最后点「确认写回任务备注」。"
-    ]);
+    ];
+  const ui=globalThis.NiumaBoardUI;
+  if(typeof ui?.renderOwnerCollaboration==="function") {
+    const overview=collaboration.overview;
+    const model={steps,error:collaboration.error??"",overview:overview?{
+      feishu:Boolean(overview.features?.feishu),
+      members:overview.members.map(m=>({id:m.id,label:memberLabel(m),active:Boolean(m.active),feishuLinked:Boolean(m.feishuLinked)})),
+      requests:overview.requests.map(r=>({id:r.id,title:r.title,recipient:r.recipient,statusLabel:collabState[r.status]??"",canGetLink:r.status==="sent",feishu:Boolean(r.feishu)}))
+    }:undefined};
+    queueMicrotask(()=>{
+      const target=$("advanced-panel")?.querySelector("[data-vue-owner-collab]");
+      if(view==="collab"&&target) ui.renderOwnerCollaboration(target,model);
+    });
+    return head+'<div data-vue-owner-collab style="display:contents"></div>';
+  }
+  const legacyHead=head+operationSteps("按需协作操作步骤",steps);
   if(!collaboration.overview) {
-    return head+'<section class="tool-tile"><form class="collab-form" id="collab-login">'+
+    return legacyHead+'<section class="tool-tile"><form class="collab-form" id="collab-login">'+
       field("所有者口令",'<input id="collab-key" type="password" required autocomplete="current-password">',true)+
       '<button class="primary">连接协作服务</button></form><p class="tool-empty" role="status">'+esc(collaboration.error)+'</p></section>';
   }
   const {members,requests,features}=collaboration.overview;
-  return head+'<section class="tool-tile collab-card"><div class="tool-controls">'+
+  return legacyHead+'<section class="tool-tile collab-card"><div class="tool-controls">'+
     '<button class="primary" id="collab-compose">发起协作</button><button class="secondary" id="collab-add">邀请成员</button>'+
     '<button class="secondary" id="collab-refresh">刷新回复</button></div></section>'+
     '<section class="tool-tile collab-card"><h3>协作通讯录</h3>'+
