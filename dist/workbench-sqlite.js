@@ -20,6 +20,14 @@ async function workbenchSqliteRequest(path,body) {
 function applyWorkbenchSqlite(snapshot) {
   const refs=new Map();
   for(const row of snapshot.taskOrigins??[]) if(!refs.has(row.taskId)) refs.set(row.taskId,row);
+  const activities=new Map();
+  const labels={created:"创建任务",updated:"更新任务",progress:"记录进展",checklist:"更新子任务",
+    complete:"完成任务",reopen:"重新打开任务",close:"关闭任务",restore:"恢复任务",delete:"删除任务"};
+  for(const row of snapshot.taskActivities??[]) {
+    const items=activities.get(row.taskId)??[];
+    items.push({when:row.whenAt,message:labels[row.kind]??"任务动态"});
+    activities.set(row.taskId,items);
+  }
   let preferences;
   try{preferences=JSON.parse(localStorage.getItem(workbenchLocalPreferences)??"null");}catch{}
   if(!workbenchSqliteState.authenticated) data.settings={...defaults,...snapshot.legacyLayout,...preferences};
@@ -32,7 +40,7 @@ function applyWorkbenchSqlite(snapshot) {
       projectId:row.projectId??"",priority:Object.hasOwn(priorities,row.priority)?row.priority:"none",date:row.dueDate??"",
       time:row.dueTime??"",startDate:row.startDate??"",startTime:row.startTime??"",done:row.status==="done",stage:status(row),
       closedAt:row.status==="closed"?row.closedAt||1:undefined,completedDate:row.completedDate??"",created:row.createdAt,
-      tags:row.tags??"",milestone:Boolean(row.milestone),steps:row.steps??[],sample:false,
+      tags:row.tags??"",milestone:Boolean(row.milestone),steps:row.steps??[],activity:activities.get(row.id)??[],sample:false,
       hearingRecordId:origin?.hearingRecordId,hearingRecordTitle:origin?.hearingRecordTitle};
   });
   if(typeof workspaceTaskNumbers!=="undefined") {
@@ -61,6 +69,14 @@ async function refreshWorkbenchSqlite() {
     }
     return false;
   } finally {if(workbenchSqliteState.request===request) workbenchSqliteState.request=null;}
+}
+function saveWorkbenchSqlitePreferences(message) {
+  try {
+    const {name,showMetrics,showSidebar,sort}=data.settings;
+    localStorage.setItem(workbenchLocalPreferences,JSON.stringify({name,showMetrics,showSidebar,sort}));
+    render();
+    if(message)toast(message);
+  } catch {toast("本浏览器没有保存显示设置");}
 }
 function blockWorkbenchSqliteWrite() {
   toast("这项操作暂未接入 SQLite，未保存");

@@ -1,0 +1,144 @@
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {openDatabase} from '../../database/sqlite.mjs';
+import {createPreviewServer} from '../../database/preview-server.mjs';
+import {createTaskService} from '../../database/task-service.mjs';
+import {createCatalogService} from '../../database/catalog-service.mjs';
+import {createWorkspaceAdapters} from '../../database/workspace-adapters.mjs';
+import {checkSqliteCatalog} from './sqlite-catalog-parity.mjs';
+
+const root=await mkdtemp(join(tmpdir(),'niuma-sqlite-workbench-browser-'));
+const dbPath=join(root,'test.sqlite');
+const folder=fileURLToPath(new URL('../../dist/',import.meta.url));
+const key='browser-test-key-only';
+const chrome=process.env.CHROME_BIN??(process.platform==='darwin'?'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome':'google-chrome');
+let db=openDatabase(dbPath), server,child,socket,childError;
+const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function poll(callback,label='condition') {
+  let last;
+  const deadline=Date.now()+14000;
+  while(Date.now()<deadline) {
+    if(childError) throw childError;
+    try{const current=await callback();if(current)return current;}catch(error){last=error;}
+    await wait(80);
+  }
+  throw new Error(label+' did not become ready',{cause:last});
+}
+async function start(port=0) {
+  server=createPreviewServer({db,key,workbenchDirectory:folder});
+  server.listen(port,'127.0.0.1');
+  await once(server,'listening');
+  return server.address().port;
+}
+async function stop() {
+  if(!server?.listening) return;
+  const closed=once(server,'close');
+  server.closeEventStreams();
+  server.close();
+  server.closeAllConnections();
+  await closed;
+}
+try {
+  const catalog=createCatalogService(db);
+  const project=catalog.createProject({name:'集成测试项目'});
+  const list=catalog.createList({name:'客户项目'});
+  const created=createTaskService(db).create({title:'初始样例',projectId:project.id,listId:list.id,priority:'high'});
+  const day=new Date(Date.now()+28800000).toISOString().slice(0,10);
+  db.prepare('INSERT INTO meetings(id,source_key,title,recorded_at,summary) VALUES(?,?,?,?,?)').run(
+    'fixture-meeting','fixture-meeting-key','联调合成会议',new Date().toISOString(),'## 会议决定\n- 核对合成环境');
+  const intake=createWorkspaceAdapters(db);
+  intake.acceptDraft({kind:'weixin',scope:'fixture',id:'fixture-weixin',
+    body:'联调消息：建议确认演示范围，是否合适？'});
+  const port=await start();
+  const address='http://127.0.0.1:'+port;
+  assert.equal((await fetch(address+'/api/workspace')).status,401);
+  assert.match(await (await fetch(address)).text(),/data-workbench-sqlite="true"/);
+  child=spawn(chrome,['--headless=new','--disable-gpu','--no-first-run','--no-default-browser-check','--disable-background-networking',
+    '--remote-debugging-port=0','--user-data-dir='+join(root,'profile'),'about:blank'],{stdio:'ignore'});
+  child.on('error',error=>{childError=error;});
+  const endpoint=(await poll(()=>readFile(join(root,'profile','DevToolsActivePort'),'utf8'),'Chrome')).split('\n')[0];
+  const [target]=(await (await fetch('http://127.0.0.1:'+endpoint+'/json/list')).json());
+  socket=new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve,reject)=>{socket.addEventListener('open',resolve,{once:true});socket.addEventListener('error',reject,{once:true});});
+  let next=0;
+  const pending=new Map();
+  socket.addEventListener('message',event=>{const msg=JSON.parse(event.data);if(pending.has(msg.id)){pending.get(msg.id)(msg);pending.delete(msg.id);}});
+  const cdp=async(method,params={})=>{
+    const id=++next;let timer;
+    try {
+      const result=await new Promise((resolve,reject)=>{
+        pending.set(id,resolve);timer=setTimeout(()=>reject(Error('Chrome command timed out: '+method)),8000);
+        socket.send(JSON.stringify({id,method,params}));
+      });
+      if(result.error)throw Error(JSON.stringify(result.error));return result.result;
+    } finally {clearTimeout(timer);pending.delete(id);}
+  };
+  async function evaluate(expression) {
+    const result=await cdp('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});
+    if(result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description??result.exceptionDetails.text);
+    return result.result.value;
+  }
+  const signIn=async()=>{
+    await poll(()=>evaluate("Boolean(document.querySelector('#workbench-sqlite-unlock'))"),'SQLite unlock dialog');
+    await evaluate("(()=>{const f=document.querySelector('#workbench-sqlite-unlock');f.elements.key.value="+JSON.stringify(key)+";f.requestSubmit();})()");
+    await poll(()=>evaluate("workbenchSqliteState.authenticated&&!document.querySelector('#dialog').open"),'SQLite session');
+  };
+  await cdp('Emulation.setDeviceMetricsOverride',{width:1360,height:850,deviceScaleFactor:1,mobile:false});
+  await cdp('Page.navigate',{url:address});
+  await signIn();
+  assert.equal(await evaluate("document.body.dataset.vueWorkbench"),'true');
+  assert.equal(await evaluate("data.tasks[0].id"),created.id);
+  await evaluate("document.querySelector('#quick-title').value='联调新增任务';document.querySelector('#quick').requestSubmit()");
+  const task=await poll(()=>evaluate("data.tasks.find(t=>t.title==='联调新增任务')"),'quick create');
+  assert.equal(createTaskService(db).get(task.id).number,task.number);
+  await evaluate("navigate('board');");
+  await evaluate("(()=>{const s=document.querySelector('[data-task-stage=\""+task.id+"\"]');s.value='doing';s.dispatchEvent(new Event('change',{bubbles:true}));})()");
+  await poll(()=>evaluate("data.tasks.find(t=>t.id==='"+task.id+"')?.stage==='doing'"),'board stage');
+  assert.equal(createTaskService(db).get(task.id).status,'doing');
+  await evaluate("(()=>{const f=document.querySelector('[data-board-add=done]');f.elements.title.value='标完成的联调任务';f.requestSubmit()})()");
+  const done=await poll(()=>evaluate("data.tasks.find(t=>t.title==='标完成的联调任务')"),'done lane create');
+  assert.equal(createTaskService(db).get(done.id).completedDate,day);
+  await evaluate("document.querySelector('[data-task=\""+task.id+"\"]').click()");
+  await evaluate("(()=>{const f=document.querySelector('#task-form');f.elements.notes.value='后端编辑确认';f.elements.tags.value='甲，乙';document.querySelector('#step-add').click();f.querySelector('.step-title').value='检查进展';f.requestSubmit()})()");
+  await poll(()=>evaluate("data.tasks.find(t=>t.id==='"+task.id+"')?.notes==='后端编辑确认'"),'task editor save');
+  const persisted=createTaskService(db).get(task.id);
+  assert.equal(persisted.tags,'甲，乙');
+  assert.equal(persisted.steps[0].title,'检查进展');
+  await evaluate("document.querySelector('[data-task=\""+task.id+"\"]').click()");
+  createTaskService(db).update(task.id,{notes:'并行改动'},{expectedRevision:persisted.revision,actor:'integration-e2e'});
+  await evaluate("(()=>{const f=document.querySelector('#task-form');f.elements.notes.value='未覆盖的表单文字';f.requestSubmit()})()");
+  await poll(()=>evaluate("document.querySelector('#toast').innerText.includes('记录已变化')"),'optimistic write conflict');
+  assert.equal(await evaluate("document.querySelector('#task-form').elements.notes.value"),'未覆盖的表单文字');
+  assert.equal(createTaskService(db).get(task.id).notes,'并行改动');
+  await evaluate("document.querySelector('#dialog').close(); refreshWorkbenchSqlite()");
+  await evaluate("document.querySelector('[data-task=\""+task.id+"\"]').click()");
+  await evaluate("document.querySelector('#delete-task').click()");
+  await poll(()=>evaluate("!data.tasks.some(t=>t.id==='"+task.id+"')"),'task delete');
+  assert.ok(createTaskService(db).get(task.id).deletedAt);
+  assert.equal(await evaluate("localStorage.getItem('presales-compass-v1')"),null);
+  const materials=await evaluate("workbenchSqliteRequest('/api/workspace?kind=daily&day="+day+"')");
+  assert.ok(materials.report.materials.items.some(row=>JSON.stringify(row).includes(done.id)));
+
+  await checkSqliteCatalog(evaluate,poll);
+  await stop();
+  db.close();
+  db=openDatabase(dbPath);
+  await start(port);
+  await cdp('Page.reload',{ignoreCache:true});
+  await signIn();
+  assert.ok(await evaluate("data.tasks.some(t=>t.id==='"+done.id+"'&&t.done)"));
+  assert.equal(createTaskService(db).get(task.id).number,task.number);
+  assert.ok(createTaskService(db).get(task.id).deletedAt);
+  console.log('Original Vue workbench ↔ SQLite: auth, task creation/editor/checklist/tags, board stage, completion to report materials, stale conflict, delete and restart persistence passed.');
+} finally {
+  socket?.close();
+  if(child?.pid&&child.exitCode===null){const exited=once(child,'exit');child.kill();await exited;}
+  await stop();
+  db?.close();
+  await rm(root,{recursive:true,force:true});
+}

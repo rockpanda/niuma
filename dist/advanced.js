@@ -953,6 +953,7 @@ let noteType="all", noteQuery="", reviewDate=currentDay(), reviewQuery="", revie
 const reviewDrafts=new Map();
 
 function commitOrganizer(next,message) {
+  if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) {blockWorkbenchSqliteWrite();return false;}
   if(localStorage.getItem(key)!==lastWorkspaceValue) {
     toast("工作台已在其他标签页更新，请刷新后再保存");
     return false;

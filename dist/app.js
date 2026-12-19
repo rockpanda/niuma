@@ -890,12 +890,14 @@ function taskEditor(existing,preset) {
     const next={...t,title,date,list:form.elements.list.value,priority:form.elements.priority.value,time:form.elements.time.value,
       projectId:form.elements.projectId.value,
       tags:splitTaskTags(form.elements.tags.value).join("，"),notes:form.elements.notes.value.trim(),milestone:form.elements.milestone.checked};
-    if(next.list===automaticListOption) next.list=autoListForNewTask({...next,list:""});
+    const automatic=Boolean(automaticListOption&&next.list===automaticListOption);
+    if(automatic) next.list=sqlite?"":autoListForNewTask({...next,list:""});
     if(!existing||title!==t.title||next.list!==t.list||next.projectId!==(t.projectId??"")||next.notes!==t.notes||next.tags!==t.tags) next.sample=false;
     if(planner&&!planner.readRange(form,next)) return;
     advanced?.readTaskFields(form,t,next);
     if(sqlite) {
       const draft=nativeWorkbenchDraft(next);
+      if(automatic)delete draft.listId;
       const path=existing?"/api/tasks/update":t.hearingRecordId?"/api/meetings/task":"/api/tasks/create";
       const body=existing?{id:t.id,expectedRevision:t.sqliteRevision,patch:draft}:t.hearingRecordId?{id:t.hearingRecordId,draft}:{...draft,id:t.id};
       submit.disabled=true;
@@ -1035,6 +1037,8 @@ function changeListState(list,action) {
   const apply=()=>{
     const live=listFor(list.id);
     if(!live||listState(live)!==expected) return toast("清单状态已变更，请重新操作");
+    if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) return runWorkbenchSqliteMutation("/api/lists/"+action,{id:live.id},
+      action==="archive"?"清单已归档":"清单已恢复",{onSaved:()=>{dialog.close();listTab=action==="archive"?"archived":"active";}});
     if(action==="archive") live.archivedAt=Date.now();
     if(action==="restore") {
       if(live.deletedAt) delete live.deletedAt;
@@ -1052,6 +1056,7 @@ function changeListState(list,action) {
   $("list-action-confirm").onclick=apply;
 }
 function transferListTasks(list,remove) {
+  if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) return toast("清单批量转移及永久删除尚未接入本次联调");
   const title=remove?"永久删除清单":"转移清单任务";
   const expected=listState(list);
   if(remove?expected==="active":expected==="trash") return toast("请先归档或恢复清单，再进行此操作");
@@ -1433,7 +1438,8 @@ function settings(draft=data.settings,section="workspace") {
     }
     data.settings={...s,...next,name:next.name.trim()};
     dialog.close();
-    persist("已保存设置");
+    if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) saveWorkbenchSqlitePreferences("已保存本浏览器显示设置");
+    else persist("已保存设置");
   };
   for(const [group,rows] of Object.entries(routes)) {
     for(const [key] of rows) $(key).onclick=()=>select(group,false,key);
@@ -1500,7 +1506,10 @@ document.addEventListener("change",event=>{
     filter=value;collapsed.clear();taskGroupLimits.clear();render();saveTabView();$(id)?.focus();
   }
   if(id==="task-sort-order"&&Object.hasOwn(sorts,value)) {
-    data.settings.sort=value;taskGroupLimits.clear();persist();$(id)?.focus();
+    data.settings.sort=value;taskGroupLimits.clear();
+    if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) saveWorkbenchSqlitePreferences();
+    else persist();
+    $(id)?.focus();
   }
 });
 function toggleNav(open) {

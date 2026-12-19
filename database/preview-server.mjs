@@ -163,7 +163,10 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
         const taskOrigins=workbenchDirectory?db.prepare(`SELECT DISTINCT s.task_id AS taskId,m.id AS hearingRecordId,m.title AS hearingRecordTitle
           FROM task_sources s JOIN meetings m ON m.id=s.source_id JOIN tasks t ON t.id=s.task_id
           WHERE s.source_kind='hearing' AND t.deleted_at IS NULL AND m.deleted_at IS NULL ORDER BY s.task_id,m.id`).all():undefined;
-        return send(200,{tasks:tasks.list({includeClosed:true}), projects:catalog.listProjects(),lists:catalog.listLists(),taskOrigins,
+        const taskActivities=workbenchDirectory?db.prepare(
+          "SELECT taskId,kind,detail,whenAt FROM (SELECT a.task_id AS taskId,a.kind,a.detail,a.occurred_at AS whenAt,ROW_NUMBER() OVER (PARTITION BY a.task_id ORDER BY a.recorded_at DESC,a.rowid DESC) AS position FROM task_activities a JOIN tasks t ON t.id=a.task_id WHERE t.deleted_at IS NULL) WHERE position<=25 ORDER BY taskId,position"
+        ).all():undefined;
+        return send(200,{tasks:tasks.list({includeClosed:true}), projects:catalog.listProjects(),lists:catalog.listLists({includeArchived:Boolean(workbenchDirectory)}),taskOrigins,taskActivities,
           legacyLayout:readLegacyLayoutPreference(db), report:{draft:reports.getReport(kind,day),materials}, reviews:reports.listReviews({from:materials.periodStart,to:materials.periodEnd}),
           kind:materials.kind,day});
       }
@@ -204,6 +207,8 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
         if(pathname==='/api/projects/create') return send(201,{project:catalog.createProject(body)});
         if(pathname==='/api/projects/update') return send(200,{project:catalog.updateProject(id,patch)});
         if(pathname==='/api/lists/create') return send(201,{list:catalog.createList({name:body.name,color:body.color})});
+        if(workbenchDirectory&&pathname==='/api/lists/archive') return send(200,{list:catalog.archiveList(id)});
+        if(workbenchDirectory&&pathname==='/api/lists/restore') return send(200,{list:catalog.restoreList(id)});
         if(pathname==='/api/lists/update') {
           if(!patch||typeof patch!=="object"||Array.isArray(patch)) fail(400,'缺少清单修改内容');
           return send(200,{list:catalog.updateList(id,{name:patch.name,color:patch.color})});
