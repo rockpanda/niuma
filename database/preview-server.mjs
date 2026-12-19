@@ -1,9 +1,9 @@
 import {createServer} from 'node:http';
 import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
-import {readFileSync,mkdtempSync,rmSync,lstatSync,realpathSync} from 'node:fs';
+import {readFileSync,readdirSync,mkdtempSync,rmSync,lstatSync,realpathSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {pathToFileURL} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
 import {openDatabase} from './sqlite.mjs';
 import {createTaskService} from './task-service.mjs';
@@ -16,7 +16,32 @@ const sha=s=>createHash('sha256').update(s).digest();
 const same=(a,b)=>timingSafeEqual(sha(a),sha(b));
 const headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff',
   'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"};
-const assets={'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/style.css':['style.css','text/css']};
+function previewAssets(frontendDirectory) {
+  const assets=new Map();
+  const add=(url,path,mime)=>{
+    if(!lstatSync(path).isFile()) throw Error('无效的预览静态文件');
+    assets.set(url,{content:readFileSync(path),mime});
+  };
+  if(!frontendDirectory) {
+    for(const [url,file,mime] of [['/','index.html','text/html'],['/app.js','app.js','text/javascript'],['/style.css','style.css','text/css']]) {
+      add(url,fileURLToPath(new URL('../preview/'+file,import.meta.url)),mime);
+    }
+    return assets;
+  }
+  try {
+    add('/',join(frontendDirectory,'index.html'),'text/html');
+    const folder=join(frontendDirectory,'assets');
+    if(!lstatSync(folder).isDirectory()) throw Error('无效的静态目录');
+    for(const entry of readdirSync(folder,{withFileTypes:true})) {
+      if(!entry.isFile()||!/^[-\w.]+\.(js|css)$/.test(entry.name)) continue;
+      add('/assets/'+entry.name,join(folder,entry.name),entry.name.endsWith('.js')?'text/javascript':'text/css');
+    }
+    if(![...assets.keys()].some(url=>url.endsWith('.js'))) throw Error('缺少构建脚本');
+  } catch {
+    throw Error('请先运行 npm --prefix frontend run build 生成 Vue 预览页面');
+  }
+  return assets;
+}
 async function readBody(req) {
   if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']??'')) fail(415,'需要 JSON');
   const limit=1024*1024;
@@ -28,8 +53,9 @@ async function readBody(req) {
   return data;
 }
 
-export function createPreviewServer({db,key,clock=Date.now}={}) {
+export function createPreviewServer({db,key,clock=Date.now,frontendDirectory}={}) {
   if(typeof key!=='string'||key.length<16||key.length>256) throw Error('请设置 16–256 字符的 NIUMA_PREVIEW_KEY');
+  const assets=previewAssets(frontendDirectory);
   const tasks=createTaskService(db,{clock}), catalog=createCatalogService(db,{clock}), reports=createReportService(db,{clock});
   const sessions=new Map(), ttl=12*3600000, maxSessions=10;
   let failures=[];
@@ -45,9 +71,8 @@ export function createPreviewServer({db,key,clock=Date.now}={}) {
       if(req.method==='POST'&&req.headers.origin!==origin) fail(403,'请求来源无效');
       if(typeof req.url!=='string'||!req.url.startsWith('/')||req.url.startsWith('//')) fail(400,'无效的路径');
       const {pathname,searchParams}=new URL(req.url,origin);
-      if(req.method==='GET'&&Object.hasOwn(assets,pathname)) {
-        const [file,mime]=assets[pathname];
-        const content=readFileSync(new URL('../preview/'+file,import.meta.url));
+      if(req.method==='GET'&&assets.has(pathname)) {
+        const {content,mime}=assets.get(pathname);
         res.writeHead(200,{...headers,'Content-Type':mime+'; charset=utf-8'});return res.end(content);
       }
       const now=clock();
@@ -100,11 +125,13 @@ export function createPreviewServer({db,key,clock=Date.now}={}) {
 }
 
 function cli() {
-  const {values}=parseArgs({options:{demo:{type:'boolean'},workspace:{type:'string'},port:{type:'string',default:'64130'},help:{type:'boolean'}}});
-  if(values.help) {console.log('用法：NIUMA_PREVIEW_KEY=… node database/preview-server.mjs (--demo | --workspace <迁移结果目录>) [--port 64130]');return;}
+  const {values}=parseArgs({options:{demo:{type:'boolean'},workspace:{type:'string'},port:{type:'string',default:'64130'},ui:{type:'string',default:'classic'},help:{type:'boolean'}}});
+  if(values.help) {console.log('用法：NIUMA_PREVIEW_KEY=… node database/preview-server.mjs (--demo | --workspace <迁移结果目录>) [--port 64130] [--ui classic|vue]');return;}
   if(Boolean(values.demo)===Boolean(values.workspace)) throw Error('必须且只能选择 --demo 或 --workspace <迁移结果目录>');
   const key=process.env.NIUMA_PREVIEW_KEY;
   if(typeof key!=='string'||key.length<16||key.length>256) throw Error('请先设置至少 16 字符的 NIUMA_PREVIEW_KEY');
+  if(!['classic','vue'].includes(values.ui)) throw Error('请选择 classic 或 vue 预览界面');
+  const frontendDirectory=values.ui==='vue'?fileURLToPath(new URL('../frontend/build/',import.meta.url)):undefined;
   const port=Number(values.port);
   if(!Number.isInteger(port)||port<1024||port>65535||[64034,64035,4177].includes(port)) throw Error('请选择独立的非既有罗盘端口');
   const path=values.demo?mkdtempSync(join(tmpdir(),'niuma-v13-demo-')):realpathSync(values.workspace);
@@ -124,7 +151,7 @@ function cli() {
       const project=catalog.createProject({name:'示例客户交付'}),list=catalog.createList({name:'客户项目'});
       tasks.create({title:'核对迁移预演清单',projectId:project.id,listId:list.id,notes:'这是一条合成示例，不属于真实工作区。'});
     }
-    const server=createPreviewServer({db,key});
+    const server=createPreviewServer({db,key,frontendDirectory});
     server.once('close',clean);
     server.once('error',error=>{clean();console.error(error.code==='EADDRINUSE'?'预览端口已占用':'预览服务无法启动');process.exitCode=1;});
     for(const signal of ['SIGINT','SIGTERM']) process.once(signal,()=>{server.close();server.closeIdleConnections();});

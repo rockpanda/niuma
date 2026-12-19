@@ -10,7 +10,7 @@ bash ./启动预览.command
 
 可以体验：任务创建、归项目/清单、更新进展、完成/关闭、固定短编号和版本冲突保护；按北京时间看同一库的日报/周报素材、保存自己的草稿；查看本期复盘。旧版入口不受影响。
 
-如果直接使用 Git 源码，也可在仓库根目录运行 `bash preview/启动预览.command`。
+如果直接使用 Git 源码，也可在仓库根目录运行 `bash preview/启动预览.command`。Vue 前端工程化预览可在 [frontend/](../frontend/README.md) 执行 `npm ci`、`npm run build` 后从仓库根目录运行 `bash preview/启动预览.command --ui vue`；联调备份副本时可同时传入 `--workspace`。
 
 ## 用备份副本联调
 

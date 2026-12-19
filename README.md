@@ -21,6 +21,20 @@ bash preview/启动预览.command
 
 按提示设置至少 16 字符的临时口令，浏览器访问终端显示的本机地址（默认 `http://127.0.0.1:64130/`）。默认使用临时示例库，停服后清除示例编辑。可以另建验收目录导入 v1.2.3 备份副本，参照[预览启动与迁移说明](preview/README.md)。
 
+### Vue 前端工程化预览
+
+在重构分支安装前端锁定依赖并构建：
+
+```sh
+cd frontend
+npm ci
+npm run build
+cd ..
+bash preview/启动预览.command --ui vue
+```
+
+新版预览使用 Vue 3、TypeScript、Pinia、Vue Router 与 Vite，已接通任务、项目、清单、日报周报与复盘的 SQLite API。详细的模块职责、开发命令和验收范围见 [frontend/README.md](frontend/README.md)。
+
 以下日常使用和安装说明适用于 v1.2.3 稳定基线。实际可下载的安装包以发布页为准。
 
 ## 下载与安装

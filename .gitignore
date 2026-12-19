@@ -30,3 +30,6 @@ settings.json
 *.sqlite
 *.sqlite-*
 !preview/启动预览.command
+
+# Vue frontend build (reproducible via npm ci and npm run build)
+/frontend/build/

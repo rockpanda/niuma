@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
+import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {test} from 'node:test';
 import {createImIntake} from '../im-intake.mjs';
 let runtime;
@@ -49,6 +52,40 @@ test('真实 HTTP 预览：登录、来源隔离、版本冲突和工作报告',
  assert.equal(view.report.draft.body,'人工正文');
  assert.equal(view.report.materials.items[0].number,task.number);
  assert.equal(view.tasks[0].status,'done');
+});
+
+test('Vue 预览仅提供构建资源，沿用本机授权和业务 API',gate,async t=>{
+ const [{openDatabase},{createPreviewServer}]=runtime;
+ const directory=mkdtempSync(join(tmpdir(),'niuma-vue-assets-'));
+ const db=openDatabase(':memory:');
+ mkdirSync(join(directory,'assets'));
+ writeFileSync(join(directory,'index.html'),'<script type="module" src="/assets/index-test.js"></script>');
+ writeFileSync(join(directory,'assets','index-test.js'),'console.log("synthetic");');
+ writeFileSync(join(directory,'assets','index-test.css'),'body{}');
+ writeFileSync(join(directory,'assets','private.json'),'{}');
+ writeFileSync(join(directory,'private.json'),'{}');
+ const server=createPreviewServer({db,key:secret,frontendDirectory:directory});
+ server.listen(0,'127.0.0.1');
+ await once(server,'listening');
+ t.after(async()=>{server.closeAllConnections();await new Promise(r=>server.close(r));db.close();rmSync(directory,{recursive:true,force:true});});
+ const origin='http://127.0.0.1:'+server.address().port;
+ const read=path=>fetch(origin+path);
+ const index=await read('/');
+ assert.equal(index.status,200);
+ assert.match(index.headers.get('content-security-policy'),/script-src 'self'/);
+ assert.match(await index.text(),/index-test.js/);
+ const script=await read('/assets/index-test.js');
+ assert.equal(script.status,200);
+ assert.match(script.headers.get('content-type'),/^text\/javascript/);
+ assert.match((await read('/assets/index-test.css')).headers.get('content-type'),/^text\/css/);
+ for(const path of ['/assets/private.json','/private.json','/assets/%2e%2e/private.json','/app.js','/api/workspace']) {
+  assert.equal((await read(path)).status,401);
+ }
+ const login=await fetch(origin+'/api/session',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({key:secret})});
+ assert.equal(login.status,200);
+ const cookie=login.headers.get('set-cookie').split(';')[0];
+ assert.equal((await fetch(origin+'/api/workspace',{headers:{cookie}})).status,200);
+ assert.equal((await fetch(origin+'/assets/private.json',{headers:{cookie}})).status,404);
 });
 
 test('同一库承接微信接收器、钉钉已验证草稿、听记和 Harness/MCP；重放只留一份',gate,t=>{

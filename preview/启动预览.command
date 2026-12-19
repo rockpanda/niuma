@@ -16,5 +16,10 @@ if [[ -z "${NIUMA_PREVIEW_KEY:-}" ]]; then
   printf '\n'
   export NIUMA_PREVIEW_KEY
 fi
-if [[ $# -eq 0 ]]; then set -- --demo; fi
+# Allow UI selection without having to specify a workspace for the demo.
+mode_set=false
+for arg in "$@"; do
+  if [[ "$arg" == --demo || "$arg" == --workspace || "$arg" == --workspace=* ]]; then mode_set=true; fi
+done
+if [[ "$mode_set" == false ]]; then set -- --demo "$@"; fi
 exec "$node_bin" database/preview-server.mjs "$@" --port "${NIUMA_PREVIEW_PORT:-64130}"
