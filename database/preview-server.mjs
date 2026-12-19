@@ -1,3 +1,4 @@
+import {createOrganizer} from './organizer-service.mjs';
 import {createServer} from 'node:http';
 import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
 import {readFileSync,readdirSync,mkdtempSync,rmSync,lstatSync,realpathSync} from 'node:fs';
@@ -62,6 +63,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory}={}
   const assets=previewAssets(frontendDirectory);
   const tasks=createTaskService(db,{clock}), catalog=createCatalogService(db,{clock}), reports=createReportService(db,{clock});
   const intake=createIntakeService(db,{clock});
+  const organizer=createOrganizer(db,{tasks,catalog,clock});
   const sessions=new Map(), ttl=12*3600000, maxSessions=10;
   const events=createPreviewEvents(db,{clock,sessionActive:(token,now)=>(sessions.get(token)??0)>now});
   let failures=[];
@@ -99,6 +101,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory}={}
       if(!sessions.has(token)) fail(401,'请先解锁预览');
       if(pathname==='/api/events'&&req.method==='GET') return events.subscribe(req,res,token,headers);
       if(req.method==='GET') {
+        if(pathname==='/api/organizer') return send(200,organizer.list());
         const page=searchParams.get('page')??1, q=searchParams.get('q')??'', id=searchParams.get('id')??'';
         if(pathname==='/api/meetings') return send(200,intake.listMeetings({q,page,month:searchParams.get('month')??''}));
         if(pathname==='/api/meetings/detail') return send(200,intake.getMeeting(id));
@@ -126,10 +129,21 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory}={}
       if(req.method==='POST') {
         const body=await readBody(req);
         const {id,expectedRevision,patch,action,result,text}=body;
+        const organizerMatch=pathname.match(/^\/api\/organizer\/(templates|ideas|categories)\/(save|delete|task)$/);
+        if(organizerMatch) {
+          const [,kind,op]=organizerMatch;
+          if(op==='task'&&kind!=='categories') return send(201,{task:organizer.fromOrganizer(kind,body)});
+          const handler=({templates:{save:organizer.saveTemplate,delete:organizer.deleteTemplate},
+            ideas:{save:organizer.saveIdea,delete:organizer.deleteIdea},
+            categories:{save:organizer.saveCategory,delete:organizer.deleteCategory}})[kind][op];
+          if(handler)return send(200,handler(body));
+        }
+
         if(pathname==='/api/tasks/create') {
-          const {title,notes,projectId,listId,dueDate,dueTime,startDate,startTime,priority}=body;
+          const {title,notes,projectId,listId,dueDate,dueTime,startDate,startTime,priority,status}=body;
+          if(status!==undefined&&!["todo","doing","waiting"].includes(status)) fail(400,"无效的初始任务状态");
           const assignment=catalog.matchAssignment({kind:'web',title,notes:notes??'',projectId,listId});
-          return send(201,{task:tasks.create({title,notes,dueDate,dueTime,startDate,startTime,priority,...assignment,actor:'web'})});
+          return send(201,{task:tasks.create({title,notes,dueDate,dueTime,startDate,startTime,priority,status,...assignment,actor:'web'})});
         }
         if(pathname==='/api/tasks/update') return send(200,{task:tasks.update(id,patch,{expectedRevision,actor:'web'})});
         if(pathname==='/api/tasks/transition') return send(200,{task:tasks.transition(id,action,{expectedRevision,result,actor:'web'})});

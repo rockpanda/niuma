@@ -85,6 +85,13 @@ test('Vue 预览仅提供构建资源，沿用本机授权和业务 API',gate,as
  assert.equal(login.status,200);
  const cookie=login.headers.get('set-cookie').split(';')[0];
  assert.equal((await fetch(origin+'/api/workspace',{headers:{cookie}})).status,200);
+ const create=(status)=>fetch(origin+'/api/tasks/create',{method:'POST',headers:{origin,'content-type':'application/json',cookie},body:JSON.stringify({title:'看板快速新建测试',status})});
+ for (const status of ['todo','doing','waiting']) {
+   const created=await create(status);
+   assert.equal(created.status,201);
+   assert.equal((await created.json()).task.status,status);
+ }
+ for (const status of ['done','closed','bad']) assert.equal((await create(status)).status,400);
  assert.equal((await fetch(origin+'/assets/private.json',{headers:{cookie}})).status,404);
 });
 

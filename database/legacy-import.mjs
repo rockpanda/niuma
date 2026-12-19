@@ -144,6 +144,32 @@ function makePlan(browser, server={}) {
       append('reviews',[r.id,kind,project,r.day,safeJson(r)]);
     }
   }
+  const defaultCategories=[['idea','方案灵感'],['need','客户需求'],['case','技术案例'],['trend','行业观察'],['memo','备忘']];
+  const categoryIds=new Set(), categoryNames=new Set();
+  rows.idea_categories=[];
+  for(const category of browser.noteCategories===undefined?defaultCategories:list(browser,'noteCategories')) {
+    req(Array.isArray(category)&&category.length===2&&category.every(key),'Invalid idea category');
+    const [id,name]=category;
+    req(id!=='uncategorized'&&!categoryIds.has(id)&&!categoryNames.has(name.trim().toLowerCase()),'Duplicate idea category: '+id);
+    categoryIds.add(id);categoryNames.add(name.trim().toLowerCase());
+    append('idea_categories',[id,name,1]);
+  }
+  rows.ideas=[];
+  for(const n of list(browser,'notes')){
+    req(obj(n)&&key(n.id)&&key(n.title)&&key(n.type)&&(n.type==='uncategorized'||categoryIds.has(n.type)),'Invalid idea record');
+    let url=text(n.url);
+    if(url){try{const parsed=new URL(url);req(['http:','https:'].includes(parsed.protocol)&&!parsed.username&&!parsed.password,'Invalid idea URL');}
+      catch{url='';warnings.push({code:'UNSAFE_IDEA_URL_NOT_IMPORTED',id:n.id});}}
+    append('ideas',[n.id,n.title,n.type==='uncategorized'?null:n.type,text(n.text),text(n.tags),url,1,ts(n.updated)??0]);
+  }
+  rows.task_templates=[];
+  for(const t of list(browser,'taskTemplates')) {
+    req(obj(t)&&key(t.id)&&!t.id.startsWith('builtin:')&&key(t.name)&&Array.isArray(t.steps)&&t.steps.length<=30&&t.steps.every(key),'Invalid task template');
+    const dueAfter=t.dueAfter??null;
+    req(dueAfter===null||Number.isInteger(dueAfter)&&dueAfter>=0&&dueAfter<=365,'Invalid task template deadline: '+t.id);
+    append('task_templates',[t.id,t.name,json({title:text(t.title),notes:text(t.notes),tags:text(t.tags),dueAfter,steps:t.steps,
+      listId:maybe(t.list),projectId:maybe(t.projectId),priority:text(t.priority)||'none'}),1,0]);
+  }
   append('audit_logs',['migration:browser-extras','import','workspace','legacy-browser',0,safeJson(pick(browser,['taskTemplates','taskTagNames','customFilters','notes','habits','focusLogs','reportSelection','imImportReceipts','imDeletedTaskIds']))]);
   if (confirmedIm.size) warnings.push({code:'LEGACY_IM_RECEIPTS_RETAINED',count:confirmedIm.size});
   const unsupported=['weixinTaskUpdates','wechatReminderReceipts','wechatReminderSnapshot','wechatDailyLast','wechatWeeklyLast','weixinSends','harness'].filter(k=>own(server,k));
@@ -164,6 +190,7 @@ export function migrateLegacy({browser,server,output}={}) {
     db=openDatabase(output?join(output,'workspace.sqlite'):':memory:');
     if(output) chmodSync(join(output,'workspace.sqlite'),0o600);
     inTransaction(db,()=>{
+      db.exec('DELETE FROM idea_categories'); // replace bundled defaults with the exact imported set
       for (const [table,list] of Object.entries(p.rows)) {
         if(!list.length) continue;
         const insert=db.prepare('INSERT INTO '+table+' VALUES('+list[0].map(()=>'?').join(',')+')');

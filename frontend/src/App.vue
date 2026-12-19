@@ -32,9 +32,38 @@ const beforeUnload = (event: BeforeUnloadEvent) => {
 }
 watch(()=>store.authenticated,authenticated=>authenticated?subscribe():disconnect())
 watch([()=>store.editing,()=>store.busy],()=>{if(pending&&!store.editing&&!store.busy)void refresh()})
+const nav = {
+  tasks: { label: '任务管理', links: [
+    { name: 'today', label: '今日', icon: '◷' },
+    { name: 'upcoming', label: '近七天', icon: '▦' },
+    { name: 'inbox', label: '收集箱', icon: '▱' },
+    { name: 'tasks', label: '任务清单', icon: '▤' },
+    { name: 'quadrants', label: '四象限', icon: '⊞' },
+    { name: 'templates', label: '任务模板', icon: '▥' },
+    { name: 'meetings', label: 'AI 听记', icon: '▧' },
+    { name: 'messages', label: '消息收件箱', icon: '✉' },
+  ] },
+  projects: { label: '项目与排程', links: [
+    { name: 'projects', label: '项目总览', icon: '▣' },
+    { name: 'board', label: '项目看板', icon: '▥' },
+    { name: 'lists', label: '清单管理', icon: '▱' },
+    { name: 'week-plan', label: '周计划', icon: '▤' },
+    { name: 'calendar', label: '日历', icon: '▦' },
+  ] },
+  knowledge: { label: '知识与复盘', links: [
+    { name: 'reports', label: '日报 / 周报', icon: '▤' },
+    { name: 'reviews', label: '复盘记录', icon: '◫' },
+    { name: 'ideas', label: '灵感管理', icon: '✦' },
+  ] },
+  settings: { label: '工作台设置', links: [
+    { name: 'operations', label: '提醒与运行', icon: '◴' },
+    { name: 'settings', label: '个人设置', icon: '⚙' },
+  ] },
+} as const
+const sections = Object.keys(nav) as (keyof typeof nav)[]
 watch(()=>route.name,name=>{
-  const section=name==='meetings'||name==='messages'||name==='tasks'?'tasks':name==='projects'||name==='lists'||name==='calendar'?'projects':name==='reports'||name==='reviews'?'knowledge':'settings'
-  preferences.expand(section)
+  const section=sections.find(key=>nav[key].links.some(link=>link.name===name))
+  if(section) preferences.expand(section)
 },{immediate:true})
 onMounted(() => {
   void store.refresh(true, true)
@@ -72,28 +101,12 @@ async function connect() {
     <aside class="sidebar" aria-label="主导航">
       <div class="brand-lockup"><span class="brand-mark">⌖</span><div><strong>牛马罗盘</strong><small>{{ preferences.settings.workspaceName }}</small></div></div>
       <nav class="nav-links">
-        <button type="button" class="nav-section" :aria-expanded="!preferences.settings.collapsed.tasks" @click="preferences.toggle('tasks')">任务管理 <span>{{ preferences.settings.collapsed.tasks?'›':'⌄' }}</span></button>
-        <div v-show="!preferences.settings.collapsed.tasks" class="nav-group">
-          <RouterLink :to="{name:'meetings'}"><span aria-hidden="true">▧</span> AI 听记</RouterLink>
-          <RouterLink :to="{name:'messages'}"><span aria-hidden="true">▱</span> 消息收件箱</RouterLink>
-          <RouterLink :to="{ name: 'tasks' }"><span aria-hidden="true">▤</span> 任务清单 <b v-if="preferences.settings.showCounts">{{ store.data?.tasks.filter(task => !['done','closed'].includes(task.status)).length ?? 0 }}</b></RouterLink>
-        </div>
-        <button type="button" class="nav-section" :aria-expanded="!preferences.settings.collapsed.projects" @click="preferences.toggle('projects')">项目与排程 <span>{{ preferences.settings.collapsed.projects?'›':'⌄' }}</span></button>
-        <div v-show="!preferences.settings.collapsed.projects" class="nav-group">
-          <RouterLink :to="{ name: 'projects' }"><span aria-hidden="true">▣</span> 项目总览</RouterLink>
-          <RouterLink :to="{ name: 'lists' }"><span aria-hidden="true">▱</span> 清单管理</RouterLink>
-          <RouterLink :to="{name:'calendar'}"><span aria-hidden="true">▦</span> 日历</RouterLink>
-        </div>
-        <button type="button" class="nav-section" :aria-expanded="!preferences.settings.collapsed.knowledge" @click="preferences.toggle('knowledge')">知识与复盘 <span>{{ preferences.settings.collapsed.knowledge?'›':'⌄' }}</span></button>
-        <div v-show="!preferences.settings.collapsed.knowledge" class="nav-group">
-          <RouterLink :to="{ name: 'reports' }"><span aria-hidden="true">▧</span> 日报 / 周报</RouterLink>
-          <RouterLink :to="{name:'reviews'}"><span aria-hidden="true">▤</span> 复盘记录</RouterLink>
-        </div>
-        <button type="button" class="nav-section" :aria-expanded="!preferences.settings.collapsed.settings" @click="preferences.toggle('settings')">工作台设置 <span>{{ preferences.settings.collapsed.settings?'›':'⌄' }}</span></button>
-        <div v-show="!preferences.settings.collapsed.settings" class="nav-group">
-          <RouterLink :to="{name:'operations'}"><span aria-hidden="true">◴</span> 提醒与运行</RouterLink>
-          <RouterLink :to="{name:'settings'}"><span aria-hidden="true">⚙</span> 个人设置</RouterLink>
-        </div>
+        <template v-for="section in sections" :key="section">
+          <button type="button" class="nav-section" :aria-controls="'nav-'+section" :aria-expanded="!preferences.settings.collapsed[section]" @click="preferences.toggle(section)">{{ nav[section].label }} <span aria-hidden="true">{{ preferences.settings.collapsed[section]?'›':'⌄' }}</span></button>
+          <div v-show="!preferences.settings.collapsed[section]" :id="'nav-'+section" class="nav-group">
+            <RouterLink v-for="link in nav[section].links" :key="link.name" :to="{name:link.name}"><span aria-hidden="true">{{ link.icon }}</span> {{ link.label }} <b v-if="link.name==='tasks'&&preferences.settings.showCounts" aria-label="未完成任务">{{ store.data?.tasks.filter(task => !task.deletedAt&&!['done','closed'].includes(task.status)).length ?? 0 }}</b></RouterLink>
+          </div>
+        </template>
       </nav>
       <div class="sidebar-footer"><span class="connection-dot" :class="{'connection-retry':!connected&&store.online,'connection-lost':!store.online}"></span>{{ connected?'实时同步':store.online?'轮询同步':'连接中断' }} <span class="version-label">v1.3.0</span></div>
     </aside>

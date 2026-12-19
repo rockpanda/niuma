@@ -18,7 +18,8 @@ const fixture=()=>({
       {id:'im-row',title:'已完成示例',created:16,done:true,completedDate:'2026-12-01',list:'l',projectId:'p',activity:[{when:50,message:'事实'}],attachments:[{id:'a',name:'test.txt',type:'text/plain',size:3}]},
       {id:'closed',title:'已关',created:17,done:false,closedAt:62},
     ],lists:[{id:'l',name:'清单'}],projects:[{id:'p',name:'项目',aliases:'其一, 其二'}],
-    attachmentFiles:[{id:'a',body:'YWJj'}],taskTemplates:[{title:'模板'}],
+    attachmentFiles:[{id:'a',body:'YWJj'}],taskTemplates:[{id:'template1',name:'定制模板',title:'任务默认名',steps:['核验']}],
+    noteCategories:[['my-category','自定义分类']],notes:[{id:'note1',title:'灵感',type:'my-category',text:'正文',updated:89}],
     reportDrafts:{'week-2026-11-30':{text:'人工周报',previousBody:{text:'上一版'}}},
     projectReviews:[{id:'rev1',projectId:'p',day:'2026-12-01',reflection:'项目回看'}]
   },
@@ -51,6 +52,9 @@ test('旧包预演和正式产物对账：编号、手写正文、附件、删�
   assert.equal(db.prepare("SELECT number FROM task_numbers WHERE task_id='missing-task'").get().number,10);
   assert.equal(db.prepare("SELECT completed_date FROM tasks WHERE id='im-row'").get().completed_date,'2026-12-01');
   assert.equal(db.prepare("SELECT status FROM tasks WHERE id='closed'").get().status,'closed');
+  assert.equal(db.prepare('SELECT name FROM task_templates').get().name,'定制模板');
+  assert.equal(db.prepare('SELECT category_id FROM ideas').get().category_id,'my-category');
+  assert.equal(db.prepare('SELECT count(*) AS n FROM idea_categories').get().n,1);
   assert.equal(db.prepare('SELECT body FROM reports').get().body,'人工周报');
   assert.equal(JSON.parse(db.prepare('SELECT snapshot_json FROM report_items').get().snapshot_json).previousBody.text,'上一版');
   assert.equal(db.prepare("SELECT body FROM messages WHERE id='row-deleted'").get().body,null);

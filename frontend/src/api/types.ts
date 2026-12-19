@@ -32,6 +32,7 @@ export interface Task {
 }
 
 export interface TaskInput {
+  priority?: string
   title: string
   notes: string
   projectId?: string | null

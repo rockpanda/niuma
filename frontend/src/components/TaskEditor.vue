@@ -13,7 +13,11 @@ const emit = defineEmits<{ save: [TaskInput]; cancel: [] }>()
 const store = useWorkspace()
 const titleInput = ref<HTMLInputElement>()
 const auto = '__auto__'
+const priorities = [{value:'none',label:'无优先级'},{value:'low',label:'低'},{value:'medium',label:'中'},{value:'high',label:'高'}]
+const initialPriority = props.task?.priority || props.initial?.priority || 'none'
+const priorityOptions = priorities.some(item=>item.value===initialPriority) ? priorities : [...priorities, {value:initialPriority,label:'原优先级（'+initialPriority+'）'}]
 const values = ref({
+  priority: initialPriority,
   title: props.task?.title ?? props.initial?.title ?? '',
   notes: props.task?.notes ?? props.initial?.notes ?? '',
   projectId: props.task ? props.task.projectId ?? '' : props.projectId ?? auto,
@@ -38,6 +42,7 @@ function submit() {
   const form = values.value
   emit('save', {
     title: form.title.trim(), notes: form.notes,
+    priority: form.priority,
     ...(form.projectId === auto ? {} : { projectId: form.projectId || null }),
     ...(form.listId === auto ? {} : { listId: form.listId || null }),
     ...(props.task ? { status: form.status } : {}),
@@ -58,6 +63,7 @@ onMounted(() => titleInput.value?.focus())
     <div class="form-grid">
       <UiSelect label="项目" v-model="values.projectId" :disabled="store.busy" :options="[...(!task?[{value:auto,label:'自动匹配'}]:[]),{value:'',label:'未分配项目'},...projects.map(p=>({value:p.id,label:p.name}))]" />
       <UiSelect label="清单" v-model="values.listId" :disabled="store.busy" :options="[...(!task?[{value:auto,label:'自动匹配'}]:[]),{value:'',label:'收集箱'},...lists.map(p=>({value:p.id,label:p.name}))]" />
+      <UiSelect label="优先级" v-model="values.priority" :disabled="store.busy" :options="priorityOptions" />
       <UiDate label="开始日期" v-model="values.startDate" :disabled="store.busy" />
       <UiTime label="开始时间" v-model="values.startTime" :disabled="store.busy || !values.startDate" />
       <UiDate label="截止日期" v-model="values.dueDate" :disabled="store.busy" />
