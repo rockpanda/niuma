@@ -688,9 +688,18 @@ function saveTaskTemplates(templates,message,undo) {
   render();
   toast(message,undo);
 }
+function organizerDialog(title,model,fallback) {
+  const ui=globalThis.NiumaBoardUI;
+  if(typeof ui?.renderOrganizerDialog!=="function") return modal(title,fallback());
+  modal(title,'<div data-vue-organizer-dialog style="display:contents"></div>');
+  ui.renderOrganizerDialog(dialog.querySelector("[data-vue-organizer-dialog]"),model);
+}
 function editTemplate(template) {
   const t=template??{};
-  modal(template?"编辑模板":"新建模板",'<form id="template-form"><div class="fields">'+
+  organizerDialog(template?"编辑模板":"新建模板", {kind:"template",editing:Boolean(template),
+    lists:listOptions(),projects:projectOptions(),priorities:Object.entries(priorities).map(([id,value])=>[id,value[0]]),
+    value:{name:t.name??"",title:t.title??"",list:t.list??"",projectId:t.projectId??"",priority:t.priority??"none",
+      dueAfter:t.dueAfter??null,tags:t.tags??"",notes:t.notes??"",steps:(t.steps??[]).join("\n")}}, ()=>'<form id="template-form"><div class="fields">'+
     field("模板名称",'<input name="templateName" required maxlength="60"'+attr("value",t.name)+'>',true)+
     field("默认任务名称",'<input name="taskTitle" maxlength="120" placeholder="留空时使用模板名称"'+attr("value",t.title)+'>',true)+
     field("默认清单",'<select name="list">'+options(listOptions(),t.list??"")+'</select>')+
@@ -807,7 +816,8 @@ function addQuickNote(form) {
   $("note-quick-title").focus();
 }
 function editNote(note) {
-  modal(note?noteLabels.edit:noteLabels.create,'<form id="note-form"><div class="fields">'+
+  organizerDialog(note?noteLabels.edit:noteLabels.create,{kind:"note",editing:Boolean(note),categories:Object.entries(noteCategories()),
+    value:{title:note?.title??"",type:note?.type??defaultNoteType(),tags:note?.tags??"",url:note?.url??"",text:note?.text??""}},()=>'<form id="note-form"><div class="fields">'+
     field("标题",'<input name="title" maxlength="120" required'+attr("value",note?.title??"")+'>',true)+
     selectField("分类","noteType",noteCategories(),note?.type??defaultNoteType())+
     field("标签",'<input name="tags" maxlength="100"'+attr("value",note?.tags??"")+'>')+
@@ -833,7 +843,9 @@ function editNote(note) {
   };
 }
 function manageNoteCategories() {
-  modal(noteLabels.categories,'<form id="note-category-add" class="tool-controls">'+
+  organizerDialog(noteLabels.categories,{kind:"categories",rows:noteCategoryRows().map(([id,name])=>({
+    id,name,count:data.notes.filter(note=>note.type===id).length
+  }))},()=>'<form id="note-category-add" class="tool-controls">'+
     field("新分类名称",'<input name="categoryName" maxlength="30" required>')+'<button class="primary">新建分类</button></form>'+
     '<div class="note-category-list">'+noteCategoryRows().map(([id,name])=>{
       const count=data.notes.filter(note=>note.type===id).length;
@@ -860,7 +872,7 @@ function editNoteCategory(id,remove) {
   const category=noteCategoryRows().find(([key])=>key===id);
   if(!category) return;
   const count=data.notes.filter(note=>note.type===id).length;
-  modal(remove?"删除分类":"重命名分类",'<form id="note-category-edit">'+
+  organizerDialog(remove?"删除分类":"重命名分类",{kind:"category",name:category[1],count,remove},()=>'<form id="note-category-edit">'+
     (remove?'<p>删除「'+esc(category[1])+'」后，'+count+' 条记录将移到「未分类」。</p>':
       field("分类名称",'<input name="categoryName" maxlength="30" required'+attr("value",category[1])+'>'))+
     '<div class="modal-foot"><button class="secondary" type="button" id="note-category-back">返回</button>'+

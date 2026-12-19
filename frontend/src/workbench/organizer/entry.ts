@@ -3,7 +3,8 @@ import TemplateOrganizer from './TemplateOrganizer.vue'
 import NoteOrganizer from './NoteOrganizer.vue'
 import NoteResults from './NoteResults.vue'
 import ReminderOrganizer from './ReminderOrganizer.vue'
-import type { TemplatesModel, NotesModel, NoteResultsModel, RemindersModel } from './types'
+import OrganizerDialog from './OrganizerDialog.vue'
+import type { TemplatesModel, NotesModel, NoteResultsModel, RemindersModel, OrganizerDialog as OrganizerDialogModel } from './types'
 
 export function renderTemplateOrganizer(target: HTMLElement, model: TemplatesModel) {
   render(h(TemplateOrganizer, model), target)
@@ -19,4 +20,8 @@ export function renderReminderOrganizer(target: HTMLElement, model: RemindersMod
 }
 export function unmountOrganizer(target: HTMLElement) {
   render(null, target)
+}
+
+export function renderOrganizerDialog(target: HTMLElement, model: OrganizerDialogModel) {
+  render(h(OrganizerDialog, {model}), target)
 }
