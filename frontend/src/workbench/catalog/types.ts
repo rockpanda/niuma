@@ -9,7 +9,10 @@ export interface ListRow { id:string; name:string; color:string; deleted:boolean
 export interface ListsModel { kind:'lists'; heading:Heading; activeTab:string; tabs:Pair[]; layout:'cards'|'list'; rows:ListRow[] }
 export interface BoardToolbarModel { kind:'board-toolbar'; heading:Heading; project:string; list:string; projects:Pair[]; lists:Pair[]; selectedProjectId:string; canMatch:boolean; notice:string; canAi:boolean; lane:string; lanes:{id:string;label:string;count:number}[] }
 export interface ProjectFormModel { kind:'project-form'; item?: Omit<Project,'statusLabel'> & {aliases?:string}; statuses:Pair[] }
-export type CatalogModel=ProjectsModel|ProjectModel|ListsModel|BoardToolbarModel|ProjectFormModel
+export type CatalogConfirmationModel =
+  | {kind:'list-archive'|'project-delete'; name:string}
+  | {kind:'list-transfer'; name:string; count:number; remove:boolean; targets:Pair[]}
+export type CatalogModel=CatalogConfirmationModel|ProjectsModel|ProjectModel|ListsModel|BoardToolbarModel|ProjectFormModel
 export interface Metric {label:string; value:string|number; glyph:string; tint:string; key:string; active:boolean}
 export interface MetricDetail {title:string;total:number;pages:number;page:number;first:number;end:number;empty:string;rows:{id:string;task:TaskCard;projectId?:string;projectName?:string}[]}
 export interface TaskGroup {title:string;empty:string;kind:'risk'|'milestones';total:number;more:boolean;expanded:boolean;rows:{id:string;title:string;caption:string;status:string;done:boolean;late:boolean}[]}

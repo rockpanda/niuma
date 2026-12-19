@@ -398,6 +398,24 @@ function catalogBoardModel(lanes) {
 const catalogHost='<div data-vue-catalog style="display:contents"></div>';
 const hasCatalogUI=ui=>typeof ui?.renderCatalog==="function"&&typeof ui?.unmountCatalog==="function";
 let mountedCatalog, mountedProjectForm;
+// Retain classic modal validation and focus; this adapter owns only the Vue confirmation DOM.
+function openCatalogConfirmation(title,model) {
+  const ui=globalThis.NiumaBoardUI;
+  if(!hasCatalogUI(ui)) return false;
+  modal(title,catalogHost);
+  const body=$("dialog-body"),target=body.querySelector("[data-vue-catalog]");
+  ui.renderCatalog(target,model);
+  const dispose=()=>{
+    observer.disconnect();
+    dialog.removeEventListener("close",closed);
+    ui.unmountCatalog(target);
+  };
+  const closed=()=>{if(!dialog.open) dispose();};
+  const observer=new MutationObserver(()=>{if(!body.contains(target)) dispose();});
+  observer.observe(body,{childList:true,subtree:true});
+  dialog.addEventListener("close",closed);
+  return true;
+}
 function unmountProjectForm() {
   if(!mountedProjectForm) return;
   mountedProjectForm.ui.unmountCatalog(mountedProjectForm.target);
@@ -675,7 +693,7 @@ function projectEditor(existing) {
   };
   if(existing) $("project-delete").onclick=()=>{
     unmountProjectForm();
-    modal("删除项目",'<p>「'+esc(existing.name)+'」中的任务将移至「未分配项目」。</p><div class="modal-foot">'+
+    if(!openCatalogConfirmation("删除项目",{kind:"project-delete",name:existing.name})) modal("删除项目",'<p>「'+esc(existing.name)+'」中的任务将移至「未分配项目」。</p><div class="modal-foot">'+
       '<button class="secondary" id="project-delete-cancel">取消</button><button class="primary" id="project-delete-confirm">删除项目</button></div>');
     $("project-delete-cancel").onclick=()=>projectEditor(existing);
     $("project-delete-confirm").onclick=()=>{

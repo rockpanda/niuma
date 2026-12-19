@@ -1000,7 +1000,7 @@ function changeListState(list,action) {
   };
   if(action==="restore") return apply();
   const [title,description]=["归档清单","清单及任务将移出日常工作视图，可随时恢复。"];
-  modal(title,'<p>「'+esc(list.name)+'」'+description+'</p><div class="modal-foot">'+
+  if(typeof openCatalogConfirmation!=="function"||!openCatalogConfirmation(title,{kind:"list-archive",name:list.name})) modal(title,'<p>「'+esc(list.name)+'」'+description+'</p><div class="modal-foot">'+
     '<button class="secondary" id="list-action-cancel">取消</button><button class="primary" id="list-action-confirm">'+title+'</button></div>');
   $("list-action-cancel").onclick=()=>dialog.close();
   $("list-action-confirm").onclick=apply;
@@ -1011,7 +1011,7 @@ function transferListTasks(list,remove) {
   if(remove?expected==="active":expected==="trash") return toast("请先归档或恢复清单，再进行此操作");
   const count=data.tasks.filter(t=>t.list===list.id).length;
   const targets=listOptions().filter(([id])=>id!==list.id);
-  modal(title,'<form id="list-transfer-form"><p>「'+esc(list.name)+'」有 '+count+' 项任务。'+
+  if(typeof openCatalogConfirmation!=="function"||!openCatalogConfirmation(title,{kind:"list-transfer",name:list.name,count,remove,targets})) modal(title,'<form id="list-transfer-form"><p>「'+esc(list.name)+'」有 '+count+' 项任务。'+
     (remove?"删除后无法恢复该清单。":"任务将移至选定清单。")+
     (count?" 任务不会删除，将移至下方选择的位置，并保留原有项目关联。":"")+'</p>'+
     (count?field("任务转移到",'<select name="destination">'+options(targets,"")+'</select>',true):"")+
