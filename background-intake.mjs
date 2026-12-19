@@ -63,7 +63,7 @@ export function captureBackgroundTasks(state) {
     const personal=intakeRules.isPrivateWorkspaceTask({title,...assignment},lists);
     row.intakeTask={id:(hearing?'hearing-':'im-')+row.id,title,created:row.created,
       date:hearing?row.dueDate??'':row.draft.date??'',time:hearing?'':row.draft.time??'',
-      remindAt:hearing?'':row.draft.remindAt??'',
+      remindAt:hearing?'':row.draft.remindAt??'',completed:hearing?'':row.draft.completedDate??'',
       ...assignment,projectName,personal,revision};
   }
   return true;
@@ -82,7 +82,7 @@ export function backgroundReminderRows(state,snapshot,date) {
   return intakeTasks(state).filter(task=>!known.has(task.id)).map(task=>{
     const created=Date.parse(task.created);
     const start=Number.isFinite(created)?chinaDay(created):'';
-    return {id:task.id,title:task.title,date:task.date,start,completed:'',time:task.time,done:false,
+    return {id:task.id,title:task.title,date:task.date,start,completed:task.completed??'',time:task.time,done:Boolean(task.completed),
       work:!task.personal&&Boolean(task.list||task.projectId),touched:start===date};
   });
 }
@@ -93,12 +93,13 @@ export function reportWithBackgroundTasks(state,snapshot,report,type,end) {
   const tasks=intakeTasks(state).filter(task=>{
     const created=Date.parse(task.created);
     const day=Number.isFinite(created)?chinaDay(created):'';
-    return !task.personal&&!ids.has(task.id)&&Boolean(day)&&day<=end&&(day>=start||task.date>=start&&task.date<=end);
+    return !task.personal&&!ids.has(task.id)&&(task.completed?task.completed>=start&&task.completed<=end:
+      Boolean(day)&&day<=end&&(day>=start||task.date>=start&&task.date<=end));
   });
   if(!tasks.length||report?.tooLong) return report;
   const additions=tasks.map(task=>
-    '- '+clean(task.title)+'（待处理'+(task.projectName?' · '+clean(task.projectName):'')+
-    (task.date?' · 截止 '+task.date+(task.time?' '+task.time:''):'')+'）');
+    '- '+clean(task.title)+'（'+(task.completed?'已完成 · 完成于 '+task.completed:'待处理')+(task.projectName?' · '+clean(task.projectName):'')+
+    (task.date&&!task.completed?' · 截止 '+task.date+(task.time?' '+task.time:''):'')+'）');
   const added='## 新收工作待办\n'+additions.join('\n');
   const projectNames=[...new Set([...(report?.projectNames??[]),...tasks.map(task=>task.projectName).filter(name=>name&&name.length<=100)])].slice(0,200);
   const text=report?.text?.trim();

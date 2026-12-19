@@ -3,7 +3,7 @@ import QRCode from './vendor/QRCode/index.js';
 import errorLevel from './vendor/QRCode/QRErrorCorrectLevel.js';
 
 const apiOrigin='https://ilinkai.weixin.qq.com';
-const baseInfo={channel_version:'3.0.1/niuma-1.1.1',bot_agent:'NiumaCompass/1.1.1'};
+const baseInfo={channel_version:'3.0.1/niuma-1.2.3',bot_agent:'NiumaCompass/1.2.3'};
 const failure=(status,message)=>Object.assign(Error(message),{status});
 const nonempty=value=>typeof value==='string'&&value.trim().length>0;
 function trustedOrigin(value) {
@@ -47,7 +47,8 @@ async function request(fetcher,origin,path,{body,token,signal,timeout=35000}={})
     key==='message_id'&&typeof value==='number'&&!Number.isSafeInteger(value)?context?.source??null:value);
   if(!payload||typeof payload!=='object') throw Error('微信服务响应无效');
   if(payload.ret||payload.errcode) {
-    throw Object.assign(Error('微信请求未成功'),{rejected:true,expired:payload.ret===-14||payload.errcode===-14});
+    const providerCode=[payload.errcode,payload.ret].find(code=>Number.isSafeInteger(code)&&code!==0);
+    throw Object.assign(Error('微信请求未成功'),{rejected:true,expired:payload.ret===-14||payload.errcode===-14,providerCode});
   }
   return payload;
 }
@@ -193,7 +194,7 @@ export function createWeixin({store,fetcher,receive}) {
     const existing=store.read().weixinSends?.find(row=>row.id===id);
     if(existing) {
       if(existing.hash!==hash) throw failure(409,'该次发送的内容已变更，请重新起草');
-      return {status:existing.status==='sending'&&sending!==id?'unknown':existing.status};
+      return {status:existing.status==='sending'&&sending!==id?'unknown':existing.status,...(existing.providerCode!==undefined?{providerCode:existing.providerCode}:{})};
     }
     const account=store.read().weixin;
     if(!account||state==='expired') throw failure(409,'请先扫码连接你的微信');
@@ -208,7 +209,7 @@ export function createWeixin({store,fetcher,receive}) {
       next.weixinSends=[...recent,{id,hash,status:'sending'}];
     });
     sending=id;
-    let delivery='unknown';
+    let delivery='unknown',providerCode;
     try {
       const result=await request(fetcher,origin,'sendmessage',{
         body:{msg:{from_user_id:'',to_user_id:account.user,client_id:id,message_type:2,message_state:2,
@@ -219,6 +220,7 @@ export function createWeixin({store,fetcher,receive}) {
     } catch(error) {
       if(error.rejected) {
         delivery=error.expired?'expired':'rejected';
+        providerCode=error.providerCode;
         if(error.expired&&reader?.signal===signal) {
           state='expired';
           stopReader();
@@ -228,11 +230,14 @@ export function createWeixin({store,fetcher,receive}) {
       try {
         store.write(next=>{
           const entry=next.weixinSends?.find(row=>row.id===id);
-          if(entry) entry.status=delivery;
+          if(entry) {
+            entry.status=delivery;
+            if(providerCode!==undefined) entry.providerCode=providerCode;
+          }
         });
       } finally {sending=null;}
     }
-    return {status:delivery};
+    return {status:delivery,...(providerCode!==undefined?{providerCode}:{})};
   }
   function disconnect() {
     store.write(next=>{delete next.weixin;});

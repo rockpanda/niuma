@@ -24,6 +24,7 @@ const reportPageSize=8;
 let reportHearingSyncNotice="";
 let reportHearingSync;
 let weeklyUpdating=false, weeklyUpdateNotice="";
+let reportBodyJob=null, reportBodyNotice=null;
 let projectAiBusy=false, projectAiNotice="";
 
 const reportInRange = (day,start,end)=>Boolean(day&&day>=start&&day<=end);
@@ -52,7 +53,9 @@ function reportDraftFor(type,day,workspace=data) {
     reviewed:typeof draft?.reviewed==="string"?draft.reviewed:"",
     edits:draft?.edits&&typeof draft.edits==="object"?draft.edits:{},
     extras:Array.isArray(draft?.extras)?draft.extras:[],
-    reviewedExtras:Array.isArray(draft?.reviewedExtras)?draft.reviewedExtras:[]};
+    reviewedExtras:Array.isArray(draft?.reviewedExtras)?draft.reviewedExtras:[],
+    bodyMaterials:Array.isArray(draft?.bodyMaterials)?draft.bodyMaterials:null,
+    previousBody:draft?.previousBody&&typeof draft.previousBody.text==="string"&&typeof draft.previousBody.appliedText==="string"?draft.previousBody:null};
 }
 function restoreReportDraft(useCurrent=false) {
   const selection=data.reportSelection;
@@ -66,14 +69,14 @@ function restoreReportDraft(useCurrent=false) {
   reportAi.status="";
 }
 function storeReportDraft() {
-  const {type,day,phase,text,reviewed,edits,extras,reviewedExtras,generatedBody,generatedAt}=reportState;
+  const {type,day,phase,text,reviewed,edits,extras,reviewedExtras,generatedBody,generatedAt,bodyMaterials,previousBody}=reportState;
   data.reportSelection={type,day};
-  data.reportDrafts??={};
+  const oldDrafts=data.reportDrafts;
   const key=reportKey(type,day);
   // Merge with old drafts so their original saved fields remain readable in backups.
-  data.reportDrafts[key]={...data.reportDrafts[key],phase,text,reviewed,edits,extras,reviewedExtras,generatedBody,generatedAt};
+  data.reportDrafts={...oldDrafts,[key]:{...oldDrafts?.[key],phase,text,reviewed,edits,extras,reviewedExtras,generatedBody,generatedAt,bodyMaterials,previousBody}};
   try {saveWorkspace();return true;}
-  catch {toast("报告草稿写入失败，请检查本机存储空间");return false;}
+  catch {data.reportDrafts=oldDrafts;toast("报告草稿写入失败，请检查本机存储空间");return false;}
 }
 function classifyReportLine(text) {
   return reportMatchOrder.map(i=>reportDimensions[i]).find(([,label,,rx])=>text.includes(label)||rx.test(text))?.[0]??"other";
@@ -132,8 +135,9 @@ function reportTaskRow(task,period,asOf,historicalDay,workspace) {
   const done=taskStatus.stage==="done";
   const completed=done&&inPeriod(taskStatus.completedDate);
   if(created>asOf&&!completed&&!inPeriod(task.date)&&!inPeriod(task.startDate)) return null;
-  const active=inPeriod(created)||inPeriod(task.date)||inPeriod(task.startDate)||task.activity?.some(entry=>
-    !/^(?:AI )?自动归入项目：/.test(entry.message)&&inPeriod(reportDayOf(entry.when)));
+  const active=(!task.imHistoricalRecord&&inPeriod(created))||inPeriod(task.date)||inPeriod(task.startDate)||task.activity?.some(entry=>
+    !/^(?:AI )?自动归入项目：/.test(entry.message)&&
+    !(task.imHistoricalRecord&&/^从.+补记 \d{4}-\d{2}-\d{2} 的已完成工作$/.test(entry.message))&&inPeriod(reportDayOf(entry.when)));
   const overdue=!done&&asOf>=start&&task.date&&task.date<asOf;
   const scheduled=!done&&reportInRange(task.date,nextStart,nextEnd);
   if(!completed&&!active&&!overdue&&!scheduled) return null;
@@ -251,6 +255,46 @@ function reviewReport(state=reportState,workspace=data) {
   return {included,omitted,body:reportBody(state,included)};
 }
 
+function reportMaterialSnapshot(review) {
+  return review.included.flatMap(parent=>[parent,...parent.merged].map(row=>({
+    id:row.id,title:row.original??row.text,category:row.category,projectId:row.projectId??"",
+    group:parent===row?"":parent.id,next:Boolean(row.nextCandidate),line:reportEntryText(row),
+  })));
+}
+function reportMaterialChanges(previous,current) {
+  if(previous===null) return null;
+  const before=new Map(previous.filter(row=>row&&typeof row.id==="string"&&typeof row.line==="string").map(row=>[row.id,row]));
+  const after=new Map(current.map(row=>[row.id,row]));
+  return [...new Set([...after.keys(),...before.keys()])].flatMap(id=>{
+    const old=before.get(id),next=after.get(id);
+    return JSON.stringify(old)===JSON.stringify(next)?[]:[{id,old,next}];
+  });
+}
+function reportBodyKey() {
+  return reportKey(reportState.type,reportState.day);
+}
+function reportBodyNoticeHtml(review) {
+  const id=reportBodyKey();
+  if(reportBodyJob?.id===id) return "正在同步素材并更新正文…";
+  if(reportBodyNotice?.id===id) return esc(reportBodyNotice.text);
+  if(!reportState.text.trim()) return "";
+  const changes=reportMaterialChanges(reportState.bodyMaterials,reportMaterialSnapshot(review));
+  if(changes===null) return "可按最新素材更新旧稿";
+  return changes.length?"素材已变化 · 正文未更新":"";
+}
+function reportCanUndo() {
+  return reportState.previousBody?.appliedText===reportState.text&&!reportBodyJob;
+}
+function undoReportBody() {
+  if(!reportCanUndo()||localStorage.getItem(key)!==lastWorkspaceValue) return;
+  const {text,generatedBody,generatedAt,bodyMaterials}=reportState.previousBody;
+  const snapshot={...reportState};
+  Object.assign(reportState,{text,generatedBody,generatedAt,bodyMaterials,previousBody:null});
+  if(!storeReportDraft()) {Object.assign(reportState,snapshot);return;}
+  reportBodyNotice={id:reportBodyKey(),text:"已恢复上一版正文"};
+  renderPanel();
+}
+
 function dailyReportTaskRefs(included) {
   if(typeof intakeRules==="undefined"||!intakeRules.reportTaskRefs) return [];
   return intakeRules.reportTaskRefs(included.flatMap(row=>[row,...row.merged]).map(row=>({id:row.taskId,title:row.text})));
@@ -268,9 +312,9 @@ function wechatReportSnapshot(type,day,asOf=day,workspace=data) {
   return {end,text:tooLong?"":text,source:!tooLong&&manual?source:"",tooLong,taskIds:workspaceIntakeTaskIds(workspace),...(type==="day"?{taskRefs:dailyReportTaskRefs(included).slice(0,500)}:{}),...(projectNames.length?{projectNames}:{})};
 }
 
-function useGeneratedReportDraft(draft) {
+function useGeneratedReportDraft(draft,bodyMaterials=null) {
   if(!draft?.body||!Number.isFinite(draft.generatedAt)) return false;
-  Object.assign(reportState,{phase:"write",text:draft.body,generatedBody:draft.body,generatedAt:draft.generatedAt});
+  Object.assign(reportState,{phase:"write",text:draft.body,generatedBody:draft.body,generatedAt:draft.generatedAt,bodyMaterials});
   reportAi.suggestion=null;
   reportAi.status="";
   const saved=storeReportDraft();
@@ -290,18 +334,15 @@ async function loadGeneratedReportDraft() {
   } catch { /* Saved local text remains editable while the service is unavailable. */ }
 }
 async function openReportGeneration() {
+  if(reportBodyJob||view!=="reports"||reportState.phase!=="write") return;
   if(localStorage.getItem(key)!==lastWorkspaceValue) return toast("其他标签页已更新工作区，请刷新后重试");
-  const {type,day}=reportState;
-  const label=reportNames[type];
-  const {start,end}=reportPeriod(type,day);
-  modal("生成"+label,'<div class="collab-form"><p class="settings-note">'+esc(start===end?start:start+" 至 "+end)+'</p>'+
-    '<p class="settings-note" role="status" id="weekly-test-status">正在读取模型与模板…</p>'+
-    '<div id="weekly-test-template"></div><div class="modal-foot">'+
-    '<button class="primary" type="button" id="weekly-test-generate" disabled>'+icon("spark")+
-    (reportState.text.trim()?"生成并替换正文":"生成正文")+'</button></div></div>');
-  const status=$("weekly-test-status"),button=$("weekly-test-generate");
-  const active=()=>dialog.open&&button.isConnected&&
-    reportKey(reportState.type,reportState.day)===reportKey(type,day);
+  const {type,day,text:original}=reportState;
+  const id=reportBodyKey();
+  const job={id};
+  const active=()=>view==="reports"&&reportBodyKey()===id&&reportState.phase==="write"&&reportBodyJob===job;
+  reportBodyJob=job;
+  reportBodyNotice=null;
+  refreshReportWriting();
   try {
     const [settings]=await Promise.all([
       collabApi(reportPreviewPath(type),undefined,8000),
@@ -309,38 +350,45 @@ async function openReportGeneration() {
       isPersonalHearing()?importImInbox().catch(()=>{}):undefined
     ]);
     if(!active()) return;
-    const report=wechatReportSnapshot(type,day,wechatDay.format(Date.now()));
-    if(report.tooLong||!report.text) {
-      status.textContent="本期素材为空或过长，请检查工作素材。";
+    if(reportState.text!==original||localStorage.getItem(key)!==lastWorkspaceValue) throw Error("草稿已变化，本次未覆盖，请重新点击更新");
+    const asOf=wechatDay.format(Date.now());
+    const review=reviewReport({...reportDraftFor(type,day),asOf});
+    const materials=reportMaterialSnapshot(review);
+    if(original.trim()&&reportMaterialChanges(reportState.bodyMaterials,materials)?.length===0) {
+      reportBodyNotice={id,text:"素材没有变化，正文保持原样"};
       return;
     }
-    if(!Object.hasOwn(settings,"draft")) {
-      status.textContent="请重启本机罗盘服务以启用新版"+label+"生成。";
-      return;
+    // The old narrative is backed up locally, not reintroduced as stale model evidence.
+    // Reviewed work materials already include hand-entered supplements.
+    const report={...wechatReportSnapshot(type,day,asOf),text:review.body.trim(),source:""};
+    report.tooLong=report.text.length>20000;
+    if(!report.text||report.tooLong) throw Error("本期素材为空或过长，原稿未改");
+    if(!settings.model) throw Error("请先在「AI 模型设置」中配置报告写作模型，原稿未改");
+    // Preview only: no send or server draft overwrite if the workspace changes mid-request.
+    const result=await collabApi(reportPreviewPath(type),{target:settings.model.target,report,saveDraft:false},95000);
+    if(!active()) return;
+    const text=result.text?.replace(/^【牛马罗盘｜[日周]报发送测试】\r?\n/,"").trim();
+    if(!text) throw Error("未生成有效正文，原稿未改");
+    if(reportState.text!==original||localStorage.getItem(key)!==lastWorkspaceValue||
+      reportMaterialChanges(materials,reportMaterialSnapshot(reviewReport({...reportDraftFor(type,day),asOf}))).length)
+      throw Error("正文或素材刚刚变化，本次未覆盖，请重新点击更新");
+    const before={...reportState};
+    const previousBody=original.trim()?{text:original,appliedText:text,generatedBody:before.generatedBody,
+      generatedAt:before.generatedAt,bodyMaterials:before.bodyMaterials}:null;
+    Object.assign(reportState,{text,generatedBody:text,generatedAt:Date.now(),bodyMaterials:materials,previousBody});
+    if(!storeReportDraft()) {
+      Object.assign(reportState,before);
+      throw Error("更新未保存，原稿未改");
     }
-    const {model,template}=settings;
-    if(!model) {status.textContent="请先在「AI 模型设置」中配置"+label+"写作模型。";return;}
-    status.textContent="本期工作素材将提交给 "+model.label+"（"+model.host+"）按模板生成"+label+"。"+
-      "生成后可直接修改和复制正文。";
-    $("weekly-test-template").innerHTML='<details class="weekly-test-template"><summary>查看已保存的'+label+'模板</summary><pre>'+esc(template)+'</pre></details>';
-    button.disabled=false;
-    button.onclick=event=>void runCollabAction(event.currentTarget,async()=>{
-      status.textContent="正在按模板撰写"+label+"…";
-      try {
-        const result=await collabApi(reportPreviewPath(type),{target:model.target,report,saveDraft:true},95000);
-        if(!active()) return;
-        if(localStorage.getItem(key)!==lastWorkspaceValue) {
-          status.textContent=label+"已生成。工作区在其他标签页更新了，请刷新后查看。";
-          return;
-        }
-        dialog.close();
-        if(useGeneratedReportDraft(result.draft)) toast(label+"已生成，可以直接修改或复制");
-      } catch(error) {
-        if(active()) status.textContent=error.message||"生成"+label+"失败，请稍后重试。";
-      }
-    });
+    reportAi.suggestion=null;
+    reportAi.status="";
+    reportBodyNotice={id,text:"正文已按最新素材更新"};
+    renderPanel();
   } catch(error) {
-    if(active()) status.textContent=error.status===404?"请重启本机罗盘服务以启用"+label+"生成。":error.message;
+    if(active()) reportBodyNotice={id,text:error.message||"正文更新失败，原稿未改"};
+  } finally {
+    if(reportBodyJob===job) reportBodyJob=null;
+    if(view==="reports") refreshReportWriting();
   }
 }
 
@@ -464,7 +512,7 @@ async function updateReportData() {
     if(view!=="reports"||selected!==reportKey(reportState.type,reportState.day)) return;
     if(localStorage.getItem(key)!==lastWorkspaceValue) return toast("工作台数据刚刚更新，请刷新页面后重试");
     const result=saveReportDataUpdate(type,day);
-    weeklyUpdateNotice="汇总已更新 · "+result.reportRows+" 条"+(reportHearingSyncNotice?" · 听记未同步":"");
+    weeklyUpdateNotice="汇总已更新 · "+result.reportRows+" 条素材"+(reportState.text.trim()?" · 正文未改动":"")+(reportHearingSyncNotice?" · 听记未同步":"");
     restoreReportDraft();
   } catch {
     toast("更新未保存，请检查工作台存储后重试");
@@ -544,14 +592,17 @@ function reportWritingToolbar(writing) {
     '<button type="button" id="report-write-step" aria-current="'+(writing?"step":"false")+'">'+icon("edit")+'正文</button>'+
     '<button type="button" id="report-review-step" aria-current="'+(!writing?"step":"false")+'">'+icon("layers")+'工作素材</button></nav>'+
     (writing?'<div class="report-actions weekly-actions" aria-label="报告操作">'+
-      '<button type="button" class="'+(hasText?"secondary":"primary")+'" id="report-week-generate">'+
-      icon("spark")+'<span>'+(hasText?"重新生成":"生成"+reportNames[reportState.type])+'</span></button>'+
+      '<button type="button" class="primary" id="report-week-generate"'+(reportBodyJob?" disabled":"")+'>'+
+      icon("spark")+'<span>'+(reportBodyJob?.id===reportBodyKey()?"正在更新…":hasText?"更新正文":"生成"+reportNames[reportState.type])+'</span></button>'+
       '<button class="secondary" type="button" id="report-week-send"'+(hasText?"":" hidden")+'>'+icon("chat")+'发到微信</button>'+
       '<button class="primary" type="button" id="copy-report"'+(hasText?"":" hidden")+'>'+icon("copy")+'复制正文</button></div>':"")+'</div>';
 }
-function renderReportWriting() {
+function renderReportWriting(review) {
   const label=reportNames[reportState.type];
-  return '<section class="report-writing weekly-editor" aria-label="'+label+'正文"><textarea id="report-text" aria-label="报告正文"'+
+  return '<section class="report-writing weekly-editor" aria-label="'+label+'正文"><div class="report-body-update">'+
+    '<span id="report-body-notice" role="status">'+reportBodyNoticeHtml(review)+'</span>'+
+    '<button type="button" class="secondary" id="report-body-undo"'+(reportCanUndo()?"":" hidden")+'>撤回上次更新</button></div>'+
+    '<textarea id="report-text" aria-label="报告正文"'+
     attr("placeholder","点击「生成"+label+"」，按模板整理"+(reportState.type==="day"?"当日":"本周")+"工作。生成后可直接修改。")+
     ' rows="14">'+esc(reportState.text)+'</textarea>'+
     '<footer class="weekly-editor-foot"><span id="weekly-save-status" role="status">'+(reportState.text.trim()?"已自动保存":"待生成")+
@@ -578,7 +629,7 @@ function reportsPanel() {
     '<small id="report-hearing-summary" role="status">'+esc(reportHearingSyncNotice)+'</small>'+
     (weeklyUpdateNotice?
       '<p class="weekly-update-note" role="status">'+esc(weeklyUpdateNotice)+'</p>':"")+'</div>'+
-    reportWritingToolbar(writing)+(writing?renderReportWriting():renderReportReview(review))+'</div>';
+    reportWritingToolbar(writing)+(writing?renderReportWriting(review):renderReportReview(review))+'</div>';
 }
 
 function refreshReportAfterHearingImport() {
@@ -615,7 +666,10 @@ function confirmReport(review,keepText=false) {
   reportState.reviewed=review.body;
   reportState.reviewedExtras=review.included.flatMap(row=>
     [row,...row.merged].filter(item=>item.manual).map(item=>({id:item.id,text:item.text,category:row.category,attachedTaskId:row.taskId})));
-  if(!keepText&&reportState.type!=="week") reportState.text=review.body;
+  if(!keepText&&reportState.type!=="week") {
+    reportState.text=review.body;
+    reportState.bodyMaterials=reportMaterialSnapshot(review);
+  }
   reportAi.status="";
   reportAi.suggestion=null;
   setReportPhase("write");
@@ -729,10 +783,11 @@ function refreshReportWriting(saved=true) {
   const generate=$("report-week-generate"),status=$("weekly-save-status");
   if(!generate||!status) return;
   for(const id of ["report-week-send","copy-report"]) $(id).hidden=!hasText;
-  generate.classList.toggle("primary",!hasText);
-  generate.classList.toggle("secondary",hasText);
-  generate.querySelector("span").textContent=hasText?"重新生成":"生成"+reportNames[reportState.type];
+  generate.disabled=Boolean(reportBodyJob);
+  generate.querySelector("span").textContent=reportBodyJob?.id===reportBodyKey()?"正在更新…":hasText?"更新正文":"生成"+reportNames[reportState.type];
   status.textContent=saved?(hasText?"已自动保存":"待生成"):"本机保存失败";
+  $("report-body-notice").innerHTML=reportBodyNoticeHtml(reviewReport());
+  $("report-body-undo").hidden=!reportCanUndo();
 }
 function previewReportSuggestion() {
   const result=currentReportSuggestion();
@@ -1100,6 +1155,7 @@ document.addEventListener("change",event=>{
 document.addEventListener("input",event=>{
   if(event.target.id!=="report-text") return;
   reportState.text=event.target.value;
+  if(reportBodyNotice?.id===reportBodyKey()) reportBodyNotice=null;
   reportAi.suggestion=null;
   if(!reportAi.busy) reportAi.status="";
   refreshReportWriting(storeReportDraft());
@@ -1112,6 +1168,7 @@ document.addEventListener("click",async event=>{
   if(button.id==="report-period-current") return selectReportPeriod(reportState.type,currentDay(),"report-day");
   if(button.id==="report-review-step") setReportPhase("review");
   if(button.id==="report-write-step") setReportPhase("write");
+  if(button.id==="report-body-undo") return undoReportBody();
   if(button.id==="report-week-generate") return openReportGeneration();
   if(button.id==="report-week-send"&&reportState.text.trim()) {
     if(reportState.text.trim().length>2000) return toast(reportNames[reportState.type]+"超过微信单条消息字数，请缩短后再发送");

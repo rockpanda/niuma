@@ -20,7 +20,9 @@ async function selfTest() {
     assert.equal(page.status,200);
     assert.match(await page.text(),/牛马罗盘/);
     const reports=await fetch(base+'/reports.js');
-    assert.match(await reports.text(),/汇总与校对/);
+    assert.match(await reports.text(),/工作素材/);
+    const version=await (await fetch(base+'/api/collab/version')).json();
+    assert.match(version.version,/^\d+\.\d+\.\d+$/);
     const login=await fetch(base+'/api/collab/owner/login',{
       method:'POST',headers:{origin,'Content-Type':'application/json'},body:JSON.stringify({key:ownerKey})
     });

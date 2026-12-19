@@ -1026,11 +1026,10 @@ test('报告模型未配置时提示配置，仍可校对、保存和复制',asy
     reportState.extras=[{id:"manual:test",text:"测试通过",category:"presales"}];
     confirmReport(reviewReport(),true);
     assert.match(wechatReportSnapshot("day",reportState.day).text,/测试通过/);
-    $("weekly-test-generate").isConnected=true;
   `);
   await run('openReportGeneration()');
-  run(`assert.match($("weekly-test-status").textContent,/配置日报写作模型/);
-    assert.match($("dialog-body").innerHTML,/id="weekly-test-generate" disabled/);
+  run(`assert.match($("report-body-notice").innerHTML,/配置报告写作模型/);
+    assert.doesNotMatch(reportsPanel(),/weekly-test-generate|report-material-sync/);
     dispatch("input",{target:{id:"report-text",value:"测试通过"}});
     assert.equal(reportDraftFor("day",reportState.day).text,"测试通过");
     assert.match(reportsPanel(),/复制正文/);`);
@@ -2489,4 +2488,108 @@ test('每日复盘进入时定位今天，少量完成项直显，长清单按�
     assert.match(markup,/data-task="review-done-3"[\s\S]*<details class="review-completed"><summary>其余 2 项<\/summary>[\s\S]*data-task="review-done-5"/);
     assert.equal(reviewDrafts.get(old).wins,"保留昨天的草稿");
   `);
+});
+
+test('微信补记历史工作归实际完成日期，今天日报只显示今天的任务',()=>{
+  browser({}).run(`
+    const day=currentDay(),yesterday=addDays(day,-1);
+    data.tasks=[
+      imTaskFromRow({id:"past",source:"weixin",text:"昨日沟通",created:new Date().toISOString(),
+        draft:{title:"示例甲云平台迁移方案沟通",date:yesterday,time:"",remindAt:"",completedDate:yesterday}}),
+      imTaskFromRow({id:"today",source:"weixin",text:"今日材料",created:new Date().toISOString(),
+        draft:{title:"准备示例甲云平台迁移汇报材料",date:day,time:"",remindAt:""}})
+    ];
+    assert.equal(data.tasks[0].done,true);
+    assert.equal(data.tasks[0].completedDate,yesterday);
+    assert.equal(data.tasks[1].done,false);
+    const report=day=>reviewReport({...reportDraftFor("day",day),asOf:currentDay()}).body;
+    assert.match(report(yesterday),/示例甲云平台迁移方案沟通.*已完成/);
+    assert.doesNotMatch(report(day),/示例甲云平台迁移方案沟通/);
+    assert.match(report(day),/准备示例甲云平台迁移汇报材料/);
+  `);
+});
+
+
+test('一个按钮同步最新素材并保存正文，旧稿可撤回且不外发',async()=>{
+  const {run}=browser({});
+  run(`
+    navigate("reports");
+    selectReportPeriod("week",currentDay());
+    const day=reportState.day;
+    reportState.text="人工周报旧稿：待推进";
+    reportState.extras=[{id:"manual:test",text:"测试已完成",category:"presales"}];
+    storeReportDraft();
+    let calls=[];
+    const reply=value=>({ok:true,json:async()=>value});
+    fetch=async(path,options)=>{
+      const request=options.body&&JSON.parse(options.body);
+      if(!path.includes("weekly-preview")) return reply({});
+      calls.push({path,request});
+      return reply(request?{text:"【牛马罗盘｜周报发送测试】\\n新稿：测试已完成"}:{model:{target:"model"},draft:null});
+    };
+    assert.match(reportsPanel(),/更新正文/);
+    assert.doesNotMatch(reportsPanel(),/更新这一条|我已核对正文/);
+  `);
+  await run("openReportGeneration()");
+  run(`
+    assert.equal(calls.length,2);
+    assert.equal(calls[1].request.saveDraft,false);
+    assert.match(calls[1].request.report.text,/测试已完成/);
+    assert.doesNotMatch(calls[1].request.report.text,/待推进/);
+    assert.equal(calls[1].request.report.source,"");
+    assert.equal(reportDraftFor("week",day).text,"新稿：测试已完成");
+    assert.equal(reportDraftFor("week",day).previousBody.text,"人工周报旧稿：待推进");
+    assert.match(reportsPanel(),/正文已按最新素材更新/);
+  `);
+  await run("openReportGeneration()");
+  run(`
+    assert.equal(calls.filter(call=>call.request).length,1);
+    undoReportBody();
+    assert.equal(reportDraftFor("week",day).text,"人工周报旧稿：待推进");
+    assert.equal(reportDraftFor("week",day).previousBody,null);
+  `);
+});
+
+test('一键更新请求期间继续编辑或失败时不会覆盖正文',async()=>{
+  const {run}=browser({});
+  run(`
+    navigate("reports");
+    reportState.text="原始日报";
+    reportState.extras=[{id:"manual:test",text:"素材",category:"presales"}];
+    storeReportDraft();
+    let finish;
+    const reply=value=>({ok:true,json:async()=>value});
+    fetch=async(path,options)=>{
+      const request=options.body&&JSON.parse(options.body);
+      if(!path.includes("daily-preview")) return reply({});
+      return request?new Promise(resolve=>{finish=value=>resolve(reply(value))}):reply({model:{target:"model"},draft:null});
+    };
+    let job=openReportGeneration();
+  `);
+  for(let i=0;i<12&&!run("Boolean(finish)");i++) await Promise.resolve();
+  run(`
+    assert.equal(typeof finish,"function");
+    dispatch("input",{target:{id:"report-text",value:"生成期间编辑"}});
+    finish({text:"【牛马罗盘｜日报发送测试】\\n不能覆盖"});
+  `);
+  await run("job");
+  run(`
+    assert.equal(reportState.text,"生成期间编辑");
+    assert.match(reportsPanel(),/本次未覆盖/);
+    fetch=async()=>{throw Error("模型连接中断")};
+  `);
+  await run("openReportGeneration()");
+  run(`assert.equal(reportState.text,"生成期间编辑");assert.match(reportsPanel(),/模型连接中断/);`);
+});
+
+test('前端、缓存、服务和 macOS 版本一致',async t=>{
+  const {client,base}=await start(t);
+  const {body}=await client().api('version');
+  assert.match(body.version,/^\d+\.\d+\.\d+$/);
+  const html=await (await fetch(base+'/')).text();
+  assert.equal(html.match(/sidebar-version[^>]*>v([^<]+)/)[1],body.version);
+  const cache=readFileSync(new URL('../dist/offline.js',import.meta.url),'utf8');
+  assert.ok(cache.includes('niuma-shell-v'+body.version));
+  const plist=readFileSync(new URL('../desktop/macos/Info.plist',import.meta.url),'utf8');
+  assert.equal(plist.match(/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/)[1],body.version);
 });

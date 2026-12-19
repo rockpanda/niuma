@@ -487,14 +487,17 @@ function imDevice() {
   return id;
 }
 function imTaskFromRow(row) {
-  const {title,date,time,remindAt}=row.draft;
+  const {title,date,time,remindAt,completedDate}=row.draft;
   const source=imSources[row.source];
   const notes=source+"原文\n"+row.text+(row.draft.period&&!row.draft.time&&!row.draft.remindAt?"\n时段："+row.draft.period+"（未指定具体时间）":"");
   const assignment=intakeRules.imAssignment(row,activeLists(),projectAssignmentIndex());
   const task={...defaultRow(),id:"im-"+row.id,title,date,time,...assignment,notes,
     sample:false,tags:"",imSource:row.source,created:Date.parse(row.created)};
+  if(completedDate&&dateInBounds(completedDate)) {
+    Object.assign(task,{done:true,stage:"done",completedDate,imHistoricalRecord:true});
+  }
   if(remindAt) task.reminders=[{id:"im",kind:"at",at:remindAt}];
-  planner.record(task,"从"+source+"记录任务",{initial:true});
+  planner.record(task,task.done?"从"+source+"补记 "+task.completedDate+" 的已完成工作":"从"+source+"记录任务",{initial:true});
   return task;
 }
 function refreshImWorkspace() {
@@ -824,8 +827,8 @@ function imDetail(row) {
   let action;
   if(row.status==="review") {
     const outcomes={unconfigured:"尚未配置消息提取模型",unclear:"AI 补判后仍无法确定待办",evidence:"AI 补判结果缺少可核对的日期或行动",failed:"AI 模型调用失败"};
-    const reason=outcomes[row.aiOutcome];
-    action=(reason?'<p class="settings-note im-ai-outcome">'+icon("spark")+esc(reason)+' · 留待确认</p>':"")+imConversion(row);
+    const reason=row.aiPending?(row.aiOutcome==="failed"?"AI 模型调用失败，等待自动重试":"等待 AI 补判"):outcomes[row.aiOutcome];
+    action=(reason?'<p class="settings-note im-ai-outcome">'+icon("spark")+esc(reason)+(row.aiPending?"":" · 留待确认")+'</p>':"")+imConversion(row);
   }
   else if(row.status==="archived") {
     const finished=row.archiveReason==="task-completed",deleted=row.archiveReason==="task-deleted";
@@ -1076,7 +1079,9 @@ function openWechatReminders(back) {
     "model-unconfigured":"未配置写作模型","model-failed":"模型生成失败"};
   const notificationTime=new Intl.DateTimeFormat("zh-CN",{timeZone:"Asia/Shanghai",month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
   const formatTime=value=>notificationTime.format(value);
-  const sendStatus=record=>sendStates[record.status]??"状态待确认";
+  const sendStatus=record=>(sendStates[record.status]??"状态待确认")+
+    (Number.isInteger(record.providerCode)?"（错误码 "+record.providerCode+"）":"")+
+    (record.sendAttempts>1?" · 第 "+record.sendAttempts+" 次发送":"");
   const numberInput=(name,value)=>'<input name="'+name+'" type="number" min="1" max="168" step="1" required'+attr("value",value)+'>';
   const timeInput=(name,value)=>'<input name="'+name+'" type="time" required'+attr("value",value)+'>';
   const toggle=(name,label,value)=>'<label class="toggle-field"><input type="checkbox" name="'+name+'"'+checked(value)+'>'+label+'</label>';

@@ -205,7 +205,7 @@ export function integrations({env, fetcher, base}) {
         '只返回 JSON：{"action":"","dayEvidence":"","timeEvidence":"","period":""}。每个非空字段必须是原文连续片段，不得改写。'+
         'action 是实际要做的事，如开会，不含日期时间及记得、提醒我等前缀。没有明确行动、只在问询、已经完成、取消或有多项难以区分，action 留空。'+
         'dayEvidence 是原文日期词（如明天），timeEvidence 只有原文明确钟点才填（如下午3点），period 只填早上等时段；不要猜具体时间、负责人或项目。';
-      const autoRule=automatic?' 这是后台自动建任务判断。JSON 额外返回 intent（task 或 review）和 confidence（high 或 low）。只有确实是对本人发出的明确待办，而且主体和动作无歧义时，才可填 intent=task 且 confidence=high。普通聊天、资讯、他人事项、多个动作或不明确指代，填 review/low。':'';
+      const autoRule=automatic?' 这是后台自动建任务判断。JSON 额外返回 intent（task 或 review）和 confidence（high 或 low）。只有确实是对本人发出的明确待办，而且主体和动作无歧义时，才可填 intent=task 且 confidence=high。输入是用户本人发给个人待办机器人的单条消息；项目名和具体事项加动作的标题式短句也可以是明确待办，例如「示例项目接口问题沟通」：可用整句作为 action，不要求出现“我”、祈使前缀或日期。没有时限留空，不捏造。普通聊天、项目名或话题本身、资讯、历史回顾、已完成、他人事项、多个动作或不明确指代，填 review/low。':'';
       const result=await complete(system+autoRule,{text,receivedAt,timeZone:'Asia/Shanghai'},25000);
       const value=bounded(result?.message?.content,2400);
       if(!value||result.finish_reason==='length') error(502,'模型未返回完整的提取结果');

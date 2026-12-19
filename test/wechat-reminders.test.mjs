@@ -262,3 +262,36 @@ test('重新同步、删除和恢复不会重排或复用任务编号',()=>{
  assert.deepEqual(ensureTaskNumbers(store,['second','third']),{second:2,third:3});
  assert.deepEqual(ensureTaskNumbers(store,['third','first','second']),{third:3,first:1,second:2});
 });
+
+test('明确拒绝的通知间隔重试，新发送编号可跨重启恢复，未知送达停止',async()=>{
+  const s=setup(),service=s.build();
+  s.weixin.sendToSelf=async data=>{
+    s.messages.push(data);
+    return s.messages.length===1?{status:'rejected',providerCode:-123}:{status:'unknown'};
+  };
+  service.configure(s.config([],{deadline:false}));
+  s.set('2026-12-12T22:00');await service.run();
+  assert.equal(service.status(device).last.providerCode,-123);
+  s.set('2026-12-12T22:00:30');await s.build().run();
+  assert.equal(s.messages.length,1);
+  s.set('2026-12-12T22:01');await s.build().run();
+  assert.equal(s.messages.length,2);
+  assert.notEqual(s.messages[0].id,s.messages[1].id);
+  assert.equal(service.status(device).last.sendAttempts,2);
+  s.set('2026-12-12T22:05');await s.build().run();
+  assert.equal(s.messages.length,2);
+});
+
+test('周报明确发送失败后最多尝试三次',async()=>{
+  const s=setup();
+  s.weixin.sendToSelf=async data=>{s.messages.push(data);return {status:'rejected',providerCode:-123};};
+  const options={weeklyReady:()=>true,polishWeekly:async()=>({text:'本周进展'})};
+  const service=s.build(options);
+  service.configure(s.config([],{weekly:true,brief:false,deadline:false,week}));
+  for(const time of ['22:00','22:01','22:02','22:05']) {
+    s.set('2026-12-13T'+time);await s.build(options).run();
+  }
+  assert.equal(s.messages.length,3);
+  assert.equal(new Set(s.messages.map(item=>item.id)).size,3);
+  assert.equal(service.status(device).weeklyLast.sendAttempts,3);
+});

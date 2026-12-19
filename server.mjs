@@ -8,11 +8,12 @@ import {join} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {privateStorage, readBytes} from './private-sync.mjs';
 import {aiModelEndpoint, defaultAiBase, integrations} from './integrations.mjs';
-import {createImIntake,verifyImSuggestion,wechatTaskBinding} from './im-intake.mjs';
+import {createImIntake,verifyImSuggestion,wechatTaskBinding,recoverWorkLogs} from './im-intake.mjs';
 import {createWeixin} from './weixin.mjs';
 import {createWechatReminders} from './wechat-reminders.mjs';
 import {captureBackgroundTasks,saveIntakeContext,ensureTaskNumbers} from './background-intake.mjs';
 
+const releaseVersion = '1.2.3';
 const day = 86400000;
 const digest = value => createHash('sha256').update(value).digest('hex');
 const secret = () => randomBytes(32).toString('base64url');
@@ -266,7 +267,10 @@ export function createCollabServer({dir,ownerKey,origin,env={},fetcher=fetch,imS
     ['127.0.0.1','::1','localhost'].includes(env.NIUMA_BIND??'127.0.0.1');
   const localHearing=desktopPersonal||hearingEnabled&&base.protocol!=='https:'&&/^[a-f0-9-]{36}$/.test(env.NIUMA_HEARING_CLEAR_PILOT??'');
   const store=storage(dir,localHearing?captureBackgroundTasks:undefined);
-  if(localHearing&&captureBackgroundTasks(structuredClone(store.read()))) store.write(()=>{});
+  if(localHearing) {
+    const previous=structuredClone(store.read());
+    if(recoverWorkLogs(previous)||captureBackgroundTasks(previous)) store.write(next=>{recoverWorkLogs(next);});
+  }
 
   const imSettingNames=['clientId','clientSecret','corpId','userId'];
   const imEnvNames=['NIUMA_DING_CLIENT_ID','NIUMA_DING_CLIENT_SECRET','NIUMA_DING_CORP_ID','NIUMA_DING_OWNER_USER_ID'];
@@ -390,6 +394,7 @@ export function createCollabServer({dir,ownerKey,origin,env={},fetcher=fetch,imS
         return res.end(readFileSync(relative('./dist/'+file)));
       }
       const route=path.slice('/api/collab'.length);
+      if(req.method==='GET'&&route==='/version') return respond(200,{version:releaseVersion});
       if(route.startsWith('/harness/')) {
         return respond(200,await harness.handle({route:route.slice('/harness'.length),req,query,
           isLocal:()=>isLocalHearingRequest(req),origin:base.origin,body:limit=>jsonBody(req,limit)}));

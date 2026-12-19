@@ -2,6 +2,7 @@ import AppKit
 
 let output = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+var largestPNG = Data()
 for size in [16, 32, 128, 256, 512] {
     for scale in [1, 2] {
         let pixels = size * scale
@@ -26,7 +27,26 @@ for size in [16, 32, 128, 256, 512] {
         }
         let bitmap = NSBitmapImageRep(data: image.tiffRepresentation!)!
         let png = bitmap.representation(using: .png, properties: [:])!
+        if pixels == 1024 { largestPNG = png }
         let suffix = scale == 2 ? "@2x" : ""
         try png.write(to: output.appendingPathComponent("icon_\(size)x\(size)\(suffix).png"))
     }
+}
+
+// The ICNS fallback uses the same embedded 1024-pixel PNG and TOC layout
+// as macOS's single-image ICNS converter.
+if CommandLine.arguments.count > 2 {
+    func chunkHeader(_ type: String, _ length: Int) -> Data {
+        var bytes = Data(type.utf8)
+        var size = UInt32(length).bigEndian
+        bytes.append(withUnsafeBytes(of: &size) { Data($0) })
+        return bytes
+    }
+    let iconHeader = chunkHeader("ic10", largestPNG.count + 8)
+    var data = chunkHeader("icns", 8 + 16 + iconHeader.count + largestPNG.count)
+    data.append(chunkHeader("TOC ", 16))
+    data.append(iconHeader)
+    data.append(iconHeader)
+    data.append(largestPNG)
+    try data.write(to: URL(fileURLWithPath: CommandLine.arguments[2]))
 }

@@ -46,13 +46,15 @@ const intakeRules=(()=>{
     let target="";
     if(isPrivateWorkspaceTask({title:task.title},active)) target="个人事务";
     else {
+      const delivery=hasProject||/(?:云平台迁移|川航|四川航空|(?:^|[^a-z0-9])\d{3,}项目|(?:客户|现场)(?:迁移|交付|上线|部署))/.test(title);
       const matches=[
-        [/投标|招标|标书|方案|产品资料/, "投标与方案"],
+        [/投标|招标|标书|控标|应标/, "投标与方案"],
         [/poc|复测|测试|验收/, "POC 与测试"],
         [/周报|复盘|培训|知识沉淀/, "周报与知识沉淀"]
       ].filter(([rule])=>rule.test(title));
       if(matches.length>1) return "";
-      target=matches[0]?.[1]??(hasProject||/(?:客户|现场|川航|四川航空|(?:^|[^a-z0-9])\d{3,}项目)/.test(title)?"客户项目":"");
+      // A generic word like “方案” does not override customer delivery or a specific workflow.
+      target=matches[0]?.[1]??(delivery?"客户项目":/方案|产品资料/.test(title)?"投标与方案":/(?:客户|现场)/.test(title)?"客户项目":"");
     }
     if(!target) return "";
     const candidates=named(listMatchKey(target));
@@ -77,7 +79,7 @@ const intakeRules=(()=>{
 
   function imAssignment(row,lists,index) {
     const title=row.draft.title;
-    const project=isPrivateWorkspaceTask({title},lists)?null:matchTaskProject({title,notes:row.text},index);
+    const project=isPrivateWorkspaceTask({title},lists)?null:matchTaskProject({title,notes:row.taskText??row.text},index);
     return {projectId:project?.id??"",list:matchTaskList({title},lists,{hasProject:!!project})};
   }
   function taskReference(number) {

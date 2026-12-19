@@ -19,6 +19,11 @@ if [[ "$("$runtime/bin/node" -p 'Number(process.versions.node.split(".")[0]) >= 
     exit 2
 fi
 
+if ! /usr/bin/otool -L "$runtime/bin/node" | /usr/bin/awk '/^[[:space:]]/ && $1 !~ /^\/usr\/lib\// && $1 !~ /^\/System\/Library\// {failed=1} END {exit failed}'; then
+    echo '请提供可独立运行的 Node.js 二进制及 LICENSE，当前运行时依赖其他目录中的动态库' >&2
+    exit 2
+fi
+
 read -r -a architectures <<< "$(/usr/bin/lipo -archs "$runtime/bin/node")"
 case "${#architectures[@]}:${architectures[0]}" in
     2:*) variant=Universal ;;
@@ -29,7 +34,7 @@ esac
 arch_flags=()
 for arch in "${architectures[@]}"; do arch_flags+=(-arch "$arch"); done
 
-stage="$(mktemp -d)"
+stage="$(mktemp -d /tmp/niuma-macos.XXXXXXXX)"
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$output"
 distribution="$stage/distribution"
@@ -53,10 +58,14 @@ mkdir "$workbench/dist"
 install -m 644 "$project"/dist/* "$workbench/dist"
 install -m 644 "$desktop/使用说明.txt" "$distribution/使用说明.txt"
 
-/usr/bin/clang "${arch_flags[@]}" -mmacosx-version-min=13.5 -fobjc-arc -Wall \
+/usr/bin/clang "${arch_flags[@]}" -mmacosx-version-min=13.5 -fobjc-arc -Wall -fmodules-cache-path="$stage/clang-cache" \
     -framework AppKit -framework Security "$desktop/Launcher.m" -o "$bundle/MacOS/NiumaCompass"
-/usr/bin/swift "$desktop/AppIcon.swift" "$stage/AppIcon.iconset"
-/usr/bin/iconutil -c icns "$stage/AppIcon.iconset" -o "$bundle/Resources/AppIcon.icns"
+/usr/bin/swift -module-cache-path "$stage/swift-cache" -Xcc "-fmodules-cache-path=$stage/swift-cache" "$desktop/AppIcon.swift" "$stage/AppIcon.iconset" "$stage/Fallback.icns"
+if /usr/bin/iconutil -c icns "$stage/AppIcon.iconset" -o "$stage/AppIcon.icns"; then
+    install -m 644 "$stage/AppIcon.icns" "$bundle/Resources/AppIcon.icns"
+else
+    install -m 644 "$stage/Fallback.icns" "$bundle/Resources/AppIcon.icns"
+fi
 /usr/bin/plutil -lint "$bundle/Info.plist"
 /usr/bin/codesign --force --sign - "$bundle/Helpers/node"
 /usr/bin/codesign --force --sign - "$app"

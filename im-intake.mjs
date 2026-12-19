@@ -140,6 +140,26 @@ const actionReminderHead=/^(?:别忘了|记得|需要|要去)\s*/;
 const datedCustomerName='(?:与|和|跟)?(?:川航|[\\p{Script=Han}A-Za-z0-9·（）()]{1,22}(?:航空|银行|集团|公司|大学|学院|医院|研究院|研究所|客户|团队))';
 const customerOnly=new RegExp('^'+datedCustomerName+'$','u');
 const datedCustomerAction=new RegExp('^'+datedCustomerName+'[\\s，、:：]*(?:交流|沟通|对接|开会|汇报|讨论|联调|评审|拜访)\\s*[^，。！？\\s][^，。！？]*$','u');
+// A customer/project label followed by a concrete instruction is a single task.
+const labeledWork=/^([\p{Script=Han}A-Za-z][\p{Script=Han}A-Za-z0-9·._()/-]{1,21})(?:\s*[:：]\s*|\s+)((?:准备|整理|补充|制作|编写|起草|跟进|核对|复核|安排|提交|发送|发给|部署|检查|测试|更新|修复|修改|交付)\s*\S.*)$/u;
+function labeledTaskTitle(candidate) {
+  const parts=candidate.match(labeledWork);
+  if(!parts) return '';
+  const [,label,work]=parts;
+  if(/^(?:我|你|他|她|它|咱|大家|客户(?:说|反馈|建议|希望)|同事(?:说|反馈|建议|希望)|听说|据说|关于|比如|示例|会议纪要|历史记录)|(?:说|建议|表示|提到|反馈|希望|打算|计划|考虑|可能|需要|预计|要求|应该|还没|未完成|昨天|前天|今天|明天|上周|下周|已|正在)$/u.test(label)) return '';
+  const action=work.split(/(?:\s+|[，,]\s*)(?=(?:多|再|顺手)(?:准备|补充|带上|加上|整理))/u,1)[0].trim();
+  const subject=action.match(taskAction)?.[1]?.trim();
+  if(!subject||/^(?:一下|下|这个|那个|这事|那事|一下这个|一下那个|一些|事情|任务|情况)$/u.test(subject)||!/[\p{L}\p{N}]/u.test(subject)) return '';
+  return label+'：'+action;
+}
+
+// Compact project follow-ups are commonly sent as titles, with the action last.
+// Require a subject and a specific object; a bare project name or topic is not a task.
+const projectFollowup=/^[\p{Script=Han}A-Za-z0-9·（）() _-]{2,32}(?:项目|客户|现场|交付|验收|迁移)[\s:：、-]*[\p{Script=Han}A-Za-z0-9·（）() _-]{2,32}(?:沟通|对接|确认|核对|协调|跟进|评审|复核|联调|排查|验证|整改)$/u;
+function isProjectFollowup(candidate) {
+  return projectFollowup.test(candidate)&&!/(?:^|[\s:：])(?:我|你|他|她|我们|他们|如果|关于|据说|昨天|前天|上周)(?=\S)|(?:说|反馈称|表示|建议|计划|刚刚|正在|正在进行|已|过了|做过|需要吗|什么时候|怎么样|进展如何|供参考|纪要|记录|通知|周报)/u.test(candidate);
+}
+
 function classifyMessage(text,options) {
   const draft=parseImMessage(text,options);
   const clean=text.normalize('NFKC').trim();
@@ -177,6 +197,16 @@ function classifyMessage(text,options) {
     return {draft,eligible:false};
   }
   if((draft.date||draft.remindAt)&&(shortScheduledAction.test(candidate)||personalAppointment.test(candidate))) datedAppointment=true;
+  const labelTitle=!explicit&&!mentionedDate.length&&!draft.date&&!draft.remindAt&&
+    !/(?:可能|建议|打算|计划先|还没|没做|未完成|据说)/u.test(clean)&&labeledTaskTitle(candidate);
+  if(labelTitle) {
+    draft.title=labelTitle;
+    return {draft,eligible:true};
+  }
+  if(!explicit&&!mentionedDate.length&&!draft.date&&!draft.remindAt&&isProjectFollowup(candidate)) {
+    draft.title=candidate;
+    return {draft,eligible:true};
+  }
   const subject=candidate.match(taskAction)?.[1];
   if(!explicit&&!datedAppointment&&(!subject||!/[^\p{P}\s]/u.test(subject)||
     /^(?:一下|下|这个|那个|这事|那事|一下这个|一下那个|一些|事情|任务|情况)$/.test(subject))) {
@@ -245,18 +275,114 @@ function aiCandidate(text) {
     (taskAction.test(value)||[...value.matchAll(dates)].length>0||/(?:记得|别忘|提醒|请帮|帮我|需要|得把|要把|开会|对接|跟进|沟通|安排|提交|发给|完成|弄一下|看一下|碰一下|跟一下|过一遍)/.test(value));
 }
 
+function insert(state,{key,source,text,draft,created,taskText,aiPending=false,status='review'}) {
+  const existing=(state.imIntake??[]).find(row=>row.key===key);
+  if(existing) return {row:publicRow(existing),created:false};
+  if((state.imDeleted??[]).some(row=>row.key===key)) {
+    return {row:{deleted:true},created:false};
+  }
+  const row={id:randomUUID(),key,source,text,draft,created:created??new Date().toISOString(),status};
+  if(status==='ready') row.automatic=true;
+  if(taskText) row.taskText=taskText;
+  if(aiPending&&status==='review') row.aiPending=true;
+  (state.imIntake??=[]).push(row);
+  return {row:publicRow(row),created:true};
+}
+
+// A dated daily log may contain several distinct actions. Keep each source clause
+// together with the complete message, and only accept clear, independent activities.
+function workLogIdentity(draft) {
+  return JSON.stringify([draft.title.normalize('NFKC').replace(/\s+/gu,'').trim(),draft.date,draft.time,
+    draft.remindAt,draft.completedDate??'']);
+}
+function datedWorkLog(text,reference) {
+  if(typeof text!=='string'||!Number.isFinite(reference.getTime())||
+    /[?？]|https?:\/\/|^(?:#转发|转发[:：])|(?:不要|不用|取消|计划|考虑|待定|如果|是否|或者)/.test(text)) return null;
+  const normalized=text.normalize('NFKC').trim();
+  // An explicit date or a new concrete action starts another item. A following
+  // action without its own date inherits the previous item's day.
+  const fragments=normalized.split(/[,，;；。！\n]+(?=\s*(?:前天|昨天|今天|明天|后天|核对|跟进|确认|提交|发送|发给|整理|准备|补充|更新|完成|安排|参加|预约|联系|沟通|检查|复核|测试|修复|修改|撰写|编写|起草|编制|制作|部署|安装|上传|下载|交付|回复))/u);
+  if(fragments.length<2||fragments.length>12||!/^(?:前天|昨天|今天|明天|后天)/u.test(normalized)) return null;
+  const drafts=[],seen=new Set();
+  let label='';
+  for(const [index,fragment] of fragments.entries()) {
+    const clause=fragment.trim().replace(/[。！!]+$/u,'');
+    const match=clause.match(/^(前天|昨天|今天|明天|后天)\s*(.+)$/u);
+    if(match) label=match[1];
+    if(!label) return null;
+    const content=match?match[2]:clause;
+    let draft;
+    if(label==='昨天'||label==='前天') {
+      const title=content.replace(/^(?:已完成(?:了)?|已经完成(?:了)?|进行了|已)/u,'').trim();
+      const explicit=/^(?:已完成|已经完成|进行了)/u.test(content);
+      const unfinished=/(?:未通过|没通过|不通过|没有通过|未完成|没完成|还没|尚未|未能|没能|未提交|未解决|没有完成|失败|未达标|未验收|未确认|没做)/u.test(content);
+      if(!title||title.length>120||/[，,；;。\n]|准备|打算|等待|待定/u.test(content)||
+        !unfinished&&!explicit&&!taskAction.test(title)&&!/(?:沟通|交流|对接|讨论|评审|联调|汇报|会议|测试|培训|验收|拜访)$/u.test(title)) return null;
+      // Other negated outcomes need human review before recording a completion.
+      if(!unfinished&&/(?:未|没有|没|不|无法|否决|拒绝|中断|受阻|延期|暂停)/u.test(content)&&!explicit) return null;
+      const date=dayText(new Date(Date.parse(resolveDay('今天',reference))-(label==='昨天'?1:2)*86400000));
+      draft={title,date,time:'',remindAt:'',...(unfinished?{}:{completedDate:date})};
+    } else {
+      const result=classifyMessage(label+content,{reference});
+      if(!result.eligible) return null;
+      draft=result.draft;
+    }
+    const identity=workLogIdentity(draft);
+    if(seen.has(identity)) continue;
+    seen.add(identity);
+    drafts.push({index,taskText:clause,draft});
+  }
+  return drafts;
+}
+
+function insertWorkLog(state,entry,parts,primary) {
+  let added=0;
+  const previous=(state.imIntake??[]).filter(row=>row.key===entry.key||row.key.startsWith(entry.key+':worklog:'));
+  const seen=new Set(previous.map(row=>workLogIdentity(row.draft)));
+  for(const part of parts) {
+    const identity=workLogIdentity(part.draft);
+    if(seen.has(identity)) continue;
+    const key=part.index===primary?entry.key:entry.key+':worklog:'+part.index;
+    if(insert(state,{...entry,...part,key,status:'ready'}).created) {
+      added++;
+      seen.add(identity);
+    }
+  }
+  return added;
+}
+
+// Repair existing automatic imports when a previous parser kept just one clause.
+// A matching title/date is required, and original task IDs and deletion receipts are retained.
+export function recoverWorkLogs(state) {
+  if(state.imAutoCreate===false) return 0;
+  let added=0;
+  for(const row of [...(state.imIntake??[])]) {
+    if(row.source!=='weixin'||!row.automatic||!['ready','imported'].includes(row.status)||row.key.includes(':worklog:')) continue;
+    const parts=datedWorkLog(row.text,new Date(row.created));
+    if(!parts) continue;
+    const primary=parts.find(({draft})=>workLogIdentity(draft)===workLogIdentity(row.draft));
+    if(!primary) continue;
+    added+=insertWorkLog(state,{key:row.key,source:row.source,text:row.text,created:row.created},parts,primary.index);
+  }
+  return added;
+}
+
 export function createImIntake({store,env,fetcher,Socket=globalThis.WebSocket,aiService,autoAiByDefault=false}) {
   const {NIUMA_DING_CLIENT_ID:clientId,NIUMA_DING_CLIENT_SECRET:clientSecret,
     NIUMA_DING_CORP_ID:corpId,NIUMA_DING_OWNER_USER_ID:userId}=env;
   const configured=[clientId,clientSecret,corpId,userId].every(value=>typeof value==='string'&&value.trim());
   let connection=configured?'connecting':'unconfigured';
-  let stopped=false,socket,timer,watchdog,retries=0,aiBusy=false;
+  let stopped=false,socket,timer,watchdog,aiTimer,retries=0,aiBusy=false;
   const aiQueue=new Set();
   const autoAiAllowed=()=>store.read().imAutoCreate!==false&&(store.read().imAutoAi??autoAiByDefault)===true;
   function enqueueAi(row) {
-    if(!aiService||!row||row.status!=='review'||!aiCandidate(row.text)||aiQueue.size>=20) return;
+    if(!aiService||!row?.aiPending||row.status!=='review'||(row.aiRetryAt??0)>Date.now()||aiQueue.has(row.id)) return;
     aiQueue.add(row.id);
     queueMicrotask(drainAi);
+  }
+  function scanAi() {
+    if(stopped||!autoAiAllowed()) return;
+    for(const row of store.read().imIntake??[]) enqueueAi(row);
   }
   async function drainAi() {
     if(aiBusy||stopped) return;
@@ -266,7 +392,7 @@ export function createImIntake({store,env,fetcher,Socket=globalThis.WebSocket,ai
         let outcome;
         try {
           const row=(store.read().imIntake??[]).find(item=>item.id===id);
-          if(stopped||!autoAiAllowed()||row?.status!=='review'||row.aiOutcome) continue;
+          if(stopped||!autoAiAllowed()||row?.status!=='review'||!row.aiPending||(row.aiRetryAt??0)>Date.now()) continue;
           const service=aiService();
           if(!service?.ai) {outcome='unconfigured';continue;}
           const output=await service.imTaskAssist({text:row.text,receivedAt:row.created,automatic:true});
@@ -282,29 +408,29 @@ export function createImIntake({store,env,fetcher,Socket=globalThis.WebSocket,ai
           store.write(state=>{
             const target=state.imIntake.find(item=>item.id===id);
             target.draft=draft;target.status='ready';target.automatic=true;target.automaticMethod='ai';target.aiOutcome='accepted';
+            delete target.aiPending;
+            delete target.aiRetryAt;
           });
         } catch {outcome='failed';}
         finally {
           aiQueue.delete(id);
           if(outcome&&!stopped&&autoAiAllowed()&&(store.read().imIntake??[]).some(row=>row.id===id&&row.status==='review')) {
             try {
-              store.write(state=>{state.imIntake.find(row=>row.id===id).aiOutcome=outcome;});
+              store.write(state=>{
+                const row=state.imIntake.find(row=>row.id===id);
+                row.aiOutcome=outcome;
+                row.aiAttempts=(row.aiAttempts??0)+1;
+                if(outcome==='failed'&&row.aiAttempts<3) row.aiRetryAt=Date.now()+row.aiAttempts*60000;
+                else {
+                  delete row.aiPending;
+                  delete row.aiRetryAt;
+                }
+              });
             } catch { /* A metadata write failure must not block later messages. */ }
           }
         }
       }
     } finally {aiBusy=false;}
-  }
-  function insert(state,{key,source,text,draft,created,status='review'}) {
-    const existing=(state.imIntake??[]).find(row=>row.key===key);
-    if(existing) return {row:publicRow(existing),created:false};
-    if((state.imDeleted??[]).some(row=>row.key===key)) {
-      return {row:{deleted:true},created:false};
-    }
-    const row={id:randomUUID(),key,source,text,draft,created:created??new Date().toISOString(),status};
-    if(status==='ready') row.automatic=true;
-    (state.imIntake??=[]).push(row);
-    return {row:publicRow(row),created:true};
   }
   function record(message) {
     return store.write(state=>insert(state,message));
@@ -335,12 +461,22 @@ export function createImIntake({store,env,fetcher,Socket=globalThis.WebSocket,ai
         added++;
         continue;
       }
+      // Replayed messages must not change which task owns the original message ID.
+      if((state.imIntake??[]).some(row=>row.key===key)||(state.imDeleted??[]).some(row=>row.key===key)) continue;
+      const parts=state.imAutoCreate!==false?datedWorkLog(text,reference):null;
+      if(parts) {
+        const primary=parts.findLast(({draft})=>!draft.completedDate)??parts.at(-1);
+        added+=insertWorkLog(state,{key,source:'weixin',text,created:reference.toISOString()},parts,primary.index);
+        continue;
+      }
       const {draft,eligible}=classifyMessage(text,{reference});
       const direct=state.imAutoCreate!==false&&eligible;
-      const result=insert(state,{key,source:'weixin',text,draft,created:reference.toISOString(),status:direct?'ready':'review'});
+      const aiPending=Boolean(aiService&&!direct&&state.imAutoCreate!==false&&(state.imAutoAi??autoAiByDefault)===true&&
+        message.item_list.every(item=>item?.type===1)&&aiCandidate(text));
+      const result=insert(state,{key,source:'weixin',text,draft,created:reference.toISOString(),aiPending,status:direct?'ready':'review'});
       if(result.created) {
         added++;
-        if(state.imAutoCreate!==false&&(state.imAutoAi??autoAiByDefault)===true&&message.item_list.every(item=>item?.type===1)) enqueueAi(result.row);
+        enqueueAi(result.row);
       }
     }
     return added;
@@ -362,6 +498,8 @@ export function createImIntake({store,env,fetcher,Socket=globalThis.WebSocket,ai
       const row=state.imIntake.find(item=>item.id===id);
       if(draft) row.draft=draft;
       row.status=status;
+      delete row.aiPending;
+      delete row.aiRetryAt;
       return publicRow(row);
     });
   }
@@ -404,6 +542,8 @@ export function createImIntake({store,env,fetcher,Socket=globalThis.WebSocket,ai
       } else {
         row.archivedFrom=row.status;
         row.status='archived';
+        delete row.aiPending;
+        delete row.aiRetryAt;
       }
       return publicRow(row);
     });
@@ -471,9 +611,10 @@ export function createImIntake({store,env,fetcher,Socket=globalThis.WebSocket,ai
     const reference=Number.isFinite(timestamp)&&timestamp>0&&timestamp<=8640000000000000?new Date(timestamp):new Date();
     const {draft,eligible}=classifyMessage(source,{forwarded:message.msgtype!=='text',reference});
     const status=store.read().imAutoCreate!==false&&eligible?'ready':'review';
-    const result=record({key:'dingtalk:'+digest(message.msgId),source:'dingtalk',text:source.trim(),draft,created:reference.toISOString(),status});
+    const aiPending=Boolean(aiService&&status==='review'&&message.msgtype==='text'&&autoAiAllowed()&&aiCandidate(source));
+    const result=record({key:'dingtalk:'+digest(message.msgId),source:'dingtalk',text:source.trim(),draft,created:reference.toISOString(),aiPending,status});
     if(result.created) {
-      if(message.msgtype==='text'&&autoAiAllowed()) enqueueAi(result.row);
+      enqueueAi(result.row);
       const summary=status==='ready'?'已识别为待办，将自动同步到罗盘任务清单。':'消息已保存到罗盘「消息收件箱」，可转成任务或归档。';
       void reply(message,summary).catch(()=>{});
     }
@@ -534,8 +675,16 @@ export function createImIntake({store,env,fetcher,Socket=globalThis.WebSocket,ai
     } catch {reconnect();}
   }
   return {
-    start:connect,
-    stop(){stopped=true;aiQueue.clear();clearTimeout(timer);clearTimeout(watchdog);socket?.close();},
+    start(){
+      clearInterval(aiTimer);
+      if(aiService) {
+        scanAi();
+        aiTimer=setInterval(scanAi,30000);
+        aiTimer.unref();
+      }
+      return connect();
+    },
+    stop(){stopped=true;aiQueue.clear();clearInterval(aiTimer);clearTimeout(timer);clearTimeout(watchdog);socket?.close();},
     status:()=>({dingtalk:connection,timeZone}),
     list:pending=>{
       const rows=store.read().imIntake??[];

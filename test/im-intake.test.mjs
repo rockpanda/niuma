@@ -5,8 +5,9 @@ import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createCollabServer} from '../server.mjs';
+import {captureBackgroundTasks,reportWithBackgroundTasks} from '../background-intake.mjs';
 import {createWeixin} from "../weixin.mjs";
-import {createImIntake,parseImMessage,parseWechatTaskUpdate,parseWechatTaskCommand} from '../im-intake.mjs';
+import {createImIntake,parseImMessage,parseWechatTaskUpdate,parseWechatTaskCommand,recoverWorkLogs} from '../im-intake.mjs';
 
 test('IM 文字录入区分截止与提醒，转发和模糊时间等候核对',()=>{
   const reference=new Date('2026-12-10T18:00:00Z');
@@ -308,4 +309,166 @@ test('微信关闭可同时提交自由文本结果，禁止把多个目标当�
  assert.deepEqual(parseWechatTaskCommand('关闭#15已部署：待补压测'),{action:'close',number:15,closeNote:'已部署：待补压测'});
  assert.ok(parseWechatTaskCommand('关闭#15 和 #21').error);
  assert.ok(parseWechatTaskCommand('关闭#15-21').error);
+});
+
+test('微信跨日期工作记录拆为已完成的历史沟通和当日待办，已有记录只补缺项',()=>{
+  const text='昨天示例甲云平台迁移方案沟通，今天准备示例甲云平台迁移汇报材料';
+  const created='2026-12-18T02:00:00Z';
+  const message={message_type:1,from_user_id:'owner',to_user_id:'bot',message_id:'mixed',
+    create_time_ms:Date.parse(created),item_list:[{type:1,text_item:{text}}]};
+  const state={weixin:{bot:'bot',user:'owner'}};
+  const store={read:()=>state,write:fn=>fn(state)};
+  const intake=createImIntake({store,env:{}});
+  assert.equal(intake.receiveWeixin(state,[message]),2);
+  assert.equal(intake.receiveWeixin(state,[message]),0);
+  const [past,today]=state.imIntake;
+  assert.equal(past.draft.title,'示例甲云平台迁移方案沟通');
+  assert.equal(past.draft.completedDate,'2026-12-17');
+  assert.equal(today.draft.title,'准备示例甲云平台迁移汇报材料');
+  assert.equal(today.draft.date,'2026-12-18');
+  assert.equal(today.draft.completedDate,undefined);
+  assert.ok(state.imIntake.every(row=>row.status==='ready'&&row.text===text));
+  captureBackgroundTasks(state);
+  const yesterday=reportWithBackgroundTasks(state,{rows:[]},null,'day','2026-12-17');
+  assert.match(yesterday.text,/示例甲云平台迁移方案沟通.*已完成/);
+  const current=reportWithBackgroundTasks(state,{rows:[]},null,'day','2026-12-18');
+  assert.match(current.text,/准备示例甲云平台迁移汇报材料.*待处理/);
+  assert.doesNotMatch(current.text,/示例甲云平台迁移方案沟通/);
+  // Simulate the old AI import which already converted the current-day action.
+  const legacy={imIntake:[{...today,status:'imported',automaticMethod:'ai'}]};
+  assert.equal(recoverWorkLogs(legacy),1);
+  assert.equal(recoverWorkLogs(legacy),0);
+  assert.equal(legacy.imIntake[0].id,today.id);
+  const repaired=legacy.imIntake.pop();
+  legacy.imDeleted=[{id:repaired.id,key:repaired.key}];
+  assert.equal(recoverWorkLogs(legacy),0);
+  const unclear={weixin:{bot:'bot',user:'owner'}};
+  const different=createImIntake({store:{read:()=>unclear,write:fn=>fn(unclear)},env:{}});
+  different.receiveWeixin(unclear,[{...message,item_list:[{type:1,text_item:{text:'昨天还没完成客户测试，今天准备汇报材料'}}]}]);
+  assert.ok(unclear.imIntake.every(row=>!row.draft.completedDate));
+});
+
+
+test('微信客户名在前也能识别明确待办，保留原文，无日期不猜',()=>{
+  const state={weixin:{bot:'bot',user:'owner'}};
+  const intake=createImIntake({store:{read:()=>state,write:fn=>fn(state)},env:{}});
+  const wechat=(id,text)=>({message_type:1,from_user_id:'owner',to_user_id:'bot',message_id:id,
+    create_time_ms:Date.parse('2026-12-18T07:33:00Z'),item_list:[{type:1,text_item:{text}}]});
+  const original='海岚研究中心 准备平台交流材料 多准备些场景案例';
+  const cases=[
+    [original,'海岚研究中心：准备平台交流材料'],
+    ['北辰研究院：整理验收材料','北辰研究院：整理验收材料'],
+    ['ABC-1  跟进交付清单','ABC-1：跟进交付清单'],
+    ['海岚研究中心 准备平台交流材料吗',''],
+    ['海岚研究中心 可能要准备交流材料',''],
+    ['客户说 准备交流材料',''],
+    ['昨天 准备交流材料',''],
+    ['海岚研究中心 准备一下',''],
+    ['海岚研究中心 已经准备好材料',''],
+  ];
+  const batch=cases.map(([text],i)=>wechat(i+1,text));
+  assert.equal(intake.receiveWeixin(state,batch),cases.length);
+  assert.equal(intake.receiveWeixin(state,batch),0);
+  cases.forEach(([text,title],i)=>{
+    const row=state.imIntake[i];
+    assert.equal(row.text,text);
+    assert.equal(row.status,title?'ready':'review',text);
+    if(title) assert.deepEqual(row.draft,{title,date:'',time:'',remindAt:'',review:false});
+  });
+});
+
+
+test('微信项目短句不依赖模型：动作在末尾也自动建，历史、问题、纯标题不建',async()=>{
+  const state={weixin:{bot:'bot',user:'owner'},imAutoAi:true};
+  const calls=[];
+  const intake=createImIntake({store:{read:()=>state,write:fn=>fn(state)},env:{},aiService:()=>({
+    ai:true,async imTaskAssist({text}) {calls.push(text);return {intent:'review',confidence:'low'};}
+  })});
+  const inputs=['远岚学院ITP项目对接问题沟通','示例项目 网络问题排查','示例项目',
+    '示例项目对接问题沟通了吗','昨天示例项目对接问题沟通','示例项目已完成接口沟通',
+    '示例项目接口沟通纪要','客户说示例项目对接问题沟通'];
+  const batch=inputs.map((text,i)=>({message_type:1,from_user_id:'owner',to_user_id:'bot',message_id:'title'+i,
+    create_time_ms:Date.parse('2026-12-18T09:06:00Z'),item_list:[{type:1,text_item:{text}}]}));
+  assert.equal(intake.receiveWeixin(state,batch),inputs.length);
+  assert.equal(intake.receiveWeixin(state,batch),0);
+  await new Promise(setImmediate);
+  assert.deepEqual(state.imIntake.map(row=>row.status),['ready','ready',...Array(6).fill('review')]);
+  assert.equal(state.imIntake[0].draft.title,inputs[0]);
+  assert.equal(state.imIntake[0].draft.date,'');
+  assert.equal(state.imIntake[0].draft.remindAt,'');
+  assert.ok(!calls.includes(inputs[0]));
+  captureBackgroundTasks(state);
+  assert.equal(state.imIntake.filter(row=>row.intakeTask).length,2);
+});
+
+test('跨日期的未通过事项保留为待跟进，不重复创建同一行动，继承相邻事项日期',()=>{
+  const state={weixin:{bot:'bot',user:'owner'}};
+  const intake=createImIntake({store:{read:()=>state,write:fn=>fn(state)},env:{}});
+  const inputs=[
+    '昨天未通过客户验收，今天准备汇报材料',
+    '昨天没通过测试，今天修复问题',
+    '今天准备材料，今天准备材料',
+    '今天核对方案，提交报价单'
+  ];
+  const messages=inputs.map((text,i)=>({message_type:1,from_user_id:'owner',to_user_id:'bot',message_id:'work'+i,
+    create_time_ms:Date.parse('2026-12-18T02:00:00Z'),item_list:[{type:1,text_item:{text}}]}));
+  assert.equal(intake.receiveWeixin(state,messages),7);
+  assert.equal(intake.receiveWeixin(state,messages),0);
+  assert.equal(recoverWorkLogs(state),0);
+  const groups=inputs.map(text=>state.imIntake.filter(row=>row.text===text).map(row=>row.draft));
+  for(const drafts of groups.slice(0,2)) {
+    assert.equal(drafts[0].date,'2026-12-17');
+    assert.equal(drafts[0].completedDate,undefined);
+  }
+  assert.equal(groups[2].length,1);
+  assert.deepEqual(groups[3].map(row=>[row.title,row.date]),[
+    ['核对方案','2026-12-18'],['提交报价单','2026-12-18']
+  ]);
+});
+
+test('AI 补判超过 20 条仍处理，重启恢复持久化待处理项并有限重试',async t=>{
+  const state={weixin:{bot:'bot',user:'owner'},imAutoAi:true},calls=[];
+  const store={read:()=>state,write:fn=>fn(state)};
+  const options={store,env:{},aiService:()=>({ai:true,async imTaskAssist({text}) {
+    calls.push(text);
+    return {intent:'review',confidence:'low'};
+  }})};
+  const intake=createImIntake(options);
+  const messages=Array.from({length:25},(_,i)=>({message_type:1,from_user_id:'owner',to_user_id:'bot',
+    message_id:'queue'+i,item_list:[{type:1,text_item:{text:'明天我们得过一遍产品'+i+'方案'}}]}));
+  intake.receiveWeixin(state,messages);
+  await new Promise(setImmediate);
+  assert.equal(calls.length,25);
+  assert.ok(state.imIntake.every(row=>row.aiOutcome==='unclear'&&!row.aiPending));
+  intake.stop();
+  state.imIntake[0].aiPending=true;
+  state.imIntake[0].aiOutcome='failed';
+  state.imIntake[0].aiAttempts=1;
+  state.imIntake[0].aiRetryAt=Date.now()-1;
+  const resumed=createImIntake({...options,aiService:()=>({ai:true,async imTaskAssist() {
+    return {intent:'task',confidence:'high',action:'过一遍产品0方案',dayEvidence:'明天'};
+  }})});
+  t.after(()=>resumed.stop());
+  await resumed.start();
+  await new Promise(setImmediate);
+  assert.equal(state.imIntake[0].status,'ready');
+  assert.equal(state.imIntake[0].aiPending,undefined);
+});
+
+test('微信接口拒绝发送保留数字错误码，重复调用返回相同回执',async t=>{
+  let state={weixin:{bot:'bot',user:'owner',origin:'https://ilinkai.weixin.qq.com',token:'fixture',cursor:'',contextToken:'fixture-context'}};
+  const store={read:()=>state,write(fn){const next=structuredClone(state);const result=fn(next);state=next;return result;}};
+  let sends=0;
+  const client=createWeixin({store,receive:()=>0,fetcher:async url=>{
+    if(url.endsWith('/getupdates')) return Response.json({ret:0,msgs:[]});
+    sends++;
+    return Response.json({ret:-123,errmsg:'should not be exposed'});
+  }});
+  t.after(()=>client.stop());
+  client.start();
+  await new Promise(setImmediate);
+  const body={id:'fixture-send-rejected',text:'fixture'};
+  assert.deepEqual(await client.sendToSelf(body),{status:'rejected',providerCode:-123});
+  assert.deepEqual(await client.sendToSelf(body),{status:'rejected',providerCode:-123});
+  assert.equal(sends,1);
 });

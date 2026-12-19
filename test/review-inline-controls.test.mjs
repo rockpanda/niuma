@@ -124,17 +124,17 @@ test('看板卡保持标题、来源和紧凑可切换状态，按正确色调�
     'data.projects=[{id:"p",name:"工作项目甲"}];',
     'data.tasks=Object.keys(stages).map((id,i)=>({...defaultRow(),id:"task"+i,title:"看板工作"+i,list:"project",projectId:"p",date:today,stage:id,done:id==="done"}));',
     'navigate("board");',
-    'const board=$("advanced-panel");',
-    'assert.equal((board.innerHTML.match(/class="board-card board-task-card" draggable="true"/g)||[]).length,4);',
+    'const boardPanel=$("advanced-panel");',
+    'assert.equal((boardPanel.innerHTML.match(/class="board-card board-task-card" draggable="true"/g)||[]).length,4);',
     'for(const [i,id] of Object.keys(stages).entries()){',
-    '  const card=board.innerHTML.match(new RegExp("<article[^>]*data-board-task=\\\"task"+i+"\\\"[^>]*>(.*?)</article>"))[1];',
+    '  const card=boardPanel.innerHTML.match(new RegExp("<article[^>]*data-board-task=\\\"task"+i+"\\\"[^>]*>(.*?)</article>"))[1];',
     '  assert.match(card,/class="board-task-title"|class="tile-open board-task-title"/);',
     '  assert.match(card,/工作项目甲/);',
     '  assert.match(card,/今天/);',
     '  assert.ok(card.includes("data-stage-tone=\\\""+id+"\\\""));',
     '  assert.ok(card.includes("data-task-stage=\\\"task"+i+"\\\""));',
     '}',
-    'assert.match(board.innerHTML,/data-board-add="doing"/);'
+    'assert.match(boardPanel.innerHTML,/data-board-add="doing"/);'
   ].join('\n'));
 });
 

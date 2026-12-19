@@ -98,6 +98,8 @@ node server.mjs
 
 默认打开 `http://127.0.0.1:4177/`。运行回归测试：`node --test`。单独运行源码与安装桌面版是两种启动方式，不必同时启动。
 
+开发者及自动化 Agent 请先阅读 [AGENTS.md](AGENTS.md) 和 [工程化路线](docs/ENGINEERING-ROADMAP.md)。
+
 ### 会议听记集成
 
 在受控实例上配置独立的 `NIUMA_HEARING_TOKEN`（至少 32 个 URL 安全字符），通过 Bearer 鉴权提交最小必要信息。不要把令牌写到源码或浏览器。

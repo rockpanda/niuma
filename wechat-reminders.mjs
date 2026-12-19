@@ -25,6 +25,9 @@ const dailyTemplate=weeklyTemplate.replace('周报｜本周日期范围','日报
 const effectiveWeeklyTemplate=value=>!value||value===weeklyTemplateV1?weeklyTemplate:value;
 const defaults={deadline:true,brief:true,weekly:false,first:24,second:2,clock:'22:00',weeklyDay:0,weeklyClock:'22:00',daily:false,dailyClock:'22:00'};
 const sha=value=>createHash('sha256').update(value).digest('hex');
+const canSendReceipt=(receipt,now)=>!receipt||receipt.status==='rejected'&&
+  Number.isInteger(receipt.attempts)&&receipt.attempts<3&&now-receipt.at>=60000;
+
 const day=ms=>new Date(ms+8*HOUR).toISOString().slice(0,10);
 const todayAt=(date,time)=>Date.parse(date+'T'+time+':00+08:00');
 function weeklySchedule(now,cfg) {
@@ -240,7 +243,7 @@ export function createWechatReminders({store,weixin,clock=Date.now,polishWeekly,
   }
   async function prepareReport(type,cfg,state,now,{end,at}) {
     const previous=store.read()[type.last];
-    const attempts=previous?.end===end?previous.attempts:0;
+    const attempts=previous?.end===end?previous.attempts??0:0;
     const mark=(status,count=attempts)=>{
       if(previous?.end!==end||previous.status!==status||previous.attempts!==count) {
         store.write(next=>{next[type.last]={at:clock(),end,status,attempts:count};});
@@ -280,7 +283,7 @@ export function createWechatReminders({store,weixin,clock=Date.now,polishWeekly,
     const dueBrief=todayAt(date,cfg.clock);
     const briefKey=sha('brief:'+date);
     const jobs=[];
-    if(cfg.brief&&!cfg.daily&&dueBrief>=cfg.since&&now>=dueBrief&&now<dueBrief+HOUR&&date===day(dueBrief)&&!receipts[briefKey]) {
+    if(cfg.brief&&!cfg.daily&&dueBrief>=cfg.since&&now>=dueBrief&&now<dueBrief+HOUR&&date===day(dueBrief)&&canSendReceipt(receipts[briefKey],now)) {
       jobs.push({keys:[briefKey],text:digest(rows,date,tomorrow,ensureTaskNumbers(store,rows.filter(row=>row.work).map(row=>row.id))),kind:'brief'});
     }
     if(cfg.deadline) {
@@ -291,7 +294,7 @@ export function createWechatReminders({store,weixin,clock=Date.now,polishWeekly,
         if(now>=deadline) continue;
         for(const offset of [cfg.first,cfg.second]) {
           const at=deadline-offset*HOUR,key=sha(JSON.stringify(['due',row.id,deadline,offset]));
-          if(at<cfg.since||now<at||now>=at+30*60000||receipts[key]) continue;
+          if(at<cfg.since||now<at||now>=at+30*60000||!canSendReceipt(receipts[key],now)) continue;
           const batch=batches.get(offset)??[];
           batch.push({key,row});batches.set(offset,batch);
         }
@@ -311,7 +314,7 @@ export function createWechatReminders({store,weixin,clock=Date.now,polishWeekly,
       const schedule=type.schedule(now,cfg);
       return {type,schedule,receipt:sha(type.key+':'+schedule.end)};
     }).filter(({type,schedule,receipt})=>schedule.at>=(cfg[type.key+'Since']??cfg.since)&&
-      now>=schedule.at&&now<schedule.at+HOUR&&!receipts[receipt]).sort((a,b)=>a.schedule.at-b.schedule.at);
+      now>=schedule.at&&now<schedule.at+HOUR&&canSendReceipt(receipts[receipt],now)).sort((a,b)=>a.schedule.at-b.schedule.at);
     let job=jobs[0];
     if(!job&&!dueReports.length) return;
     busy=true;
@@ -326,27 +329,38 @@ export function createWechatReminders({store,weixin,clock=Date.now,polishWeekly,
         }
         if(!job) return;
       }
-      const id='auto-'+sha(job.keys.join(':')).slice(0,56);
+      const previous=store.read().wechatReminderReceipts??{};
+      if(job.keys.some(key=>!canSendReceipt(previous[key],now))) return;
+      const attempts=Object.fromEntries(job.keys.map(key=>[key,(previous[key]?.attempts??0)+1]));
+      const attempt=Math.max(...Object.values(attempts));
+      // A provider rejection has a new attempt ID. Unknown delivery remains terminal.
+      const id='auto-'+sha(job.keys.join(':')+(attempt===1?'':':retry:'+attempt)).slice(0,56);
       store.write(next=>{
-        next.wechatReminderReceipts=Object.fromEntries(Object.entries(receipts).filter(([,item])=>item.at>now-8*DAY));
-        for(const key of job.keys) next.wechatReminderReceipts[key]={at:now,status:'unknown'};
+        next.wechatReminderReceipts=Object.fromEntries(Object.entries(previous).filter(([,item])=>item.at>now-8*DAY));
+        for(const key of job.keys) next.wechatReminderReceipts[key]={at:now,status:'unknown',attempts:attempts[key]};
       });
       let result;
       try {
         result=await weixin.sendToSelf({id,text:job.text});
       } catch(error) {
         if(error.status===409) {
-          // The send path rejected before dispatching (e.g. a manual send in progress).
-          store.write(next=>{for(const key of job.keys) delete next.wechatReminderReceipts[key];});
+          // No request was dispatched. Keep earlier rejection receipts for retry accounting.
+          store.write(next=>{
+            for(const key of job.keys) {
+              if(previous[key]) next.wechatReminderReceipts[key]=previous[key];
+              else delete next.wechatReminderReceipts[key];
+            }
+          });
           return;
         }
         result={status:'unknown'};
       }
       store.write(next=>{
         const delivery=result.status==='sending'?'unknown':result.status;
-        for(const key of job.keys) next.wechatReminderReceipts[key]={at:now,status:delivery};
-        next.wechatReminderLast={at:now,kind:job.kind,status:delivery};
-        if(job.reportLast) next[job.reportLast]={at:now,end:job.end,status:delivery,attempts:0};
+        const details={status:delivery,...(Number.isSafeInteger(result.providerCode)?{providerCode:result.providerCode}:{})};
+        for(const key of job.keys) next.wechatReminderReceipts[key]={at:now,...details,attempts:attempts[key]};
+        next.wechatReminderLast={at:now,kind:job.kind,...details,sendAttempts:attempt};
+        if(job.reportLast) next[job.reportLast]={at:now,end:job.end,...details,attempts:0,sendAttempts:attempt};
       });
     } finally {busy=false;}
   }

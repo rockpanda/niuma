@@ -1904,6 +1904,8 @@ button[aria-pressed="true"].secondary{background:var(--control-selected);border-
 .weekly-editor{gap:0;border:1px solid var(--line);border-radius:10px;background:var(--panel);overflow:hidden}
 .weekly-editor #report-text{min-height:clamp(225px,48vh,560px);padding:16px 18px;border:0;border-radius:0}
 .weekly-editor #report-text:focus-visible{outline-offset:-2px}
+.report-body-update{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:8px 12px;border-bottom:1px solid var(--line);color:var(--muted);font-size:12px}
+.report-body-update:has(span:empty):has(button[hidden]){display:none}
 .weekly-editor-foot{display:flex;justify-content:flex-end;padding:7px 12px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}
 #dialog:has(#im-weixin-send [name="markTest"]){width:min(680px,calc(100vw - 28px))}
 @media(max-width:640px){
