@@ -1,0 +1,18 @@
+<script setup lang="ts">
+import BoardIcon from '../BoardIcon.vue'
+import type { NotesModel } from './types'
+defineProps<NotesModel>()
+</script>
+<template>
+  <form id="note-quick" class="quick"><BoardIcon name="plus" />
+    <input id="note-quick-title" name="title" aria-label="快速记录" maxlength="120" required placeholder="输入记录标题，回车保存">
+    <button class="secondary" type="submit">快速记录</button>
+  </form>
+  <div class="tool-controls notes-controls">
+    <label class="tool-control">分类 <select id="note-type" :value="selected">
+      <option v-for="[id,label] in types" :key="id" :value="id">{{ label }}</option>
+    </select></label>
+    <input type="search" id="note-query" aria-label="搜索记录" placeholder="搜索标题、标签或内容" :value="query">
+  </div>
+  <div id="note-results"></div>
+</template>

@@ -194,6 +194,19 @@ function renderReminderButton() {
 function reminderList() {
   if(planner) return planner.reminderList();
   const due=activeTasks().filter(t=>Number.isFinite(reminderDue(t))).sort((a,b)=>reminderDue(a)-reminderDue(b));
+  const ui=globalThis.NiumaBoardUI;
+  if(typeof ui?.renderReminderOrganizer==="function") {
+    modal("提醒中心",'<div data-vue-reminders style="display:contents"></div>');
+    ui.renderReminderOrganizer(dialog.querySelector("[data-vue-reminders]"),{
+      rows:due.map(t=>{
+        const at=reminderDue(t),when=new Date(at),label=Object.hasOwn(data.reminded,t.id)?"已读":at<=Date.now()?"已到期":"待提醒";
+        return {id:t.id,taskId:t.id,title:t.title,detail:shortDate(dateKey(when))+" "+
+          when.toLocaleTimeString("zh-CN",{hour:"2-digit",minute:"2-digit",hour12:false})+" · "+label,
+          readAttribute:label==="已到期"?"reminder":undefined};
+      }),note:"页面打开时会检查到期提醒。仅设置日期的任务默认按 09:00 计算。",empty:"还没有设置任务提醒",grouped:false
+    });
+    return;
+  }
   modal("提醒中心",'<p class="settings-note reminder-note">页面打开时会检查到期提醒。仅设置日期的任务默认按 09:00 计算。</p>'+
     (due.map(t=>{
       const id=esc(t.id), alertAt=new Date(reminderDue(t));
@@ -622,15 +635,19 @@ function matrix() {
           '<p class="matrix-empty">暂无任务</p>')+'</section>';
     }).join("")+'</div>';
 }
-function templateCard(t,isCustom) {
+function organizerTemplateInfo(t) {
   const info=[
     t.list&&activeLists().some(list=>list.id===t.list)&&listName(t.list),
     projectFor(t.projectId)?.name,
     t.priority&&t.priority!=="none"&&priorities[t.priority]?.[0],
     validTemplateDays(t.dueAfter)&&(t.dueAfter===0?"当天截止":"套用后 "+t.dueAfter+" 天截止")
   ].filter(Boolean);
+  return info.join(" · ");
+}
+function templateCard(t,isCustom) {
+  const info=organizerTemplateInfo(t);
   return '<article class="tool-tile template-card"><h3 class="visual-section-title">'+visualMark("layers","project")+esc(t.name)+'</h3>'+
-    (info.length?'<p class="template-meta">'+esc(info.join(" · "))+'</p>':"")+
+    (info.length?'<p class="template-meta">'+esc(info)+'</p>':"")+
     (t.steps.length?'<ul>'+t.steps.slice(0,4).map(step=>'<li>'+esc(step)+'</li>').join("")+'</ul>':"")+
     (t.steps.length>4?'<p class="template-meta">还有 '+(t.steps.length-4)+' 个子任务</p>':"")+
     '<div class="tool-controls template-actions"><button type="button" class="secondary"'+attr("data-template",t.id)+'>套用模板</button>'+
@@ -638,6 +655,15 @@ function templateCard(t,isCustom) {
 }
 function templatePanel() {
   const saved=customTemplates();
+  const ui=globalThis.NiumaBoardUI;
+  if(typeof ui?.renderTemplateOrganizer==="function") {
+    const card=t=>({id:t.id,name:t.name,meta:organizerTemplateInfo(t),steps:t.steps});
+    queueMicrotask(()=>{
+      const root=$("template-vue-organizer");
+      if(view==="templates"&&root) ui.renderTemplateOrganizer(root,{saved:saved.slice().reverse().map(card),builtins:builtinTemplates.map(card)});
+    });
+    return '<div id="template-vue-organizer" style="display:contents"></div>';
+  }
   return '<div class="template-section"><h2>我的模板</h2>'+
     (saved.length?'<div class="template-grid">'+saved.slice().reverse().map(t=>templateCard(t,true)).join("")+'</div>':
       '<p class="empty">暂无自定义模板</p>')+'</div>'+
@@ -727,8 +753,11 @@ function safeSource(value) {
 function libraryPanel() {
   const types=noteCategories();
   if(noteType!=="all"&&!Object.hasOwn(types,noteType)) noteType="all";
-  return pageHeading("灵感与资料库","记录客户需求、技术案例和行业观察，可转成任务继续跟进。",
-    listButton(noteLabels.categories,"note-categories","settings")+listButton(noteLabels.create,"note-add","plus",true))+
+  const heading=pageHeading("灵感与资料库","记录客户需求、技术案例和行业观察，可转成任务继续跟进。",
+    listButton(noteLabels.categories,"note-categories","settings")+listButton(noteLabels.create,"note-add","plus",true));
+  const ui=globalThis.NiumaBoardUI;
+  if(typeof ui?.renderNoteOrganizer==="function"&&typeof ui?.renderNoteResults==="function") return heading+'<div id="note-vue-organizer" style="display:contents"></div>';
+  return heading+
     '<form class="quick" id="note-quick">'+icon("plus")+
     '<input id="note-quick-title" name="title" aria-label="快速记录" maxlength="120" required placeholder="输入记录标题，回车保存">'+
     '<button class="secondary" type="submit">快速记录</button></form>'+
@@ -737,11 +766,19 @@ function libraryPanel() {
     '<input type="search" id="note-query" aria-label="搜索记录" placeholder="搜索标题、标签或内容"'+attr("value",noteQuery)+'></div><div id="note-results"></div>';
 }
 function renderNotes() {
+  const root=$("note-vue-organizer"),ui=globalThis.NiumaBoardUI;
+  const useOrganizer=root&&typeof ui?.renderNoteOrganizer==="function"&&typeof ui?.renderNoteResults==="function";
+  if(useOrganizer&&!$("note-results")) ui.renderNoteOrganizer(root,{types:[["all","全部"],...Object.entries(noteCategories())],selected:noteType,query:noteQuery});
   if(!$("note-results")) return;
   const q=noteQuery.trim().toLocaleLowerCase();
   const types=noteCategories();
   const notes=data.notes.filter(n=>(noteType==="all"||n.type===noteType)&&
     [n.title,n.text,n.tags,n.url].some(value=>value.toLocaleLowerCase().includes(q))).sort((a,b)=>b.updated-a.updated);
+  if(useOrganizer) return ui.renderNoteResults($("note-results"),{
+    notes:notes.map(n=>({id:n.id,title:n.title,type:types[n.type]??"未分类",tags:n.tags,text:n.text,url:safeSource(n.url),
+      taskId:data.tasks.find(t=>t.id===n.taskId)?.id})),
+    empty:q||noteType!=="all"?"没有匹配的记录":"还没有记录，先记下一条客户反馈或方案灵感。"
+  });
   $("note-results").innerHTML=notes.map(n=>{
     const url=safeSource(n.url);
     const task=data.tasks.find(t=>t.id===n.taskId);

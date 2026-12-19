@@ -270,7 +270,17 @@ function drawAlerts() {
 }
 function alertCenter() {
   const items=allAlerts().sort((a,b)=>a.at-b.at);
-  modal("提醒中心",'<p class="settings-note reminder-note">页面打开时检查提醒。只设日期的任务默认按 09:00 计算。</p>'+
+  const ui=globalThis.NiumaBoardUI;
+  if(typeof ui?.renderReminderOrganizer==="function") {
+    modal("提醒中心",'<div data-vue-reminders style="display:contents"></div>');
+    ui.renderReminderOrganizer(dialog.querySelector("[data-vue-reminders]"),{
+      rows:items.map((a,i)=>{
+        const when=new Date(a.at),status=alertSeen(a)?"已读":a.at<=Date.now()?"已到期":"待提醒";
+        return {id:a.id,taskId:a.task.id,title:a.title,sendIndex:i,readAttribute:status==="已到期"?"alert":undefined,
+          detail:a.context+" · "+shortDate(dateKey(when))+" "+when.toLocaleTimeString("zh-CN",{hour:"2-digit",minute:"2-digit",hour12:false})+" · "+status};
+      }),note:"页面打开时检查提醒。只设日期的任务默认按 09:00 计算。",empty:"暂无提醒",grouped:true
+    });
+  } else modal("提醒中心",'<p class="settings-note reminder-note">页面打开时检查提醒。只设日期的任务默认按 09:00 计算。</p>'+
     (items.map((a,i)=>{
       const when=new Date(a.at), status=alertSeen(a)?"已读":a.at<=Date.now()?"已到期":"待提醒";
       return '<div class="reminder-row"><button class="result" data-task="'+esc(a.task.id)+'"><strong>'+esc(a.title)+'</strong><small>'+
