@@ -33,3 +33,5 @@ settings.json
 
 # Vue frontend build (reproducible via npm ci and npm run build)
 /frontend/build/
+
+!preview/打开原界面验收.command

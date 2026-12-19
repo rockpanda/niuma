@@ -255,9 +255,12 @@ const assets = {
   '/collaborate.html':['collaborate.html','text/html'], '/hearing.js':['hearing.js','text/javascript']
 };
 
-export function createCollabServer({dir,ownerKey,origin,env={},fetcher=fetch,imSocket}) {
-  if(typeof ownerKey!=='string'||ownerKey.length<24) throw Error('NIUMA_OWNER_KEY 至少需要 24 个字符');
+export function createCollabServer({dir,ownerKey,origin,env={},fetcher=fetch,imSocket,loopbackReview=false}) {
   const base=new URL(origin);
+  if(loopbackReview&&(base.protocol!=="http:"||base.hostname!=="127.0.0.1"||env.NIUMA_BIND!=="127.0.0.1"))
+    throw Error("前端验收只能绑定本机回环地址");
+  if(typeof ownerKey!=='string'||(loopbackReview?!/^[A-Za-z0-9_-]{12}$/.test(ownerKey):ownerKey.length<24))
+    throw Error(loopbackReview?"前端验收口令必须为 12 个字符":"NIUMA_OWNER_KEY 至少需要 24 个字符");
   if(base.protocol!=='https:'&&(base.protocol!=='http:'||!['127.0.0.1','localhost','[::1]'].includes(base.hostname))) {
     throw Error('远程协作入口需要 HTTPS');
   }
@@ -297,7 +300,7 @@ export function createCollabServer({dir,ownerKey,origin,env={},fetcher=fetch,imS
     syncRemote.username||syncRemote.password||syncRemote.pathname!=='/'||syncRemote.search||syncRemote.hash||!syncLogin||syncLogin.length>254)) {
     throw Error('外出同步必须设置实际的私网 HTTPS 地址和本人 Tailscale 登录名');
   }
-  const remoteAssetNames=new Set(['/','/style.css','/intake-rules.js','/app.js','/advanced.js','/planner.js','/reports.js','/collab.js','/harness.js','/hearing.js','/private.js','/offline.js']);
+  const remoteAssetNames=new Set(['/','/style.css','/intake-rules.js','/app.js','/advanced.js','/workbench-board.js','/planner.js','/reports.js','/collab.js','/harness.js','/hearing.js','/private.js','/offline.js']);
   const remoteApiNames=new Set(['/private/access','/private/head','/private/history','/private/revision','/private/pair/redeem','/private/missing','/private/commit']);
   const isLoopback=address=>['127.0.0.1','::1','::ffff:127.0.0.1'].includes(address);
 
@@ -389,7 +392,8 @@ export function createCollabServer({dir,ownerKey,origin,env={},fetcher=fetch,imS
         if(localHearing&&file==='index.html') {
           const html=readFileSync(relative('./dist/'+file),'utf8')
             .replace('<title>牛马罗盘</title>',desktopPersonal?'<title>牛马罗盘</title>':'<title>牛马罗盘 · 本机听记工作区</title>')
-            .replace('<body>',desktopPersonal?'<body data-hearing-personal="true" data-niuma-desktop="true">':'<body data-hearing-personal="true">');
+            .replace('<body>',loopbackReview?'<body data-hearing-personal="true" data-workbench-review="true">':
+              desktopPersonal?'<body data-hearing-personal="true" data-niuma-desktop="true">':'<body data-hearing-personal="true">');
           return res.end(html);
         }
         return res.end(readFileSync(relative('./dist/'+file)));
