@@ -972,7 +972,8 @@ function imInboxPanel() {
     (counts[group]||imInbox.search||imInbox.source||imInbox.month?imSearchForm():"")+(row?'<div class="im-columns'+(showDetail?" im-show-detail":"")+'">'+imMessageList()+imDetail(row)+'</div>':imEmptyState())+'</div>';
 }
 function openWeixinComposer(prefill="",{report=false}={}) {
-  modal(report?"发"+report+"到微信":"发到我的微信",'<form class="collab-form" id="im-weixin-send"><p class="settings-note">只发送给当前绑定的本人微信，不发群、不发给联系人。</p>'+
+  const title=report?"发"+report+"到微信":"发到我的微信";
+  if(typeof openIntakeModal!=="function"||!openIntakeModal(title,{kind:"wechat-composer",prefill,report:Boolean(report)})) modal(title,'<form class="collab-form" id="im-weixin-send"><p class="settings-note">只发送给当前绑定的本人微信，不发群、不发给联系人。</p>'+
     field("消息内容",'<textarea name="text"'+(report?' rows="12" readonly':' rows="4"')+' maxlength="2000" disabled>'+esc(prefill)+'</textarea>',true)+
     '<p role="status" id="im-send-status" class="settings-note">正在检查微信连接…</p>'+
     '<div class="modal-foot">'+(report?'<label class="toggle-field"><input type="checkbox" name="markTest" disabled>标记为测试</label>':

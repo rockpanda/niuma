@@ -10,3 +10,9 @@ export function renderImInbox(target:HTMLElement,model:ImInboxModel) {
   render(h(ImInbox,{model}),target)
 }
 export function unmountImInbox(target:HTMLElement) { render(null,target) }
+
+import {IntakeModal,type IntakeModalModel} from './modal-view'
+export function renderIntakeModal(target:HTMLElement,model:IntakeModalModel) {
+  render(h(IntakeModal,{model}),target)
+}
+export function unmountIntakeModal(target:HTMLElement) { render(null,target) }

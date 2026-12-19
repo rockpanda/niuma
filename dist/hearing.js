@@ -34,9 +34,30 @@ function hearingSourceActions(row) {
     '</div>';
 }
 
+const vueIntakeModalId="vue-intake-modal-body";
+let activeVueIntakeModal;
+function openIntakeModal(title,model) {
+  const ui=globalThis.NiumaBoardUI;
+  if(typeof ui?.renderIntakeModal!=="function") return false;
+  if(activeVueIntakeModal) activeVueIntakeModal.cleanup();
+  modal(title,'<div id="vue-intake-modal-body"></div>');
+  const target=$(vueIntakeModalId);
+  if(!target) return false;
+  target.style.display="contents";
+  const cleanup=()=>{
+    ui.unmountIntakeModal?.(target);
+    dialog.removeEventListener("close",cleanup);
+    if(activeVueIntakeModal?.target===target) activeVueIntakeModal=undefined;
+  };
+  activeVueIntakeModal={target,cleanup};
+  ui.renderIntakeModal(target,model);
+  dialog.addEventListener("close",cleanup,{once:true});
+  return true;
+}
+
 function editHearingSource(row) {
   const local=hearingSourceUrl(data.hearingSourceLinks?.[row.id]);
-  modal(hearingSourceAction(local),'<form id="hearing-source-form">'+
+  if(!openIntakeModal(hearingSourceAction(local),{kind:"source",url:local})) modal(hearingSourceAction(local),'<form id="hearing-source-form">'+
     field("上游听记的原文地址",'<input name="source" type="url" required maxlength="2048"'+attr("value",local)+'>',true)+
     '<div class="modal-foot"><button class="primary" type="submit">保存原文链接</button></div></form>');
   const form=$("hearing-source-form");
@@ -61,7 +82,7 @@ function editHearingSource(row) {
 }
 
 function editHearingRecord(row) {
-  modal("校对纪要",'<form id="hearing-edit-form"><div class="fields">'+
+  if(!openIntakeModal("校对纪要",{kind:"proofread",title:row.title,summary:row.summary})) modal("校对纪要",'<form id="hearing-edit-form"><div class="fields">'+
     field("会议标题",'<input name="title" required maxlength="120"'+attr("value",row.title)+'>',true)+
     field("会议纪要",'<textarea name="summary" class="hearing-edit-summary" required maxlength="12000">'+esc(row.summary)+'</textarea>',true)+
     '</div><div class="modal-foot"><button class="primary" type="submit">保存纪要</button></div></form>');
@@ -119,7 +140,7 @@ function removeHearingRecord(id) {
 }
 
 function confirmHearingDeletion(row) {
-  modal("删除纪要",'<div class="hearing-delete-copy"><strong>'+esc(row.title)+'</strong>'+
+  if(!openIntakeModal("删除纪要",{kind:"delete-hearing",title:row.title})) modal("删除纪要",'<div class="hearing-delete-copy"><strong>'+esc(row.title)+'</strong>'+
     '<p>此纪要将从听记移除，并停止后续同步。已经创建的任务会继续保留在任务清单。</p></div>'+
     '<div class="modal-foot hearing-delete-foot"><button type="button" class="secondary" id="hearing-delete-cancel" autofocus>取消</button>'+
     '<button type="button" class="secondary danger" id="hearing-delete-confirm">删除纪要</button></div>');
@@ -753,7 +774,7 @@ function downloadHearingImage(canvas,title) {
 function previewHearingMeetingImage(row) {
   const canvas=renderHearingMeetingImage(row);
   if(!canvas) return toast("当前浏览器无法生成图片");
-  modal("纪要下载",'<div class="hearing-image-preview" id="hearing-image-preview" tabindex="0" aria-label="图片预览"></div>'+
+  if(!openIntakeModal("纪要下载",{kind:"download",width:canvas.width,height:canvas.height})) modal("纪要下载",'<div class="hearing-image-preview" id="hearing-image-preview" tabindex="0" aria-label="图片预览"></div>'+
     '<div class="modal-foot hearing-download-foot"><span>PNG · '+canvas.width+' × '+canvas.height+'</span>'+
     '<button type="button" class="primary hearing-download" id="hearing-image-download">'+icon("download")+'下载 PNG</button></div>');
   canvas.setAttribute("role","img");
