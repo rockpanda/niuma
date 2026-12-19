@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { Metric,MetricDetail } from './types'
 import Glyph from './Glyph.vue'
+import TaskCard from '../core/CoreTaskCard.vue'
 defineProps<{items:Metric[];detail?:MetricDetail}>()
 </script>
 <template>
@@ -14,7 +15,7 @@ defineProps<{items:Metric[];detail?:MetricDetail}>()
     <header><h3 id="project-metric-title" tabindex="-1">{{ detail.title }}</h3><div class="project-metric-head-actions"><small>{{ detail.total }} 项</small><button type="button" class="secondary" id="project-metric-close"><Glyph name="close"/>收起</button></div></header>
     <ul v-if="detail.rows.length" class="project-metric-list">
       <li v-for="row in detail.rows" :key="row.id">
-        <div data-project-task-row/>
+        <TaskCard :row="row.task" />
         <button v-if="row.projectId" type="button" class="project-metric-project" :data-view="'project:'+row.projectId"><Glyph name="folder"/>{{ row.projectName }}</button>
       </li>
     </ul>

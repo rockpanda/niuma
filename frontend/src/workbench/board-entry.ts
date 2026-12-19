@@ -10,4 +10,15 @@ export function unmountBoardGrid(target: HTMLElement) {
   render(null, target)
 }
 
-export { renderWorkbenchCore, unmountWorkbenchCore, renderWorkbenchTaskCard, renderWorkbenchTaskEditor } from "./core/entry"
+export { renderWorkbenchCore, unmountWorkbenchCore, renderWorkbenchTaskCard, renderWorkbenchTaskEditor, renderWorkbenchCoreDialog } from "./core/entry"
+
+export * from "./organizer/entry"
+export * from "./catalog/entry"
+export * from "./intake/entry"
+
+export * from "./planning/entry"
+export * from "./reporting/entry"
+
+export { mountOriginalWorkbenchShell } from "./boot"
+
+export * from "./collaboration/entry"

@@ -359,7 +359,7 @@ function catalogMetricDetail(title,rows,{showProject=false,empty="暂无符合�
   projectMetric.page=current;
   const tasks=rows.slice(offset,end);
   return {detail:{title,total:rows.length,pages,page:current,first:offset+1,end,empty,
-    rows:tasks.map(t=>({id:t.id,projectId:showProject?t.projectId:undefined,
+    rows:tasks.map(t=>({id:t.id,task:workbenchTaskCard(t),projectId:showProject?t.projectId:undefined,
       projectName:showProject?projectName(t.projectId):undefined}))},tasks};
 }
 function catalogTaskGroup(title,items,empty,kind,expanded) {
@@ -1324,13 +1324,22 @@ function renderPanel() {
     mountedPlanningPanel.ui.unmountWorkbenchPlanning(mountedPlanningPanel.target);
     mountedPlanningPanel=undefined;
   }
+  const hearingScroll=view==="hearing"?node.querySelector(".hearing-records")?.scrollTop:0;
+  if(typeof unmountIntakePanel==="function"&&!["hearing","im"].includes(view)) unmountIntakePanel(node);
   node.hidden=!isTool();
   if(node.hidden) {node.innerHTML="";return false;}
   $("metrics").hidden=true;
   if(view==="board"&&boardList&&boardList!=="*"&&(!listFor(boardList)||listState(listFor(boardList))!=="active")) boardList="*";
   if(view==="board"&&boardProject&&boardProject!=="*"&&!projectFor(boardProject)) boardProject="*";
+  if(typeof mountIntakePanel==="function"&&mountIntakePanel(view,node)) {
+    if(hearingScroll) {
+      const records=node.querySelector(".hearing-records");
+      if(records) records.scrollTop=hearingScroll;
+    }
+    return true;
+  }
+  if(typeof unmountIntakePanel==="function") unmountIntakePanel(node);
   const project=currentProject();
-  const hearingScroll=view==="hearing"?node.querySelector(".hearing-records")?.scrollTop:0;
   const ui=globalThis.NiumaBoardUI;
   const useCatalog=hasCatalogUI(ui);
   const useGrid=view==="board"&&typeof ui?.renderBoardGrid==="function"&&typeof ui?.unmountBoardGrid==="function";
@@ -1352,9 +1361,9 @@ function renderPanel() {
     const target=node.querySelector("[data-vue-catalog]");
     ui.renderCatalog(target,catalog.model);
     mountedCatalog={ui,target};
-    // Retain the shared task row and reporting renderer until their own adapters are mounted.
-    target.querySelectorAll("[data-project-task-row]").forEach((node,index)=>{node.outerHTML=taskHtml(catalog.tasks[index]);});
-    if(catalog.reviewProject) target.querySelector("[data-vue-project-review]").outerHTML=projectReviewSection(catalog.reviewProject);
+    if(catalog.reviewProject&&!supportsReporting("renderProjectReview")) {
+      target.querySelector("[data-vue-reporting='project-review']").outerHTML=projectReviewSection(catalog.reviewProject);
+    }
   }
   mountReportingPanel(node,project);
   if(useGrid) {

@@ -6,6 +6,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createCollabServer } from '../../server.mjs'
+import { checkCatalogParity } from './catalog-parity.mjs'
 
 const root = await mkdtemp(join(tmpdir(), 'niuma-board-parity-'))
 const start = async (handler) => {
@@ -16,7 +17,10 @@ const start = async (handler) => {
 }
 const gateway = await start()
 const address = 'http://127.0.0.1:' + gateway.address().port
-const app = createCollabServer({ dir: join(root, 'workspace'), ownerKey: 'synthetic-browser-test-credential', origin: address })
+const fixtureOwnerKey = 'synthetic-browser-test-credential'
+const fixtureHearingKey = 'synthetic-browser-test-hearing-credential'
+const app = createCollabServer({ dir: join(root, 'workspace'), ownerKey: fixtureOwnerKey, origin: address,
+  env: { NIUMA_HEARING_TOKEN: fixtureHearingKey }, fetcher: async () => { throw Error('No external test traffic') } })
 gateway.on('request', app.listeners('request')[0])
 const chrome = process.env.CHROME_BIN || (process.platform === 'darwin'
   ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome')
@@ -73,6 +77,7 @@ try {
   })
   await command('Page.navigate', { url: address })
   await poll(() => evaluate("typeof NiumaBoardUI?.renderBoardGrid==='function'"))
+  assert.equal(await evaluate("document.body.dataset.vueWorkbench"),'true')
   await evaluate('window.history.replaceState(null,"","/");')
   const snapshot = () => evaluate("(() => {const grid=document.querySelector('.board-grid'); return [...grid.children].map(s=>({stage:s.dataset.boardStage,title:s.innerText,display:getComputedStyle(s).display,geometry:[s.offsetWidth,s.offsetHeight],nodes:[...s.querySelectorAll('form,input,button,select,option,time,svg,path')].map(e=>[e.tagName,e.getAttribute('class'),e.getAttribute('aria-label'),e.getAttribute('d'),e.value??null])}));})()")
   await evaluate("data.projects=[{id:'example-project',name:'合成项目',status:'active'}];data.tasks=[{...defaultRow(),id:'vue-fixture',title:'【跟进引导】合成 <b>任务</b>',projectId:'example-project',date:today}];saveWorkspace();setBoardFilters('*','*');navigate('board');window.boardVueImpl=window.NiumaBoardUI;")
@@ -86,6 +91,7 @@ try {
     assert.deepEqual(migrated, baseline, 'Original layout and controls at width ' + width)
     await evaluate("window.NiumaBoardUI=window.boardVueImpl;renderPanel();")
   }
+  await checkCatalogParity(evaluate,viewport)
   await viewport(1440)
   const moved = await evaluate("(() => {const t=document.querySelector('[data-board-task=vue-fixture]');const d=new DataTransfer();t.dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer:d}));document.querySelector('[data-board-stage=done]').dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:d}));return document.querySelector('[data-board-task=vue-fixture]').closest('[data-board-stage]').dataset.boardStage})()")
   assert.equal(moved, 'done')
@@ -123,6 +129,32 @@ try {
   assert.equal(await evaluate("Boolean(document.querySelector('.completion-archive'))"), true)
   await evaluate("navigate('today');")
   assert.equal(await evaluate("document.querySelectorAll('#calendar .day').length >= 28"), true)
+  const fixture = await fetch(address + '/api/collab/hearing/records', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + fixtureHearingKey, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ idempotencyKey: 'test:ui-parity-hearing', title: '合成听记 <img src=x>',
+      recordedAt: new Date().toISOString(), summary: '仅为浏览器验收。\\n\\n## 会议决定\\n- 要核对演示环境。' }),
+  })
+  assert.equal(fixture.status, 201)
+  const {id:recordId}=await fixture.json()
+  await evaluate('collabApi("owner/login",{key:'+JSON.stringify(fixtureOwnerKey)+'})')
+  await evaluate("navigate('hearing');loadHearingRecords()")
+  await poll(()=>evaluate("Boolean(document.querySelector('[data-hearing-record]'))"))
+  await evaluate('document.querySelector("[data-hearing-record=\\"'+recordId+'\\"]").click()')
+  await poll(()=>evaluate("Boolean(document.querySelector('#hearing-edit'))"))
+  assert.equal(await evaluate("document.querySelector('.hearing-detail').innerText.includes('合成听记 <img src=x>')"), true)
+  assert.equal(await evaluate("Boolean(document.querySelector('.hearing-detail img'))"), false)
+  await evaluate("document.querySelector('#hearing-edit').click()")
+  assert.equal(await evaluate("Boolean(document.querySelector('#hearing-edit-form'))"), true)
+  await evaluate("document.querySelector('#dialog').close()")
+  await evaluate("collabApi('im/auto-create',{enabled:false})")
+  await evaluate("collabApi('im/paste',{clientId:'workbench-smoke-1',text:'验收消息，使用合成内容。'})")
+  await evaluate("navigate('im');refreshImInbox()")
+  await poll(()=>evaluate("Boolean(document.querySelector('[data-im-select]'))"))
+  await evaluate("document.querySelector('[data-im-select]').click()")
+  assert.equal(await evaluate("document.querySelector('#advanced-panel').innerText.includes('验收消息')"), true)
+  assert.equal(await evaluate("Boolean(document.querySelector('#im-search-form'))"), true)
+  await evaluate("navigate('board')")
+  assert.equal(await evaluate("document.querySelectorAll('[data-vue-board-grid] [data-board-stage]').length"), 4)
   process.stdout.write('Original workbench: Vue board parity at 1440/800/390; filter, focus, task editor, drag, status, quick add and remount passed.\n')
 } finally {
   socket?.close()

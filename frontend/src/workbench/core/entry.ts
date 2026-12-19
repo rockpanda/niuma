@@ -30,3 +30,11 @@ export function renderWorkbenchTaskEditor(target: HTMLElement, model: EditorMode
   render(h(TaskEditor, { model }), target)
   mounts.add(target)
 }
+
+import CoreDialog from './CoreDialog.vue'
+export function renderWorkbenchCoreDialog(target: HTMLElement, model: InstanceType<typeof CoreDialog>['$props']['model']) {
+  unmountWorkbenchCore(target)
+  target.replaceChildren()
+  render(h(CoreDialog, { model }), target)
+  mounts.add(target)
+}

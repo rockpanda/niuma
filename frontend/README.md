@@ -7,10 +7,10 @@
 
 v1.2.3 的布局、样式、入口、数据与操作是验收基线。原位迁移在现有 `server.mjs → dist/index.html` 上接入 Vue 组件，不新增用户入口，也不把手写 HTML 注入 Vue。下面的 SQLite 演示是之前的集成试验，不是正式页面验收依据。
 
-- 第一段只迁移项目看板的四列和任务卡片：`src/workbench/BoardGrid.vue`、`BoardTaskCard.vue` 接收有类型的视图数据，继续使用稳定版 `dist/style.css`。看板路由、筛选、任务弹窗、快捷新增、拖拽和状态保存仍复用已有交互，不另建一套业务状态。
-- `npm run build:workbench` 生成正在迁移的前端资源 `dist/workbench-board.js`；改组件时更新生成物，并运行 `npm run test:board`。测试启动原入口和隔离 Chrome，用同一份合成数据对照旧实现与新组件。不需要连接真实工作区。非默认 Chrome 可设置 `CHROME_BIN`。
-- 旧渲染仅用于本阶段比对及资源不可用时回退；不是第二套产品界面。后续逐块迁移顶部筛选和编辑器，再移除对应旧渲染；其余页面保留原样，未迁移不标记为完成。
-- 按模块逐步收敛路由、状态和数据访问。Pinia 不在迁移期间复制业务数据；切换正式服务前须验证既有数据读写、打包和回滚。
+- src/workbench/ 以领域分包：任务和工作台、项目和清单、日历和计划、收件和听记、报告和复盘、灵感与模板、个人设置、协作。入口按当前原页面挂载组件；切换时清理挂载。样式继续使用 dist/style.css。
+- npm run build:workbench 生成原入口资源 dist/workbench-board.js。更改组件时更新生成物，再运行 npm run test:workbench 和仓库根目录的 node --test。合成数据与隔离 Chrome 不需要授权真实工作区；可用 CHROME_BIN 指定 Chrome。
+- 任务、项目等内容由 Vue 读取有类型的数据来渲染，不向组件注入业务 HTML 字符串。原事件、权限、数据存储、接口与通知通过兼容层保持同一实现。旧渲染用于构建产物不可用时回退和对照；个别低频弹窗仍保持原做法。
+- 前端迁移不是 SQLite 或真实通道切换。验收包沿用原 Node.js 入口，运行方式见 [原界面验收](../preview/WORKBENCH-REVIEW.md)。
 
 ## SQLite 演示构建与运行
 

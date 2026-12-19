@@ -18,6 +18,6 @@ defineProps<{model:ProjectModel}>()
   </section>
   <Metrics :items="model.metrics" :detail="model.detail"/>
   <TaskGroups :groups="model.groups"/>
-  <div data-vue-project-review/>
+  <div data-vue-reporting="project-review" style="display:contents"/>
   <section v-if="model.archived.length" class="tool-tile project-section workspace-unassigned"><h3>归档任务所在清单</h3><div class="tool-controls workspace-tabs"><button v-for="list in model.archived" :key="list.id" class="secondary" :data-view="'list:'+list.id">{{ list.name }}</button></div></section>
 </template>

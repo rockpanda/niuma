@@ -1,5 +1,7 @@
 "use strict";
 
+globalThis.NiumaBoardUI?.mountOriginalWorkbenchShell?.();
+
 const icons = {
   mic:'<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3m-3 0h6"/>',
   folder:'<path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Zm0 3h18"/>',
@@ -148,6 +150,10 @@ function read() {
     if(validBackup(cached)) return {...cached,settings:{...defaults,...cached.settings}};
   } catch {}
   const fresh=seed();
+  if(document.body?.dataset?.workbenchReview==="true") {
+    fresh.projects=[{id:"review-demo-project",name:"示例：云平台交付",status:"active",owner:"验收演示",summary:"这是合成项目，不包含真实业务数据。"}];
+    fresh.tasks.filter(t=>t.list==="project"||t.list==="poc").forEach(t=>t.projectId="review-demo-project");
+  }
   return isRemoteSyncWorkspace()||document.body?.dataset?.niumaDesktop==="true"?{...fresh,tasks:[]}:fresh;
 }
 let data = read();
@@ -329,9 +335,16 @@ function keepCurrentNavInView(nav=$("sidebar-navigation")) {
   if(target.bottom>frame.bottom-5) nav.scrollTop+=target.bottom-frame.bottom+5;
   else if(target.top<frame.top+5) nav.scrollTop-=frame.top-target.top+5;
 }
+const coreRegionOwners=new WeakMap();
 function mountWorkbenchCore(id,model) {
   const ui=globalThis.NiumaBoardUI,host=$(id);
-  if(!host||typeof ui?.renderWorkbenchCore!=="function") return false;
+  if(!host) return false;
+  if(typeof ui?.renderWorkbenchCore!=="function") {
+    coreRegionOwners.get(host)?.unmountWorkbenchCore?.(host);
+    coreRegionOwners.delete(host);
+    return false;
+  }
+  coreRegionOwners.set(host,ui);
   ui.renderWorkbenchCore(host,model);
   return true;
 }
@@ -706,7 +719,7 @@ function render() {
 }
 const dialog=$("dialog");
 function modal(title,body,headerAction="") {
-  const lastTaskEditor=$("task-vue-editor");
+  const lastTaskEditor=$("task-vue-editor")??$("workbench-core-form");
   if(lastTaskEditor) globalThis.NiumaBoardUI?.unmountWorkbenchCore?.(lastTaskEditor);
   dialog.setAttribute("aria-labelledby","modal-title");
   $("dialog-body").innerHTML='<div class="modal"><div class="modal-head"><h2 id="modal-title">'+title+'</h2>'+headerAction+'<button class="icon-btn" data-close aria-label="关闭">'+icon("close")+'</button></div>'+body+'</div>';
@@ -919,8 +932,17 @@ function openListManagement(tab) {
   listTab=tab==="active"?"active":"archived";
   navigate("lists");
 }
+function openWorkbenchCoreDialog(title,model) {
+  const ui=globalThis.NiumaBoardUI;
+  if(typeof ui?.renderWorkbenchCoreDialog!=="function") return false;
+  modal(title,'<div id="workbench-core-form" style="display:contents"></div>');
+  ui.renderWorkbenchCoreDialog($("workbench-core-form"),model);
+  return true;
+}
 function listEditor(existing) {
-  modal(existing?"编辑清单":"新建清单",'<form id="list-form"><div class="fields">'+
+  const title=existing?"编辑清单":"新建清单",name=existing?.name??"",color=existing?.color??colors[data.lists.length%colors.length];
+  const colorChoices=colors.map((id,index)=>[id,["紫色","蓝色","橙色","绿色","粉色","红色"][index]]);
+  if(!openWorkbenchCoreDialog(title,{kind:"list",existing:Boolean(existing),name,color,colors:colorChoices})) modal(title,'<form id="list-form"><div class="fields">'+
     field("清单名称",'<input name="name" required maxlength="32"'+attr("value",existing?.name??"")+'>',true)+
     field("清单颜色",'<select name="color">'+options(colors.map((c,i)=>[c,["紫色","蓝色","橙色","绿色","粉色","红色"][i]]),existing?.color??colors[data.lists.length%colors.length])+'</select>',true)+
     '</div><div class="modal-foot">'+(existing?'<button type="button" class="secondary" data-view="lists" id="open-list-manager">清单管理</button>':'')+'<button class="primary">保存清单</button></div></form>');
@@ -1329,7 +1351,7 @@ function locateWorkspaceTask(id) {
   return Boolean(target);
 }
 function search(initial="") {
-  modal("搜索任务",field("标题、标签、清单、项目或备注",'<input type="search" id="search-input" placeholder="输入关键词" maxlength="120"'+attr("value",typeof initial==="string"?initial:"")+'>',true)+'<div class="search-results" id="search-results"></div>');
+  if(!openWorkbenchCoreDialog("搜索任务",{kind:"search",initial:typeof initial==="string"?initial:""})) modal("搜索任务",field("标题、标签、清单、项目或备注",'<input type="search" id="search-input" placeholder="输入关键词" maxlength="120"'+attr("value",typeof initial==="string"?initial:"")+'>',true)+'<div class="search-results" id="search-results"></div>');
   const input=$("search-input");
   input.focus();
   input.oninput=()=>{
