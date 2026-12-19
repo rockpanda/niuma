@@ -201,9 +201,15 @@ function collabPanel() {
       '<p class="tool-empty">暂无协作请求。</p>')+'</section>'+
     '<p class="tool-empty">'+(features?.feishu?"已接入飞书，需由成员本人在协作收件箱绑定。":"飞书可由工作台服务端接入。")+'</p>';
 }
+function ownerCollabModal(title,model,fallback) {
+  const ui=globalThis.NiumaBoardUI;
+  if(typeof ui?.renderCollaborationDialog!=="function") {modal(title,fallback());return;}
+  modal(title,'<div data-vue-collab-dialog style="display:contents"></div>');
+  ui.renderCollaborationDialog(dialog.querySelector("[data-vue-collab-dialog]"),model);
+}
 function showCollabLink(info,title) {
   const url=new URL(info.path,location.origin).href;
-  modal(title,'<div class="collab-form">'+
+  ownerCollabModal(title,{kind:"link",url,proof:info.proof},()=>'<div class="collab-form">'+
     field("参与链接",'<input readonly value="'+esc(url)+'" id="collab-link">',true)+
     (info.proof?field("单独转交的校验码",'<input readonly value="'+esc(info.proof)+'" id="collab-proof">',true)+
       '<p class="tool-empty">邀请三天内可用。请把链接和校验码分别转交给指定的人。</p>':
@@ -213,7 +219,7 @@ function showCollabLink(info,title) {
   $("collab-link").select();
 }
 function showMemberInvite() {
-  modal("邀请成员",'<form class="collab-form" id="collab-invite">'+
+  ownerCollabModal("邀请成员",{kind:"invite"},()=>'<form class="collab-form" id="collab-invite">'+
     field("姓名",'<input name="name" maxlength="80" required>',true)+
     field("项目",'<input name="project" maxlength="80" required>',true)+
     field("角色标签",'<input name="role" maxlength="80" placeholder="例如：网络，研发" required>',true)+
@@ -223,7 +229,7 @@ function composeCollab() {
   if(!collaboration.overview) { $("collab-key")?.focus();return; }
   if(!data.tasks.length) { toast("请先创建一条本地任务");return; }
   const task=data.tasks.find(t=>t.id===collaboration.taskId)??data.tasks[0];
-  modal("发起协作",'<form class="collab-form" id="collab-compose-form">'+
+  ownerCollabModal("发起协作",{kind:"compose",tasks:data.tasks.map(({id,title})=>({id,title})),selected:task.id,ai:Boolean(collaboration.overview.features?.ai)},()=>'<form class="collab-form" id="collab-compose-form">'+
     field("关联本地任务",'<select name="taskId" id="collab-task-select">'+options(data.tasks.map(t=>[t.id,t.title]),task.id)+'</select>',true)+
     field("查找协作者",'<input type="search" id="collab-find" maxlength="150" placeholder="例如：找川航负责网络的同事">',true)+
     field("接收人",'<select name="memberId" id="collab-people"></select>',true)+
@@ -260,7 +266,7 @@ function fillRecipients() {
 }
 function confirmCollab(body,returnTo) {
   const person=collaboration.overview.members.find(m=>m.id===body.memberId);
-  modal("预览请求",'<form class="collab-form" id="collab-confirm">'+
+  ownerCollabModal("预览请求",{kind:"confirm",recipient:person?memberLabel(person):body.guestName,title:body.title,detail:body.detail},()=>'<form class="collab-form" id="collab-confirm">'+
     '<p>接收人 <strong>'+esc(person?memberLabel(person):body.guestName)+'</strong></p>'+
     '<p>共享标题 <strong>'+esc(body.title)+'</strong></p>'+
     '<p class="collab-message">'+esc(body.detail)+'</p>'+
@@ -301,7 +307,7 @@ function writeCollabResult(r, text=r.reply.text) {
   }
 }
 function confirmNotify(r,person) {
-  modal("确认发送飞书通知",'<p>将向 <strong>'+esc(memberLabel(person))+
+  ownerCollabModal("确认发送飞书通知",{kind:"notify",person:memberLabel(person)},()=>'<p>将向 <strong>'+esc(memberLabel(person))+
     '</strong> 的已绑定飞书账号发送协作入口。</p><div class="modal-foot">'+
     '<button class="secondary" id="collab-notify-cancel">取消</button><button class="primary" id="collab-notify-confirm">发送飞书通知</button></div>');
   $("collab-notify-cancel").onclick=()=>collabResult(r);
@@ -316,7 +322,7 @@ function collabResult(r) {
   if(!r) return;
   const person=collaboration.overview?.members.find(m=>m.id===r.memberId&&m.active);
   const canNotify=r.status==="sent"&&!r.feishu&&person?.feishuLinked&&collaboration.overview.features?.feishu;
-  modal("协作结果",'<div class="collab-form"><strong>'+esc(r.title)+'</strong><small>'+esc(r.recipient)+' · '+collabState[r.status]+
+  ownerCollabModal("协作结果",{kind:"result",title:r.title,status:r.recipient+" · "+collabState[r.status]+(r.reply?.source==="feishu"?" · 飞书回复":""),reply:r.reply?.text,notified:Boolean(r.feishu),canNotify:Boolean(canNotify),ai:Boolean(collaboration.overview?.features?.ai)},()=>'<div class="collab-form"><strong>'+esc(r.title)+'</strong><small>'+esc(r.recipient)+' · '+collabState[r.status]+
     (r.reply?.source==="feishu"?" · 飞书回复":"")+'</small><p class="collab-message">'+esc(r.reply?.text??"对方还未回复。")+'</p>'+
     (r.feishu?'<p class="tool-empty">已发送飞书通知</p>':"")+
     (canNotify?'<button class="secondary" id="collab-notify">发送飞书通知</button>':"")+
@@ -399,7 +405,7 @@ document.addEventListener("click",e=>{
   if(a.collabReinvite) runCollabAction(btn,async()=>showCollabLink(await collabApi("members/invite",{id:a.collabReinvite}),"成员邀请"));
   if(a.collabRevoke) {
     const person=collaboration.overview.members.find(m=>m.id===a.collabRevoke);
-    modal("撤销成员访问",'<p>确认撤销 '+esc(person.name)+' 的访问权限，并解除飞书绑定？</p><div class="modal-foot">'+
+    ownerCollabModal("撤销成员访问",{kind:"revoke",person:person.name},()=>'<p>确认撤销 '+esc(person.name)+' 的访问权限，并解除飞书绑定？</p><div class="modal-foot">'+
       '<button class="secondary" id="revoke-cancel">取消</button><button class="primary" id="revoke-confirm">确认撤销</button></div>');
     $("revoke-cancel").onclick=()=>dialog.close();
     $("revoke-confirm").onclick=event=>runCollabAction(event.currentTarget,async()=>{

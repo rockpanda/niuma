@@ -11,6 +11,7 @@
 <body>
   <main class="guest-wrap">
     <header><h1>协作收件箱</h1><p>查看发给你的请求并填写结果。</p></header>
+    <div id="guest-access" style="display:contents">
     <section class="tool-tile" id="invite-section" hidden>
       <form id="invite-form" class="collab-form">
         <label class="field"><span>邀请校验码</span><input required type="password" maxlength="80" id="invite-proof" autocomplete="off"></label>
@@ -21,6 +22,7 @@
       <button type="button" id="guest-feishu-start" class="secondary"></button>
       <p class="tool-empty" id="guest-feishu-status" role="status"></p>
     </section>
+    </div>
     <p class="tool-empty" id="guest-status" role="status"></p>
     <div id="guest-requests"></div>
   </main>

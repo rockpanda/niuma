@@ -65,6 +65,7 @@ async function inbox() {
     byId("guest-status").textContent=error.message;
   }
 }
+globalThis.NiumaBoardUI?.renderGuestAccess?.(byId("guest-access"));
 if(token) {
   byId("invite-section").hidden=false;
   byId("invite-form").onsubmit=async e=>{
