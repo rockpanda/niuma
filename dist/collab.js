@@ -873,6 +873,78 @@ function imDetail(row) {
     '消息列表</button><div class="im-meta">'+imSourceMark(row.source)+imSources[row.source]+'<time>'+
     esc(imDate.format(new Date(row.created)))+'</time></div>'+content+'</section>';
 }
+function imInboxVueModel() {
+  const {group,counts,items,showDetail,error,selected,source,month,months,searchInput,search,total,page,pages}=imInbox;
+  if(!counts) {
+    const reason={
+      upgrade:["收件服务需要更新","请在 Mac 上重启「牛马罗盘听记工作台」，再重新加载。"],
+      login:["连接工作台","验证身份后即可查看和处理消息。"],
+      unavailable:["暂时无法读取消息","请检查工作台连接后重试。"]
+    }[error];
+    return {loading:!error,tabs:[],rows:[],group,selected,page,pages,showDetail,notice:reason?
+      {icon:"inbox",title:reason[0],detail:reason[1],action:error==="login"?{id:"im-connect",label:"连接工作台",style:"primary"}:{id:"im-refresh",label:"重新加载",style:"primary"}}:undefined};
+  }
+  const intro=imInbox.autoCreate===true?(imInbox.autoAi&&imInbox.aiConfigured?"先按规则建任务，必要时由 AI 补判，仍不明确的留待确认。":"明确的待办自动转任务，其余留在待确认。"):
+    imInbox.autoCreate===false?"自动建任务已关闭，收到的消息先进入待确认。":"集中查看待确认消息、任务记录和已归档消息。";
+  const filtering=Boolean(search||source||month), wx=imInbox.weixin?.state, archive=group==="archive", inbox=group==="inbox";
+  const needsBind=wx==="unbound"||wx==="expired";
+  const bind={label:wx==="expired"?"重新扫码":"扫码连接",id:"im-weixin-welcome",icon:"chat",style:"primary tool-button"};
+  const notice=filtering?{icon:"search",title:"没有匹配的消息",detail:"试试其他关键词、月份或消息来源。"}:inbox?
+    {icon:"chat",title:needsBind?"连接微信机器人":"暂时没有待确认消息",
+      detail:needsBind?"扫码后，发给微信 ClawBot 的消息会自动收进来。":wx==="retrying"?"微信暂时断开，罗盘正在重连。":wx?"收到需要核对的消息后，会在这里显示。":"重启罗盘服务后即可连接微信机器人。",
+      action:needsBind?bind:counts.archive?{group:"archive",label:"查看已归档",icon:"archive"}:undefined}:
+    {icon:archive?"archive":"checkcircle",title:archive?"还没有归档消息":"还没有任务记录",
+      detail:archive?"手动归档，以及完成或删除任务后的来源消息会保存在这里。":"消息转成任务后，可在这里查看任务进度和原文。",
+      action:!archive&&counts.inbox?{group:"inbox",label:"查看 "+counts.inbox+" 条待确认",icon:"inbox"}:!archive&&needsBind?bind:undefined};
+  const row=items.find(item=>item.id===selected)??items[0], fromWechat=channel=>["wechat","weixin"].includes(channel);
+  const tasks=new Map(data.tasks.filter(t=>t.imSource).map(t=>[t.id,t]));
+  const rows=items.map(r=>{
+    const date=new Date(r.created);
+    const meta=imSources[r.source]+(r.archiveReason==="task-completed"?" · 完成后归档":r.status==="ready"?" · 待同步":r.automatic?(r.automaticMethod==="ai"?" · AI 辅助创建":" · 自动创建"):"");
+    return {id:r.id,title:tasks.get("im-"+r.id)?.title??r.draft.title,source:imSources[r.source],wechat:fromWechat(r.source),meta,
+      day:imDay.format(date),stamp:imTime.format(date),match:r.match};
+  });
+  let detail;
+  if(row) {
+    const task=data.tasks.find(t=>t.id==="im-"+row.id);
+    const base={id:row.id,source:imSources[row.source],wechat:fromWechat(row.source),stamp:imDate.format(new Date(row.created)),
+      text:row.text,taskFirst:["ready","imported"].includes(row.status)};
+    if(row.status==="review") {
+      const outcomes={unconfigured:"尚未配置消息提取模型",unclear:"AI 补判后仍无法确定待办",evidence:"AI 补判结果缺少可核对的日期或行动",failed:"AI 模型调用失败"};
+      const reason=row.aiPending?(row.aiOutcome==="failed"?"AI 模型调用失败，等待自动重试":"等待 AI 补判"):outcomes[row.aiOutcome];
+      detail={...base,mode:"review",reason:reason?reason+(row.aiPending?"":" · 留待确认"):"",
+        draft:{...(imEdits.get(row.id)??row.draft)},actions:[{label:"归档",id:"im-archive",icon:"archive"}]};
+    } else if(row.status==="archived") {
+      const finished=row.archiveReason==="task-completed",deleted=row.archiveReason==="task-deleted",actions=[];
+      if(finished) actions.push(task?{kind:"locate",label:"查看已完成任务",icon:"right"}:{kind:"search",label:"按标题查找任务"});
+      else if(!deleted) actions.push({id:"im-restore",label:row.archivedFrom==="imported"?"恢复到任务记录":"恢复到待确认",icon:"restore",style:"secondary tool-button"});
+      if(imInbox.canDeleteArchive) actions.push({id:"im-delete-archive",label:"删除消息",icon:"trash",style:"im-archive-delete"});
+      detail={...base,mode:"archive",caption:finished?"任务完成 · 自动归档":deleted?"任务已删除 · 自动归档":"",statusIcon:finished?"checkcircle":"archive",statusTone:finished?"is-done":"",actions};
+    } else {
+      const ready=row.status==="ready",canSync=ready&&imInbox.canImport,canRecover=!task&&canRecoverImTask(row),deleted=data.imDeletedTaskIds?.includes(row.id);
+      const context=task?listName(task.list)+(task.projectId?" · "+projectName(task.projectId):""):
+        ready?(canSync?(row.taskCreated?"任务已由本机服务创建，可以同步到当前工作区。":"任务已识别，可以同步到当前工作区。"):"请在原接收设备打开牛马罗盘同步。"):
+        deleted?"任务已从当前工作区删除。":canRecover?"可按标题查找，确认缺失后也可按原消息补建。":"消息已转过任务。可在当前工作区按标题查找，或回原接收工作区查看。";
+      const kind=task?"locate":canSync?"sync":ready?"settings":"search";
+      const label=task?"跳转到任务":canSync?"同步并定位":ready?"查看接收设置":"按标题查找任务";
+      const dates=task??row.draft,actions=[];
+      if(row.status==="imported"&&imInbox.canArchiveImported) actions.push({id:"im-archive",label:"归档消息",icon:"archive",style:"secondary tool-button"});
+      if(canRecover) actions.push({kind:"recover",label:"补建任务",icon:"restore"});
+      actions.push({kind,label,icon:kind==="search"?"search":"right",style:task||canSync?"primary":"secondary"});
+      detail={...base,mode:"task",context,title:task?.title??row.draft.title,actions,
+        due:dates.date?"截止 "+dates.date.replaceAll("-","/")+(dates.time?" "+dates.time:row.draft.period&&dates.date===row.draft.date?" "+row.draft.period+"（未指定几点）":""):"",
+        caption:task?(task.done?"已完成":"待完成"):ready?"待同步":deleted?"任务已删除":"当前工作区未找到任务",
+        statusIcon:task?.done?"checkcircle":ready?"clock":task?"layers":"search",statusTone:task?.done?"is-done":ready?"is-pending":""};
+    }
+  }
+  return {intro,loading:false,notice,outbound:imInbox.weixin?.outbound,group,selected,rows,showDetail,detail,page,pages,
+    tabs:Object.entries(imGroups).map(([id,label])=>({id,label,icon:imGroupIcons[id],count:counts[id]})),
+    search:counts[group]||filtering?{source,month,query:searchInput,
+      months:[["","全部月份"],...[...new Set(month?[...months,month]:months)].sort().reverse().map(m=>[m,m.slice(0,4)+" 年 "+Number(m.slice(5))+" 月"])],
+      sources:[["","全部来源"],["weixin",imSources.weixin],["dingtalk",imSources.dingtalk]],
+      status:filtering?(total?"已找到 "+total+" 条":"没有匹配的消息"):""}:undefined};
+}
+
 function imInboxPanel() {
   const {group,counts,items,showDetail,error,selected}=imInbox;
   if(!counts) {

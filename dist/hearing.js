@@ -332,7 +332,7 @@ function showHearingAnswer(row,mode,question,preset=false) {
   const selected=state.request;
   const samePreset=preset&&selected?.preset&&selected.mode===mode&&selected.question===question;
   state.request=mode&&!samePreset?{mode,question,preset}:null;
-  $("hearing-answer").innerHTML=hearingAnswerMarkup(row,state.request);
+  if(!refreshMountedHearing()) $("hearing-answer").innerHTML=hearingAnswerMarkup(row,state.request);
   $("hearing-dismiss").hidden=!state.request;
   for(const button of document.querySelectorAll("[data-hearing-assist]")) {
     const active=Boolean(state.request?.preset&&state.request.mode===button.dataset.hearingAssist&&
@@ -347,14 +347,14 @@ async function requestHearingModelSummary(row) {
   if(state.request?.mode==="model"&&!state.request.text&&!state.request.error) return;
   showHearingAnswer(row,"model","");
   const job=Object.assign(state.request,{label:row.aiSummary.label});
-  $("hearing-answer").innerHTML=hearingAnswerMarkup(row,job);
+  if(!refreshMountedHearing()) $("hearing-answer").innerHTML=hearingAnswerMarkup(row,job);
   try {
     const answer=await collabApi("hearing/model-summary",{id:row.id,revision:row.revision??0,target:row.aiSummary.target},70000);
     if(typeof answer.text!=="string"||!answer.text.trim()) throw Error("模型未返回可用纪要摘要");
     job.text=answer.text;
   } catch(error) {job.error=error.message;}
   if(view==="hearing"&&hearingRecords.detail?.id===row.id&&hearingAssistantState===state&&state.request===job&&$("hearing-answer")) {
-    $("hearing-answer").innerHTML=hearingAnswerMarkup(row,job);
+    if(!refreshMountedHearing()) $("hearing-answer").innerHTML=hearingAnswerMarkup(row,job);
   }
 }
 
@@ -791,6 +791,87 @@ function hearingMeetingResults() {
       (searching?(error?"重试搜索":"查看更多结果"):"加载更早的会议")+'</button>':"");
 }
 
+const hearingIntakeMounts=new WeakMap();
+function unmountIntakePanel(node) {
+  const mode=hearingIntakeMounts.get(node);
+  if(!mode) return;
+  const ui=globalThis.NiumaBoardUI;
+  if(mode==="hearing") ui?.unmountHearingPanel?.(node);
+  else ui?.unmountImInbox?.(node);
+  hearingIntakeMounts.delete(node);
+}
+// Returns true only when Vue claims ownership of the panel.
+function mountIntakePanel(mode,node) {
+  const ui=globalThis.NiumaBoardUI;
+  const method=mode==="hearing"?"renderHearingPanel":mode==="im"?"renderImInbox":"";
+  if(!method||typeof ui?.[method]!=="function"||!node) return false;
+  if(hearingIntakeMounts.get(node)&&hearingIntakeMounts.get(node)!==mode) unmountIntakePanel(node);
+  if(!hearingIntakeMounts.has(node)) node.replaceChildren();
+  ui[method](node,mode==="hearing"?hearingVueModel():imInboxVueModel());
+  hearingIntakeMounts.set(node,mode);
+  return true;
+}
+function refreshMountedHearing() {
+  const panel=view==="hearing"?$("advanced-panel"):null;
+  return Boolean(panel&&hearingIntakeMounts.get(panel)==="hearing"&&mountIntakePanel("hearing",panel));
+}
+function hearingVueAnswer(row,request) {
+  if(!request) return;
+  const {mode,question}=request;
+  if(mode==="model") return {title:"模型提炼 · "+request.label,modelText:request.text,empty:request.error??"正在提炼，不会改写原纪要…"};
+  if(mode==="insights") return {title:"深度洞察",groups:hearingDeepGroups(row).map(([title,items])=>({title,items}))};
+  const {title,items}=hearingAnswer(row,mode,question);
+  const empty={summary:"这条纪要暂无可提炼内容。",followups:"纪要和关联待办中暂无明确的后续事项。",
+    question:"当前纪要未找到相关依据。可以换个关键词，或打开原文核对。"}[mode];
+  return {title,items,question:mode==="question"?question:undefined,empty};
+}
+function hearingVueModel() {
+  const {items,loading,error,selected}=hearingRecords;
+  const hasTaskIds=items.every(r=>Array.isArray(r.taskIds));
+  const taskIds=new Set(hasTaskIds?items.flatMap(r=>r.taskIds.map(id=>"hearing-"+id)):[]);
+  const meetingIds=new Set(items.map(r=>r.id));
+  const imported=hasTaskIds?activeTasks().filter(t=>taskIds.has(t.id)||meetingIds.has(t.hearingRecordId)):[];
+  const open=imported.filter(t=>!t.done).length;
+  const searching=filteringHearingArchive(), source=searching?hearingSearch:hearingRecords;
+  const months=new Map();
+  for(const row of source.items) {
+    const date=new Date(row.recordedAt),month=hearingMonthFormat.format(date);
+    if(!months.has(month)) months.set(month,[]);
+    months.get(month).push({id:row.id,title:row.title,datetime:row.recordedAt,stamp:hearingListTimeFormat.format(date),match:row.match});
+  }
+  const row=hearingRecords.detail;
+  let detail;
+  if(row) {
+    const [intro,...sections]=hearingSections(row.summary),chapters=sections.filter(c=>c.lines.length);
+    const lead=chapters.find(c=>hearingConclusionTitle.test(c.title));
+    const upstream=hearingSourceUrl(row.sourceUrl),local=hearingSourceUrl(data.hearingSourceLinks?.[row.id]);
+    const queue=hearingQueue(),state=hearingAssistantFor(row);
+    const presets=[["insights","深度洞察"],["summary","提炼重点"],["followups","后续要做哪些事？"]];
+    const fee="会议怎么谈授权和费用？";
+    if(hearingBillingTerms.some(w=>row.summary.includes(w))) presets.push(["question",fee,fee]);
+    detail={title:row.title,stamp:hearingDateFormat.format(new Date(row.recordedAt)),datetime:row.recordedAt,
+      url:upstream||local,sourceEdit:upstream?"":hearingSourceAction(local),canEdit:Number.isSafeInteger(row.revision),
+      intro,lead,body:chapters.filter(c=>c!==lead),model:row.aiSummary?.label,draft:state.draft,
+      answer:hearingVueAnswer(row,state.request),presets:presets.map(([mode,label,question=""])=>({mode,label,question,
+        active:Boolean(state.request?.preset&&state.request.mode===mode&&state.request.question===question)})),
+      tasks:hearingLinkedTasks(row).map(remote=>{
+        const t=hearingTaskPresentation(remote,queue), l=t.local;
+        return {id:remote.id,title:t.title,status:t.status,tone:t.status==="已完成"?"done":t.status==="待完成"?"open":t.canCreate?"create":"muted",
+          meta:[remote.manualLocal&&"手动补充",l&&listName(l.list),l?.projectId&&projectName(l.projectId),remote.assignee&&"负责人 "+remote.assignee,t.date&&"截止 "+t.date].filter(Boolean).join(" · "),
+          local:l&&t.state!=="trash"?l.id:undefined,create:t.canCreate?(remote.taskCreated?"同步任务":"创建任务"):undefined};
+      })};
+  }
+  return {title:hearingModuleName,intro:"查看会议纪要和原始听记，跟进会议待办。",needsOwner:hearingRecords.needsOwner&&!isPersonalHearing(),
+    notice:error||(!items.length?(loading?"正在读取听记…":"暂无听记记录"):""),
+    countText:items.length+" 条已加载听记 · "+(hasTaskIds?open+" 条未完成待办 · "+(imported.length-open)+" 条已完成":loading?"正在统计待办…":"待办统计暂不可用"),
+    narrow:Boolean(hearingNarrowDetail&&selected),search:hearingSearch.draft,month:hearingSearch.month,
+    months:[["","全部月份"],...hearingArchiveMonths().map(month=>[month,month.slice(0,4)+" 年 "+Number(month.slice(5))+" 月"])],
+    results:{selected,groups:[...months].map(([month,rows])=>({month,rows})),loading:source.loading,
+      detailNotice:hearingRecords.detailError||(selected?"正在读取会议纪要…":"选择一条会议记录查看详情。"),
+      searchStatus:searching?(source.error?"搜索失败，可重试":source.loading?"正在搜索历史会议…":source.items.length?"已找到 "+source.items.length+" 条":"没有匹配的会议"):"",
+      more:source.next||searching&&source.error?searching?(source.error?"重试搜索":"查看更多结果"):"加载更早的会议":""},detail};
+}
+
 function hearingPanel() {
   const intro="查看会议纪要和原始听记，跟进会议待办。";
   if(hearingRecords.needsOwner&&!isPersonalHearing()) {
@@ -826,7 +907,7 @@ function renderHearingSearchResults(resetScroll=false) {
   const list=view==="hearing"?$("hearing-meeting-results"):null;
   if(!list) return;
   const scrollTop=resetScroll?0:list.querySelector(".hearing-records")?.scrollTop??0;
-  list.innerHTML=hearingMeetingResults();
+  if(!refreshMountedHearing()) list.innerHTML=hearingMeetingResults();
   const records=list.querySelector(".hearing-records");
   if(records) records.scrollTop=scrollTop;
 }
