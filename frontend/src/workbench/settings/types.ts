@@ -1,5 +1,5 @@
 export type SettingsSection = 'workspace' | 'notify' | 'ai' | 'backup'
-export type SettingsGlyph = 'panels' | 'bell' | 'spark' | 'archive' | 'download' | 'left' | 'right'
+export type SettingsGlyph = 'panels' | 'bell' | 'spark' | 'archive' | 'download' | 'left' | 'right' | 'chat' | 'bolt' | 'checkcircle' | 'gear' | 'restore'
 export interface PersonalSettingsModel {
   section: SettingsSection
   tabs: [id: SettingsSection, label: string, glyph: SettingsGlyph][]
@@ -84,3 +84,11 @@ export interface ModelSettingsEditorView {
   saveMessage: string
 }
 export type ReportModelSettingsModel = { state: 'unavailable'|'loading' } | { state: 'loaded'; editor: ModelSettingsEditorView }
+export type ImConnectionsSettingsModel =
+  | { state: 'loading' }
+  | { state: 'offline'; login: boolean; back: boolean }
+  | { state: 'status'; back: boolean; wechat: string; wechatAction: 'connect'|'retry'|'manage'|''; dingtalk: string; device: boolean; autoCreate?: boolean; autoAi?: boolean; aiConfigured: boolean }
+  | { state: 'owner-login'; inline: boolean }
+  | { state: 'ding'; back: boolean; clientId: string; hasSecret: boolean; corpId: string; userId: string }
+  | { state: 'wechat'; back: boolean; wechat: string }
+  | { state: 'binding'; back: boolean; image?: string; status: string; action: 'empty'|'pin'|'retry' }

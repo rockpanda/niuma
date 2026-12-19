@@ -1297,25 +1297,42 @@ function startWechatReminderSync() {
   void check();
   setInterval(check,60000);
 }
-function weixinStatus() {
+function weixinStatusText() {
   const connection=imInbox.weixin;
   if(!connection) return "重启罗盘服务后可扫码连接";
   const labels={unbound:"扫码绑定微信 ClawBot",expired:"授权已失效",connecting:"正在连接",
     connected:"已连接，自动收件中",retrying:"正在重连"};
   const last=connection.lastReceived?" · 最近收件 "+imDate.format(new Date(connection.lastReceived)):"";
-  return esc((labels[connection.state]??"暂不可用")+last);
+  return (labels[connection.state]??"暂不可用")+last;
 }
+const weixinStatus=()=>esc(weixinStatusText());
 function weixinButton() {
   if(!imInbox.weixin) return "";
   const state=imInbox.weixin.state;
   if(state==="unbound"||state==="expired") return listButton(state==="expired"?"重新扫码":"扫码连接","im-weixin-start","chat");
   return listButton("管理连接","im-weixin-manage","settings");
 }
+function imSettingsRenderer() {
+  const ui=globalThis.NiumaBoardUI;
+  return typeof ui?.mountImConnectionsSettings==="function"&&typeof ui?.unmountPersonalSettings==="function"?ui:null;
+}
+function showImSettings(ui,title,model) {
+  settingsSubpageView(title,ui,ui.mountImConnectionsSettings,model);
+}
 async function openWeixinBinding() {
-  settingsSubpage("连接个人微信",'<div class="im-weixin" id="im-weixin-bind"><div id="im-qr"></div>'+
+  const ui=imSettingsRenderer();
+  const initial="正在向微信申请二维码…";
+  const vm={state:"binding",back:Boolean(activeSettingsSubview()),status:initial,action:"empty",image:""};
+  if(ui) showImSettings(ui,"连接个人微信",vm);
+  else settingsSubpage("连接个人微信",'<div class="im-weixin" id="im-weixin-bind"><div id="im-qr"></div>'+
     '<p id="im-bind-status" role="status">正在向微信申请二维码…</p><div id="im-bind-action"></div></div>'+imChildBack());
   const panel=$("im-weixin-bind"),status=$("im-bind-status"),action=$("im-bind-action");
   const active=()=>dialog.open&&panel.isConnected;
+  const target=ui?settingsSubviewMount.target:null;
+  function paint(patch) {
+    Object.assign(vm,patch);
+    ui.mountImConnectionsSettings(target,{...vm});
+  }
   let id;
   const cancel=()=>{
     if(id) void collabApi("im/weixin/cancel",{id}).catch(()=>{});
@@ -1331,9 +1348,12 @@ async function openWeixinBinding() {
     if(!active()) return;
     cancel();
     stopWatching();
-    $("im-qr").innerHTML="";
-    status.textContent=message;
-    action.innerHTML=listButton("重新获取二维码","im-weixin-retry","restore");
+    if(ui) paint({status:message,action:"retry",image:""});
+    else {
+      $("im-qr").innerHTML="";
+      status.textContent=message;
+      action.innerHTML=listButton("重新获取二维码","im-weixin-retry","restore");
+    }
   }
   async function poll(pin) {
     if(!active()) return;
@@ -1347,22 +1367,29 @@ async function openWeixinBinding() {
         return;
       }
       if(result.status==="pin") {
-        status.textContent=pin?"验证码未通过，请重新输入":"请输入微信手机端显示的验证码";
-        action.innerHTML='<form id="im-pin"><input type="text" aria-label="微信验证码" inputmode="numeric" required maxlength="12" autocomplete="one-time-code">'+
-          '<button class="primary" type="submit">验证</button></form>';
+        const prompt=pin?"验证码未通过，请重新输入":"请输入微信手机端显示的验证码";
+        if(ui) paint({status:prompt,action:"pin"});
+        else {
+          status.textContent=prompt;
+          action.innerHTML='<form id="im-pin"><input type="text" aria-label="微信验证码" inputmode="numeric" required maxlength="12" autocomplete="one-time-code">'+
+            '<button class="primary" type="submit">验证</button></form>';
+        }
         const form=$("im-pin");
         form.elements[0].focus();
         form.onsubmit=event=>{
           event.preventDefault();
           const digits=form.elements[0].value.trim();
           if(!/^\d{1,12}$/.test(digits)) return toast("请填写数字验证码");
-          action.innerHTML="";
-          status.textContent="正在验证…";
+          if(ui) paint({status:"正在验证…",action:"empty"});
+          else {action.innerHTML="";status.textContent="正在验证…";}
           void poll(digits);
         };
         return;
       }
-      if(result.status==="scanned") status.textContent="已扫码，请在微信中确认绑定";
+      if(result.status==="scanned") {
+        if(ui) paint({status:"已扫码，请在微信中确认绑定"});
+        else status.textContent="已扫码，请在微信中确认绑定";
+      }
       else if(result.status!=="wait") {
         const labels={expired:"二维码已过期",verify_code_blocked:"验证次数过多，请稍后重试",binded_redirect:"微信提示已绑定，请检查原有连接"};
         return failed(labels[result.status]??"微信绑定未完成");
@@ -1374,8 +1401,11 @@ async function openWeixinBinding() {
     const result=await collabApi("im/weixin/bind",{});
     id=result.id;
     if(!active()) return cancel();
-    $("im-qr").innerHTML='<img alt="微信 ClawBot 绑定二维码"'+attr("src",result.image)+'>';
-    status.textContent="用本人微信扫一扫，在手机上确认连接 ClawBot";
+    if(ui) paint({image:result.image,status:"用本人微信扫一扫，在手机上确认连接 ClawBot"});
+    else {
+      $("im-qr").innerHTML='<img alt="微信 ClawBot 绑定二维码"'+attr("src",result.image)+'>';
+      status.textContent="用本人微信扫一扫，在手机上确认连接 ClawBot";
+    }
     void poll();
   } catch(error) {failed(error.message);}
 }
@@ -1392,7 +1422,9 @@ const imChildBack=()=>activeSettingsSubview()?'<div class="modal-foot">'+imChild
 const imConnectionsFooter=label=>'<div class="modal-foot"><button type="button" class="secondary" id="im-connections-back">'+label+'</button></div>';
 async function openImConnections(back=null) {
   imConnectionsBack=back;
-  settingsSubpage("消息接入",'<p id="im-connections-loading" class="settings-note" role="status">正在读取接入状态…</p>');
+  const ui=imSettingsRenderer();
+  if(ui) showImSettings(ui,"消息接入",{state:"loading"});
+  else settingsSubpage("消息接入",'<p id="im-connections-loading" class="settings-note" role="status">正在读取接入状态…</p>');
   const loading=$("im-connections-loading");
   await refreshImInbox(true);
   if(dialog.open&&loading?.isConnected) imConnections();
@@ -1400,6 +1432,17 @@ async function openImConnections(back=null) {
 function imConnections() {
   const labels={connected:"已连接",connecting:"正在连接",disconnected:"已断开，正在重试",unconfigured:"未配置",
     "runtime-unavailable":"当前 Node.js 版本不支持长连接"};
+  const ui=imSettingsRenderer();
+  if(ui) {
+    const wechat=imInbox.weixin?.state;
+    showImSettings(ui,"消息接入",!imInbox.counts
+      ?{state:"offline",login:imInbox.error==="login",back:Boolean(imConnectionsBack)}
+      :{state:"status",back:Boolean(imConnectionsBack),wechat:weixinStatusText(),
+        wechatAction:wechat==="expired"?"retry":wechat==="unbound"?"connect":imInbox.weixin?"manage":"",
+        dingtalk:labels[imInbox.status]??"连接状态未知",device:imInbox.canImport,
+        autoCreate:imInbox.autoCreate,autoAi:imInbox.autoAi,aiConfigured:Boolean(imInbox.aiConfigured)});
+    return;
+  }
   if(!imInbox.counts) {
     settingsSubpage("消息接入",'<div class="im-connections"><p class="settings-note">暂时无法读取接入状态。'+(imInbox.error==="login"?"请先验证所有者身份。":"请确认工作台服务已运行。")+'</p>'+
       (imInbox.error==="login"?listButton("连接工作台","im-connect",""):"")+'</div>'+
@@ -1427,7 +1470,12 @@ async function openDingIntakeSettings() {
   const inline=activeSettingsSubview(), currentPage=inline?.firstElementChild;
   const current=await collabApi("im/settings");
   if(inline&&(activeSettingsSubview()!==inline||!currentPage?.isConnected)) return;
-  settingsSubpage("钉钉接入设置",'<form class="collab-form" id="im-ding-form"><p class="tool-empty">在钉钉开放平台发布企业内部机器人，消息接收模式选择 Stream，应用可用范围选你自己。</p>'+
+  const ui=imSettingsRenderer();
+  if(ui) showImSettings(ui,"钉钉接入设置",{
+    state:"ding",back:Boolean(inline),clientId:current.clientId,hasSecret:Boolean(current.hasSecret),
+    corpId:current.corpId,userId:current.userId
+  });
+  else settingsSubpage("钉钉接入设置",'<form class="collab-form" id="im-ding-form"><p class="tool-empty">在钉钉开放平台发布企业内部机器人，消息接收模式选择 Stream，应用可用范围选你自己。</p>'+
     '<div class="fields">'+field("Client ID",'<input name="clientId" maxlength="200" required'+attr("value",current.clientId)+'>')+
     field("Client Secret",'<input name="clientSecret" type="password" autocomplete="new-password" maxlength="1024"'+
       (current.hasSecret?' placeholder="已保存，留空沿用"':' required')+'>')+
@@ -1551,7 +1599,16 @@ document.addEventListener("click",event=>{
   }
   if(button.id==="im-refresh") return void refreshImInbox(true);
   if(button.id==="im-connect") {
-    (button.closest(".im-connections")?settingsSubpage:modal)("连接工作台",'<form id="im-login" class="collab-form"'+attr("data-im-settings",button.closest(".im-connections")?"true":null)+'>'+
+    const ui=imSettingsRenderer(),inline=Boolean(button.closest(".im-connections"));
+    if(ui) {
+      if(inline) showImSettings(ui,"连接工作台",{state:"owner-login",inline});
+      else {
+        modal("连接工作台","");
+        const target=$("dialog-body").querySelector(".modal");
+        ui.mountImConnectionsSettings(target,{state:"owner-login",inline});
+        settingsSubviewMount={ui,target};
+      }
+    } else (inline?settingsSubpage:modal)("连接工作台",'<form id="im-login" class="collab-form"'+attr("data-im-settings",inline?"true":null)+'>'+
       field("所有者口令",'<input type="password" name="key" required autocomplete="current-password">',true)+
       '<div class="modal-foot"><button class="primary">连接工作台</button></div></form>');
   }
@@ -1570,7 +1627,9 @@ document.addEventListener("click",event=>{
   });
   if(["im-weixin-start","im-weixin-retry","im-weixin-welcome"].includes(button.id)) return void openWeixinBinding();
   if(button.id==="im-weixin-manage") {
-    settingsSubpage("微信机器人",'<div class="im-weixin"><p>'+weixinStatus()+'</p>'+
+    const ui=imSettingsRenderer();
+    if(ui) showImSettings(ui,"微信机器人",{state:"wechat",back:Boolean(activeSettingsSubview()),wechat:weixinStatusText()});
+    else settingsSubpage("微信机器人",'<div class="im-weixin"><p>'+weixinStatus()+'</p>'+
       '<p>在微信里给 ClawBot 发文字，例如「明天提交川航方案」。开启自动建任务后，行动明确的消息会生成任务，其余留在待确认。</p>'+
       '<div class="modal-foot">'+imChildBackButton()+listButton("断开微信连接","im-weixin-stop","")+'</div></div>');
   }
