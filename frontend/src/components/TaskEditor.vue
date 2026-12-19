@@ -11,6 +11,7 @@ import UiTime from './UiTime.vue'
 const props = defineProps<{ task?: Task; projectId?: string; listId?: string; initial?: Partial<TaskInput>; heading?: string }>()
 const emit = defineEmits<{ save: [TaskInput]; cancel: [] }>()
 const store = useWorkspace()
+const readOnly=computed(()=>props.task?.status==='done'||props.task?.status==='closed')
 const titleInput = ref<HTMLInputElement>()
 const auto = '__auto__'
 const priorities = [{value:'none',label:'无优先级'},{value:'low',label:'低'},{value:'medium',label:'中'},{value:'high',label:'高'}]
@@ -18,6 +19,7 @@ const initialPriority = props.task?.priority || props.initial?.priority || 'none
 const priorityOptions = priorities.some(item=>item.value===initialPriority) ? priorities : [...priorities, {value:initialPriority,label:'原优先级（'+initialPriority+'）'}]
 const values = ref({
   priority: initialPriority,
+  milestone: props.task?.milestone??props.initial?.milestone??false,
   title: props.task?.title ?? props.initial?.title ?? '',
   notes: props.task?.notes ?? props.initial?.notes ?? '',
   projectId: props.task ? props.task.projectId ?? '' : props.projectId ?? auto,
@@ -39,10 +41,11 @@ function entries(rows: CatalogEntry[] = [], current: string) {
 const projects = computed(() => entries(store.data?.projects, values.value.projectId))
 const lists = computed(() => entries(store.data?.lists, values.value.listId))
 function submit() {
+  if(readOnly.value) return
   const form = values.value
   emit('save', {
     title: form.title.trim(), notes: form.notes,
-    priority: form.priority,
+    priority: form.priority,milestone:form.milestone,
     ...(form.projectId === auto ? {} : { projectId: form.projectId || null }),
     ...(form.listId === auto ? {} : { listId: form.listId || null }),
     ...(props.task ? { status: form.status } : {}),
@@ -57,7 +60,8 @@ onMounted(() => titleInput.value?.focus())
 
 <template>
   <form class="editor-panel" @submit.prevent="submit">
-    <div class="section-heading"><h2>{{ task ? '编辑 #' + task.number : heading || '新建任务' }}</h2><UiButton :disabled="store.busy" @click="emit('cancel')">取消</UiButton></div>
+    <div class="section-heading"><h2>{{ task ? (readOnly?'任务详情 #':'编辑 #') + task.number : heading || '新建任务' }}</h2><UiButton :disabled="store.busy" @click="emit('cancel')">{{ readOnly?'关闭详情':'取消' }}</UiButton></div>
+    <fieldset class="task-editor-fields" :disabled="readOnly">
     <UiField label="任务名称"><input ref="titleInput" v-model="values.title" :disabled="store.busy" required maxlength="240"></UiField>
     <UiField label="描述"><textarea v-model="values.notes" :disabled="store.busy" rows="3" maxlength="40000"></textarea></UiField>
     <div class="form-grid">
@@ -68,8 +72,13 @@ onMounted(() => titleInput.value?.focus())
       <UiTime label="开始时间" v-model="values.startTime" :disabled="store.busy || !values.startDate" />
       <UiDate label="截止日期" v-model="values.dueDate" :disabled="store.busy" />
       <UiTime label="截止时间" v-model="values.dueTime" :disabled="store.busy || !values.dueDate" />
-      <UiSelect v-if="task" label="任务状态" v-model="values.status" :disabled="store.busy" :options="[{value:'todo',label:'待处理'},{value:'doing',label:'进行中'},{value:'waiting',label:'等反馈'}]" />
+      <p v-if="readOnly" class="muted">状态：{{ task?.status==='done'?'已完成':'已关闭' }}</p>
+      <UiSelect v-else-if="task" label="任务状态" v-model="values.status" :disabled="store.busy" :options="[{value:'todo',label:'待处理'},{value:'doing',label:'进行中'},{value:'waiting',label:'等反馈'}]" />
     </div>
-    <footer class="form-footer"><UiButton variant="primary" type="submit" :disabled="store.busy || !values.title.trim()">{{ task ? '保存任务' : '创建任务' }}</UiButton></footer>
+    <label class="task-milestone-field"><input v-model="values.milestone" type="checkbox" :disabled="store.busy">标记为交付节点</label>
+    </fieldset>
+    <footer v-if="!readOnly" class="form-footer"><UiButton variant="primary" type="submit" :disabled="store.busy || !values.title.trim()">{{ task ? '保存任务' : '创建任务' }}</UiButton></footer>
   </form>
 </template>
+
+<style scoped>.task-editor-fields{border:0;padding:0;margin:0;min-width:0;display:grid;gap:10px}.task-milestone-field{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}.task-milestone-field input{width:16px;height:16px;margin:0;accent-color:var(--accent)}</style>

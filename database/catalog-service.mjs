@@ -14,7 +14,12 @@ function aliases(value=[]) {
   return [...new Set(value.map(alias=>string(alias,'别名',180)))];
 }
 const project=row=>row?{id:row.id,name:row.name,status:row.status,aliases:JSON.parse(row.aliases_json),archivedAt:row.deleted_at,deletedAt:row.deleted_at}:null;
-const list=row=>row?{id:row.id,name:row.name,position:row.position,archivedAt:row.archived_at,deletedAt:row.deleted_at}:null;
+const list=row=>{
+  if(!row) return null;
+  const color=JSON.parse(row.legacy_json??'{}')?.color;
+  return {id:row.id,name:row.name,position:row.position,archivedAt:row.archived_at,deletedAt:row.deleted_at,
+    ...(/^#[a-f0-9]{6}$/i.test(color??'')?{color}:{})};
+};
 
 export function createCatalogService(db,{clock=Date.now,id=randomUUID}={}) {
   const rowFor=(table,key)=>db.prepare('SELECT * FROM '+table+' WHERE id=?').get(string(key,'编号'));

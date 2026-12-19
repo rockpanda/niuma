@@ -1,15 +1,14 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api } from '../api/client'
 import type { ReportItem, ReportKind, Review } from '../api/types'
 import { today, useWorkspace } from '../stores/workspace'
 import UiButton from '../components/UiButton.vue'
-import UiField from '../components/UiField.vue'
-import UiSelect from '../components/UiSelect.vue'
 import UiDate from '../components/UiDate.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import EmptyState from '../components/EmptyState.vue'
+import PaginationBar from '../components/PaginationBar.vue'
 
 const store = useWorkspace()
 const route = useRoute()
@@ -17,7 +16,10 @@ const router = useRouter()
 const draft = ref('')
 const revision = ref(0)
 const dirty = ref(false)
-const selectedKind = ref<ReportKind>(store.kind)
+const pane = ref<'write' | 'materials'>('write')
+const groupKey = ref('')
+const groupPage = ref(1)
+const groupSize = 8
 const selectedDay = ref(store.day)
 const materials = computed(() => store.data?.report.materials)
 const groups = computed(() => {
@@ -30,6 +32,14 @@ const groups = computed(() => {
   }
   return [...result].map(([key, group]) => ({ key, ...group }))
 })
+const activeGroup = computed(() => groups.value.find(group => group.key === groupKey.value) ?? groups.value[0])
+const pageCount = computed(() => Math.max(1, Math.ceil((activeGroup.value?.items.length ?? 0) / groupSize)))
+const pageItems = computed(() => activeGroup.value?.items.slice((groupPage.value - 1) * groupSize, groupPage.value * groupSize) ?? [])
+const doneCount = computed(() => materials.value?.items.filter(item => item.status === 'done').length ?? 0)
+const isCurrent = computed(() => store.kind === 'daily' ? store.day === today()
+  : (materials.value?.periodStart ?? store.day) <= today() && today() <= (materials.value?.periodEnd ?? store.day))
+watch(() => activeGroup.value?.key, () => { groupPage.value = 1 })
+watch(pageCount, value => { groupPage.value = Math.min(groupPage.value, value) })
 const reviews = computed(() => store.data?.reviews ?? [])
 const periodText = computed(() => materials.value
   ? [materials.value.periodStart, materials.value.periodEnd].filter((day,index,days) => index === 0 || day !== days[0]).map(day => day.replaceAll('-', '/')).join(' 至 ')
@@ -46,20 +56,19 @@ function change() {
 }
 async function selectPeriod(kind: ReportKind, day: string) {
   if (!day || dirty.value || store.busy) {
-    selectedKind.value = store.kind
     selectedDay.value = store.day
     return
   }
   if (await store.setPeriod(kind, day)) {
-    selectedKind.value = store.kind
     selectedDay.value = store.day
+    groupPage.value = 1
     await router.replace({ query: { kind, day } })
   } else {
-    selectedKind.value = store.kind
     selectedDay.value = store.day
   }
 }
 function clearDirty() { dirty.value = false; store.editing = false }
+onBeforeUnmount(() => { if (dirty.value) clearDirty() })
 async function save() {
   await store.write(() => api.saveReport(store.kind, store.day, draft.value, revision.value), '报告草稿已保存。', clearDirty)
 }
@@ -75,7 +84,11 @@ async function discard() {
 function reviewText(review: Review) {
   if (typeof review.body === 'string') return review.body
   if (review.body && typeof review.body === 'object') {
-    return Object.entries(review.body).map(([key,value]) => key + '：' + (typeof value === 'string' ? value : JSON.stringify(value))).join('\n')
+    const raw = review.body as Record<string, unknown>
+    return [['summary', 'wins', '成果与收获'], ['risks', 'issues', '卡点与改进'], ['nextSteps', 'next', '下一步']]
+      .map(([key, legacy, label]) => [label, raw[key] ?? raw[legacy]])
+      .filter(([, value]) => typeof value === 'string' && value.trim())
+      .map(([label, value]) => label + '：' + value).join('\n') || '复盘记录'
   }
   return '复盘记录'
 }
@@ -88,37 +101,84 @@ watch(() => route.query, () => {
 </script>
 
 <template>
-  <section class="page">
-    <div class="page-heading"><div><h1>日报 / 周报</h1><p class="muted">检查工作素材，整理报告草稿</p></div><UiButton :disabled="dirty || store.busy" @click="selectPeriod(store.kind,today())">当前周期</UiButton></div>
-    <div class="content-panel report-controls">
-      <UiSelect label="报告类型" v-model="selectedKind" :disabled="dirty || store.busy" :options="[{value:'daily',label:'日报'},{value:'weekly',label:'周报'}]" @update:model-value="selectPeriod(selectedKind, selectedDay)" />
-      <UiDate label="报告日期" v-model="selectedDay" :clearable="false" :disabled="dirty || store.busy" @update:model-value="selectPeriod(selectedKind, selectedDay)" />
-      <div class="period-readout"><span>统计周期</span><strong>{{ periodText }}</strong></div>
+  <section class="page legacy-reports">
+    <div class="page-heading"><h1>日报 / 周报</h1></div>
+    <div class="period-bar">
+      <div class="legacy-segment" role="group" aria-label="报告类型">
+        <UiButton :aria-pressed="store.kind === 'daily'" :disabled="dirty || store.busy" @click="selectPeriod('daily', store.day)">日报</UiButton>
+        <UiButton :aria-pressed="store.kind === 'weekly'" :disabled="dirty || store.busy" @click="selectPeriod('weekly', store.day)">周报</UiButton>
+      </div>
+      <UiDate label="报告日期" v-model="selectedDay" :clearable="false" :disabled="dirty || store.busy" @update:model-value="selectPeriod(store.kind, selectedDay)" />
+      <UiButton v-if="!isCurrent" :disabled="dirty || store.busy" @click="selectPeriod(store.kind,today())">回到{{ store.kind === 'weekly' ? '本周' : '今天' }}</UiButton>
+      <strong v-if="store.kind === 'weekly' && periodText" aria-label="统计周期">{{ periodText }}</strong>
     </div>
-    <div class="report-layout">
-      <section class="content-panel">
-        <div class="section-heading"><h2>工作素材 <small>{{ materials?.items.length ?? 0 }} 项</small></h2></div>
-        <EmptyState v-if="!groups.length" title="本期暂无工作素材" detail="任务进展会自动汇总在这里。" />
-        <section v-for="group in groups" :key="group.key" class="report-group">
-          <h3>{{ group.name }} <small>{{ group.items.length }}</small></h3>
-          <article v-for="item in group.items" :key="item.itemKey" class="report-item">
-            <div class="task-title"><strong>{{ item.title }}</strong><StatusBadge :status="item.status" /></div>
+    <div class="report-toolbar">
+      <nav class="legacy-segment" aria-label="报告视图">
+        <UiButton :aria-pressed="pane === 'write'" aria-controls="report-write" @click="pane = 'write'">正文</UiButton>
+        <UiButton :aria-pressed="pane === 'materials'" aria-controls="report-materials" @click="pane = 'materials'">工作素材</UiButton>
+      </nav>
+      <div v-if="pane === 'write'" class="legacy-actions" aria-label="报告操作">
+        <UiButton v-if="dirty" :disabled="store.busy" @click="discard">放弃编辑</UiButton>
+        <UiButton :disabled="!draft.trim() || store.busy" @click="copyDraft">复制正文</UiButton>
+        <UiButton variant="primary" type="submit" form="report-write" :disabled="store.busy || !dirty">保存草稿</UiButton>
+      </div>
+    </div>
+    <form v-show="pane === 'write'" id="report-write" class="content-panel legacy-writing" @submit.prevent="save">
+      <textarea v-model="draft" aria-label="报告正文" rows="14" :disabled="store.busy" maxlength="300000" placeholder="整理本期工作内容…" @input="change"></textarea>
+      <footer class="muted" role="status">{{ dirty ? '未保存' : revision ? '已保存' : '新草稿' }}</footer>
+    </form>
+    <section v-show="pane === 'materials'" id="report-materials" class="content-panel">
+      <div class="section-heading">
+        <div><h2>分类汇总</h2><p class="muted">{{ materials?.items.length ?? 0 }} 项纳入报告<template v-if="materials?.items.length"> · {{ doneCount }} 已完成 · {{ materials.items.length - doneCount }} 未完成</template></p></div>
+      </div>
+      <EmptyState v-if="!activeGroup" title="本期暂无可汇总的工作记录" />
+      <div v-else class="materials-layout" :class="{ 'has-index': groups.length > 1 }">
+        <div v-if="groups.length > 1" class="materials-index" role="group" aria-label="报告分类">
+          <UiButton v-for="group in groups" :key="group.key" :aria-pressed="group.key === activeGroup.key" @click="groupKey = group.key">
+            <span>{{ group.name }}</span><small>{{ group.items.length }}</small>
+          </UiButton>
+        </div>
+        <section class="materials-list">
+          <h3>{{ activeGroup.name }} <small>{{ activeGroup.items.length }} 项</small></h3>
+          <article v-for="item in pageItems" :key="item.itemKey" class="report-item">
+            <div class="task-title">
+              <RouterLink class="text-link" :to="{ name: 'tasks', query: { q: '#' + item.number } }">{{ item.title }}</RouterLink>
+              <StatusBadge :status="item.status" />
+            </div>
             <p class="muted">{{ item.occurredOn }} <span v-if="item.listName">{{ item.listName }}</span></p>
             <p v-for="activity in item.activities.filter(a => a.detail)" :key="activity.id" class="evidence">{{ activity.detail }}</p>
-            <RouterLink class="text-link" :to="{ name: 'tasks', query: { q: '#' + item.number } }">查看 #{{ item.number }}</RouterLink>
           </article>
+          <PaginationBar :page="groupPage" :pages="pageCount" :total="activeGroup.items.length" @change="groupPage = $event" />
         </section>
+      </div>
+      <section class="report-reviews">
+        <div class="section-heading"><h3>本期复盘 <small>{{ reviews.length }} 项</small></h3></div>
+        <p v-if="!reviews.length" class="muted">本期暂无复盘</p>
+        <article v-for="review in reviews" :key="review.id" class="review-row"><strong>{{ review.projectName || '每日复盘' }}</strong><span class="muted">{{ review.occurredOn }}</span><p>{{ reviewText(review) }}</p></article>
       </section>
-      <form class="content-panel report-draft" @submit.prevent="save">
-        <div class="section-heading"><h2>报告草稿</h2><span v-if="dirty" class="scope-label">未保存</span><span v-else class="muted">{{ revision ? '已保存' : '新草稿' }}</span></div>
-        <UiField label="报告正文"><textarea v-model="draft" rows="12" :disabled="store.busy" maxlength="300000" placeholder="整理本期工作内容…" @input="change"></textarea></UiField>
-        <footer class="form-footer"><UiButton :disabled="!draft.trim()||store.busy" @click="copyDraft">复制正文</UiButton><UiButton v-if="dirty" :disabled="store.busy" @click="discard">放弃编辑</UiButton><UiButton variant="primary" type="submit" :disabled="store.busy || !dirty">保存草稿</UiButton></footer>
-      </form>
-    </div>
-    <section class="content-panel">
-      <div class="section-heading"><h2>本期复盘 <small>{{ reviews.length }} 项</small></h2></div>
-      <EmptyState v-if="!reviews.length" title="本期暂无复盘" />
-      <article v-for="review in reviews" :key="review.id" class="review-row"><strong>{{ review.projectName || '每日复盘' }}</strong><span class="muted">{{ review.occurredOn }}</span><p>{{ reviewText(review) }}</p></article>
     </section>
   </section>
 </template>
+
+<style scoped>
+.period-bar, .report-toolbar, .legacy-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.period-bar { padding-bottom:12px; border-bottom:1px solid var(--line); }
+.period-bar :deep(.ui-field) { display:block; margin:0; }
+.period-bar :deep(.ui-field > span:first-child) { position:absolute; clip-path:inset(50%); }
+.report-toolbar { justify-content:space-between; }
+.legacy-segment { display:inline-flex; gap:2px; padding:3px; border-radius:9px; background:var(--surface-raised); }
+.legacy-segment :deep(button) { border-color:transparent; background:transparent; }
+.legacy-segment :deep(button[aria-pressed="true"]), .materials-index :deep(button[aria-pressed="true"]) { color:var(--accent); background:var(--surface); border-color:var(--line); }
+.legacy-writing textarea { width:100%; min-height:300px; display:block; resize:vertical; }
+.legacy-writing footer { padding-top:10px; }
+.materials-layout { display:grid; min-width:0; gap:14px; }
+.materials-layout.has-index { grid-template-columns:minmax(140px, 190px) minmax(0,1fr); }
+.materials-index { display:grid; align-content:start; gap:4px; }
+.materials-index button { justify-content:space-between; min-width:0; overflow-wrap:anywhere; text-align:left; }
+.materials-list { min-width:0; }
+.report-reviews { border-top:1px solid var(--line); margin-top:16px; padding-top:12px; }
+@media(max-width:640px) {
+  .materials-layout.has-index { grid-template-columns:minmax(0,1fr); }
+  .materials-index { display:flex; flex-wrap:wrap; }
+}
+</style>

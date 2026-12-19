@@ -16,6 +16,7 @@ const project=computed(()=>value('project'))
 const list=computed(()=>value('list'))
 const mobile=ref<Stage>('todo')
 const dragged=ref<string|null>(null)
+const hovered=ref<Stage|null>(null)
 const pageSize=12
 const limits=reactive({todo:pageSize,doing:pageSize,waiting:pageSize,done:pageSize})
 const newTitles=reactive({todo:'',doing:'',waiting:''})
@@ -32,8 +33,8 @@ function setFilter(key:string,next:string){
   void router.replace({query:{...route.query,[key]:next==='*'?undefined:next}})
 }
 function taskInput(task:Task):TaskInput{
-  const {title,notes,projectId,listId,startDate,startTime,dueDate,dueTime}=task
-  return {title,notes,projectId,listId,startDate,startTime,dueDate,dueTime}
+  const {title,notes,projectId,listId,startDate,startTime,dueDate,dueTime,priority}=task
+  return {title,notes,projectId,listId,startDate,startTime,dueDate,dueTime,priority}
 }
 async function move(task:Task,next:TaskStatus) {
   if(store.busy||store.editing||task.status===next) return
@@ -60,36 +61,41 @@ function startDrag(event:DragEvent,task:Task){
 function drop(stage:Stage) {
   const task=rows.value.find(item=>item.id===dragged.value)
   dragged.value=null
+  hovered.value=null
   if(task)void move(task,stage)
+}
+function focusQuick() {
+  if(mobile.value==='done')mobile.value='todo'
+  requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('.board-grid [data-board-stage="'+mobile.value+'"] input')?.focus())
 }
 const nameFor=(kind:'projects'|'lists',id:string|null)=>store.data?.[kind].find(item=>item.id===id)?.name
 </script>
 <template>
   <section class="page board-page">
-    <div class="page-heading"><div><h1>项目看板</h1><p class="muted">按项目、清单和任务状态查看 · {{ rows.length }} 项</p></div>
+    <div class="page-heading"><div><h1>项目看板</h1><p v-if="project!=='*'" class="muted">{{ nameFor('projects',project)||'未分配项目' }}</p></div><UiButton variant="primary" @click="focusQuick">＋ 新建任务</UiButton></div>
       <div class="board-tools">
         <UiSelect label="筛选项目" :model-value="project" :options="[{value:'*',label:'全部项目'},{value:'',label:'未分配项目'},...projects.map(item=>({value:item.id,label:item.name}))]" @update:model-value="setFilter('project',$event)" />
         <UiSelect label="筛选清单" :model-value="list" :options="[{value:'*',label:'全部清单'},{value:'',label:'收集箱'},...lists.map(item=>({value:item.id,label:item.name}))]" @update:model-value="setFilter('list',$event)" />
-        <RouterLink class="ui-button" to="/projects">项目总览</RouterLink>
+        <RouterLink class="ui-button" to="/projects?create=1">新建项目</RouterLink>
+        <RouterLink v-if="project!=='*' && project" class="ui-button" :to="{path:'/projects',query:{project}}">项目概要</RouterLink>
       </div>
-    </div>
     <div class="board-tabs" role="group" aria-label="选择看板列">
       <UiButton v-for="lane in lanes" :key="lane.stage" :aria-pressed="mobile===lane.stage" @click="mobile=lane.stage">{{ statusLabels[lane.stage] }} {{ lane.items.length }}</UiButton>
     </div>
     <div class="board-grid">
-      <section v-for="lane in lanes" :key="lane.stage" class="content-panel board-lane" :class="{'mobile-current':mobile===lane.stage}" :data-board-stage="lane.stage"
-        @dragover.prevent @drop.prevent="drop(lane.stage)">
-        <header><h2>{{ statusLabels[lane.stage] }}</h2><span>{{ lane.items.length }}</span></header>
+      <section v-for="lane in lanes" :key="lane.stage" class="content-panel board-lane" :class="{'mobile-current':mobile===lane.stage,'drop-active':hovered===lane.stage}" :data-board-stage="lane.stage"
+        @dragover.prevent="hovered=dragged?lane.stage:null" @drop.prevent="drop(lane.stage)">
+        <header><h2><span aria-hidden="true">{{ {todo:'▱',doing:'◷',waiting:'▤',done:'✓'}[lane.stage] }}</span> {{ statusLabels[lane.stage] }}</h2><span>{{ lane.items.length }}</span></header>
         <form v-if="lane.stage!=='done'" class="board-quick" @submit.prevent="create(lane.stage)">
           <input v-model="newTitles[lane.stage]" required maxlength="120" :aria-label="'在'+statusLabels[lane.stage]+'新建任务'" placeholder="快速新建任务" :disabled="store.busy || store.editing">
           <UiButton type="submit" :aria-label="'添加'+statusLabels[lane.stage]+'任务'" :disabled="store.busy || store.editing || !newTitles[lane.stage].trim()">＋</UiButton>
         </form>
         <p v-if="!lane.items.length" class="muted">暂无任务</p>
-        <article v-for="task in lane.items.slice(0,limits[lane.stage])" :key="task.id" class="board-card" draggable="true" @dragstart="startDrag($event,task)" @dragend="dragged=null">
-          <RouterLink class="board-title" :to="{name:'tasks',query:{q:'#'+task.number}}">{{ task.title }}</RouterLink>
-          <div class="task-meta"><span>#{{ task.number }}</span><span v-if="nameFor('projects',task.projectId)">{{ nameFor('projects',task.projectId) }}</span><span v-if="nameFor('lists',task.listId)">{{ nameFor('lists',task.listId) }}</span></div>
-          <div class="board-footer"><span v-if="task.dueDate">截止 {{ task.dueDate }}</span><span v-else-if="task.startDate">开始 {{ task.startDate }}</span><span v-else>未排期</span>
-            <UiSelect :label="task.title+'的状态'" :model-value="lane.stage" :options="task.status==='done'?options.filter(x=>x.value==='todo'||x.value==='done'):options" :disabled="store.busy || store.editing" @update:model-value="move(task,$event)" /></div>
+        <article v-for="task in lane.items.slice(0,limits[lane.stage])" :key="task.id" class="board-card" draggable="true" @dragstart="startDrag($event,task)" @dragend="dragged=null;hovered=null">
+          <div class="board-card-head"><RouterLink class="board-title" :to="{name:'tasks',query:{q:'#'+task.number}}"><span v-if="task.title.startsWith('【跟进引导】')" class="board-follow">跟进</span>{{ task.title.replace(/^【跟进引导】\s*/, '') || task.title }}</RouterLink>
+          <UiSelect class="board-stage" :label="task.title+'的状态'" :model-value="lane.stage" :options="task.status==='done'?options.filter(x=>x.value==='todo'||x.value==='done'):options" :disabled="store.busy || store.editing" @update:model-value="move(task,$event)" /></div>
+          <div class="board-footer"><div class="board-meta"><span v-if="project==='*' && nameFor('projects',task.projectId)">{{ nameFor('projects',task.projectId) }}</span><span v-if="list==='*'">{{ nameFor('lists',task.listId)||'收集箱' }}</span></div>
+          <time v-if="task.dueDate || task.startDate" :datetime="task.dueDate||task.startDate||undefined" :title="task.dueDate?'截止':'开始'">{{ (task.dueDate||task.startDate||'').slice(5) }}</time></div>
         </article>
         <div v-if="lane.items.length>pageSize" class="board-more">
           <UiButton v-if="lane.items.length>limits[lane.stage]" @click="limits[lane.stage]+=pageSize">再显示 {{ Math.min(pageSize,lane.items.length-limits[lane.stage]) }} 项</UiButton>
@@ -100,6 +106,6 @@ const nameFor=(kind:'projects'|'lists',id:string|null)=>store.data?.[kind].find(
   </section>
 </template>
 <style scoped>
-.board-more{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}.board-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;align-items:start}.board-tools,.board-tabs,.board-quick,.board-footer,.board-lane header{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.board-tabs{display:none}.board-lane{min-width:0}.board-lane header{justify-content:space-between;border-bottom:3px solid #cc535d;padding-bottom:9px;margin-bottom:12px}.board-lane[data-board-stage=doing] header{border-color:#dc853b}.board-lane[data-board-stage=waiting] header{border-color:#4f7acc}.board-lane[data-board-stage=done] header{border-color:#4c9578}.board-lane h2{font-size:1rem;margin:0}.board-quick input{min-width:0;flex:1}.board-card{margin:10px 0 0;padding:12px;border:1px solid #c8d3cc78;border-radius:12px;overflow-wrap:anywhere}.board-title{display:block;font-weight:700;text-decoration:none;color:inherit;margin-bottom:7px}.board-title:hover{text-decoration:underline}.board-footer{justify-content:space-between;font-size:.8rem;margin-top:8px}
-@media(max-width:1050px){.board-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:650px){.board-tabs{display:flex;margin-bottom:12px}.board-tabs [aria-pressed=true]{box-shadow:inset 0 -2px #4c9578}.board-grid{display:block}.board-lane:not(.mobile-current){display:none}}
+.board-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:11px;align-items:start}.board-tools,.board-tabs,.board-quick,.board-footer,.board-lane header{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.board-tools{margin:0 0 12px}.board-tabs{display:none}.board-lane{min-width:0;min-height:145px;padding:9px;--stage:#ffa5a9}.board-lane[data-board-stage=doing]{--stage:#ffcd91}.board-lane[data-board-stage=waiting]{--stage:#a8c4ff}.board-lane[data-board-stage=done]{--stage:#a0dec6}.board-lane.drop-active{border-color:var(--accent);background:#27233b}.board-lane header{justify-content:space-between;padding:7px 8px;margin-bottom:7px;border-radius:7px;color:var(--stage);background:color-mix(in srgb,var(--stage) 10%,transparent)}.board-lane header>span{min-width:22px;text-align:center;border-radius:999px;background:color-mix(in srgb,var(--stage) 13%,transparent);font-size:11px}.board-lane h2{font-size:13px;margin:0}.board-quick input{min-width:0;flex:1;padding:5px 7px;font-size:12px}.board-quick :deep(.ui-button){min-height:28px;padding:2px 8px}.board-card{display:grid;gap:7px;margin:7px 0 0;padding:9px 10px 8px;border:1px solid #33313e;background:#201f29;border-radius:8px;overflow-wrap:anywhere;cursor:grab}.board-card:hover{border-color:#4e465e;background:#24212e}.board-card-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:start}.board-title{font-weight:620;font-size:13px;color:inherit;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}.board-title:hover{text-decoration:underline}.board-follow{margin-right:4px;padding:0 4px;border-radius:3px;background:#323047;color:#c4b9e7;font-size:9px}.board-meta{min-width:0;display:flex;gap:7px}.board-meta>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.board-footer{flex-wrap:nowrap;justify-content:space-between;color:var(--muted);font-size:10px}.board-footer time{flex:none;margin-left:auto}.board-stage{color:var(--stage)}.board-stage :deep(button){padding:2px 4px;min-height:24px;font-size:10px}
+@media(max-width:1050px){.board-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:650px){.board-tabs{display:flex;margin-bottom:12px}.board-tabs [aria-pressed=true]{box-shadow:inset 0 -2px var(--accent)}.board-grid{display:block}.board-lane:not(.mobile-current){display:none}}
 </style>

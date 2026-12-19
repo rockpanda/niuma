@@ -41,7 +41,8 @@ const asObject=row=>row?{...row}:null;
 function asTask(row) {
   if (!row) return null;
   const {checklistSource, ...task} = row;
-  return {...task, steps:taskChecklist(checklistMetadata(checklistSource))};
+  const metadata=checklistMetadata(checklistSource);
+  return {...task, milestone:metadata.milestone===true,steps:taskChecklist(metadata)};
 }
 
 export function createTaskService(db,{clock=Date.now,id=randomUUID}={}) {
@@ -122,6 +123,7 @@ export function createTaskService(db,{clock=Date.now,id=randomUUID}={}) {
   }
   function create(input) {
     object(input,'task');
+    if(input.milestone!==undefined&&typeof input.milestone!=='boolean') throw invalid('Invalid milestone flag');
     const src=scopes(input.source);
     return inTransaction(db,()=>{
       if(src) {
@@ -143,6 +145,7 @@ export function createTaskService(db,{clock=Date.now,id=randomUUID}={}) {
       if(!Number.isSafeInteger(high)||high>=Number.MAX_SAFE_INTEGER) throw conflict('No available task number');
       reserve.run(task.id,high+1);
       insert.run(...insertColumns.map((_,i)=>i===0?task.id:task[Object.keys(fields)[i-1]]));
+      if(input.milestone===true) saveMetadata.run(JSON.stringify({milestone:true}),task.id);
       if(src) sourceWrite.run(...src,task.id);
       event(task.id,'created',task.status==='done'?{...input,occurredOn:task.completedDate}:input,now);
       return get(task.id);
@@ -167,13 +170,19 @@ export function createTaskService(db,{clock=Date.now,id=randomUUID}={}) {
   }
   function update(taskId,patch,options={}) {
     object(patch,'task patch');
-    if(Object.keys(patch).some(k=>!writable.includes(k))) throw invalid('Unsupported task field');
+    if(Object.keys(patch).some(k=>!writable.includes(k)&&k!=='milestone')) throw invalid('Unsupported task field');
+    if(patch.milestone!==undefined&&typeof patch.milestone!=='boolean') throw invalid('Invalid milestone flag');
     return mutate(taskId,options,task=>{
       if(task.deletedAt!==null||!open.has(task.status)) throw conflict('Task is not open');
       const next=taskFields(patch,task);
       if(!open.has(next.status)) throw invalid('Use a transition to complete or close');
       verifyRefs(next,task);
       const changed=writable.filter(k=>task[k]!==next[k]);
+      if(patch.milestone!==undefined&&patch.milestone!==task.milestone){
+        const metadata=checklistMetadata(readMetadata.get(task.id)?.legacy_json);
+        metadata.milestone=patch.milestone;
+        return {next,kind:'updated',detail:[...changed,'milestone'].join(','),metadata};
+      }
       return changed.length?{next,kind:'updated',detail:changed.join(',')}:{};
     });
   }

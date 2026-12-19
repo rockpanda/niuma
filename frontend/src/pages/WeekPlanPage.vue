@@ -41,7 +41,7 @@ function move(offset:number){select(shiftDay(first.value,7*offset))}
         <span>周{{ '一二三四五六日'[i] }}</span><time :datetime="row.day">{{ Number(row.day.slice(8)) }} 日</time><small>{{ row.tasks.length }} 项</small>
       </button>
     </div>
-    <section class="content-panel week-agenda">
+    <section class="week-agenda">
       <div class="section-heading"><div><h2>{{ selected }}{{ selected===localDay?' · 今天':'' }}</h2><p class="muted">{{ entries.length }} 项任务 · {{ entries.filter(t=>t.status==='done').length }} 项完成</p></div>
         <RouterLink class="ui-button ui-button--primary" :to="{name:'tasks',query:{create:'1',day:selected}}">＋ 新建任务</RouterLink></div>
       <EmptyState v-if="!entries.length" title="当天暂无任务" />
@@ -53,5 +53,5 @@ function move(offset:number){select(shiftDay(first.value,7*offset))}
   </section>
 </template>
 <style scoped>
-.week-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.week-days{display:grid;grid-template-columns:repeat(7,minmax(62px,1fr));gap:8px;overflow-x:auto}.week-days button{display:grid;gap:4px;justify-items:center;padding:10px 3px;border:1px solid #aebdb680;border-radius:10px;background:transparent;color:inherit;font:inherit;cursor:pointer}.week-days button[aria-pressed=true]{border-color:#4c9578;background:#d2eae873}.week-days time{font-weight:700}.week-days small{opacity:.8}.week-agenda{margin-top:12px}
+.week-controls{display:flex;align-items:center;gap:4px;flex-wrap:wrap}.week-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;padding:8px;background:#19191f;border:1px solid var(--line);border-radius:13px}.week-days button{display:grid;gap:3px;min-width:0;justify-items:center;padding:10px 3px;border:1px solid transparent;border-radius:9px;background:transparent;color:inherit;font:inherit}.week-days button:hover{background:#242230}.week-days button[aria-pressed=true]{border-color:#6c5a99;background:#302747}.week-days time{font-size:clamp(17px,2.4vw,26px);font-weight:650;font-variant-numeric:tabular-nums}.week-days small,.week-days button>span{color:var(--muted);font-size:12px;white-space:nowrap}.week-days button[aria-current=date] time,.week-days button[aria-pressed=true] small{color:#ccbcff}.week-agenda{margin-top:22px;border:1px solid var(--line);border-radius:13px;background:var(--surface);padding:0}.week-agenda-head{padding:18px 22px;margin:0;border-bottom:1px solid var(--line)}.week-agenda-head h2{font-size:19px}.week-today{padding:2px 7px;border-radius:5px;background:#302747;color:#d6c7ff;font-size:11px}.week-agenda .source-task-row{margin:0;padding:13px 22px;min-height:62px}.week-agenda :deep(.empty-state){min-height:166px}@media(max-width:600px){.week-days{gap:3px;padding:4px}.week-days button{padding:6px 1px}.week-days small{font-size:10px}}
 </style>

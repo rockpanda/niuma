@@ -35,7 +35,7 @@ export const api = {
   convertMessage: (message:MessageDetail,draft:TaskInput) => request('messages/convert',{id:message.id,expectedRevision:message.revision,draft}),
   archiveMessage: (message:MessageDetail,restore=false) => request('messages/archive',{id:message.id,expectedRevision:message.revision,restore}),
   reviews: (query:Record<string,string>) => request<Page<Review>>('reviews?'+new URLSearchParams(query)),
-  createReview: (input:{kind:'daily'|'project';projectId:string|null;occurredOn:string;body:{summary:string;risks:string;nextSteps:string}}) => request('reviews/save',input),
+  createReview: (input:{id?:string;kind:'daily'|'project';projectId:string|null;occurredOn:string;body:Record<string,unknown>}) => request<{review:Review}>('reviews/save',input),
   operations: (kind:'notifications'|'jobs',page:string) => request<OperationsPage>('operations?'+new URLSearchParams({kind,page})),
   login: (key: string) => request('session', { key }),
   workspace: (kind: ReportKind, day: string) =>

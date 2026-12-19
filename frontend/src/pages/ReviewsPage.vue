@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed,onBeforeUnmount,ref,watch } from 'vue'
-import { useRoute,useRouter } from 'vue-router'
+import { RouterLink,useRoute,useRouter } from 'vue-router'
 import { api } from '../api/client'
 import type { Page,Review } from '../api/types'
 import { useWorkspace } from '../stores/workspace'
@@ -12,69 +12,215 @@ import UiDate from '../components/UiDate.vue'
 import UiField from '../components/UiField.vue'
 import EmptyState from '../components/EmptyState.vue'
 import PaginationBar from '../components/PaginationBar.vue'
+
 const store=useWorkspace(),route=useRoute(),router=useRouter()
-const kind=ref(queryString(route.query.kind)),project=ref(queryString(route.query.projectId)),from=ref(queryString(route.query.from)),to=ref(queryString(route.query.to))
-const result=ref<Page<Review>|null>(null),error=ref(''),creating=ref(false)
-const reviewKind=ref<'daily'|'project'>('daily'),reviewProject=ref(''),reviewDate=ref(today()),summary=ref(''),risks=ref(''),nextSteps=ref('')
-const projectOptions=computed(()=>[{value:'',label:'全部项目'},...(store.data?.projects??[]).map(p=>({value:p.id,label:p.name}))])
-const reviewTypes=[{value:'',label:'全部复盘'},{value:'daily',label:'每日复盘'},{value:'project',label:'项目复盘'}]
-let seq=0
+const query=ref(''),kind=ref(''),sort=ref('recent')
+const project=ref(''),from=ref(''),to=ref('')
+const hasHistoryFilters=()=>['q','kind','sort','projectId','from','to','page'].some(key=>queryString(route.query[key]))
+const pane=ref<'write'|'history'>(hasHistoryFilters()?'history':'write')
+const result=ref<Page<Review>|null>(null),error=ref(''),editorError=ref(''),editorLoading=ref(false)
+const reviewKind=ref<'daily'|'project'>('daily'),reviewProject=ref(''),reviewDate=ref(today())
+const savedReview=ref<Review|null>(null),dirty=ref(false)
+const summary=ref(''),risks=ref(''),nextSteps=ref('')
+const projectOptions=computed(()=>(store.data?.projects??[]).filter(p=>!p.deletedAt).map(p=>({value:p.id,label:p.name})))
+const reviewTypes=[{value:'',label:'全部记录'},{value:'daily',label:'每日复盘'},{value:'project',label:'项目复盘'}]
+const sortOptions=[{value:'recent',label:'日期从新到旧'},{value:'oldest',label:'日期从旧到新'}]
+const textEntered=computed(()=>[summary.value,risks.value,nextSteps.value].some(v=>v.trim()))
+const bodyObject=(value:unknown):Record<string,unknown>=>value&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:{}
+const keys=[['summary','wins','成果与收获'],['risks','issues','卡点与改进'],['nextSteps','next','下一步']] as const
+function sections(body:unknown) {
+  const raw=bodyObject(body)
+  return keys.map(([modern,legacy,label],i)=>({
+    label,text: typeof body==='string'&&i===0?body
+      : typeof raw[modern]==='string'?raw[modern] as string
+      : typeof raw[legacy]==='string'?raw[legacy] as string : '',
+  }))
+}
+const taskRefs=computed(()=>{
+  const tasks=store.data?.tasks??[]
+  const snapshot=bodyObject(bodyObject(savedReview.value?.body).snapshot)
+  if(reviewKind.value!=='daily')return []
+  if(Array.isArray(snapshot.completed))return snapshot.completed.flatMap((entry:unknown)=>{
+    const {id,title}=bodyObject(entry)
+    return typeof id==='string'&&typeof title==='string'?[{id,title,number:tasks.find(task=>task.id===id)?.number}]:[]
+  })
+  return tasks.filter(task=>task.status==='done'&&task.completedDate===reviewDate.value)
+    .map(task=>({id:task.id,title:task.title,number:task.number}))
+})
+let listSeq=0, editorSeq=0
 async function load(){
-  const ticket=++seq
-  const query:Record<string,string>={}
-  for(const field of ['kind','projectId','from','to','page']){const value=queryString(route.query[field]);if(value)query[field]=value}
-  try{const next=await api.reviews(query);if(ticket===seq){result.value=next;error.value=''}}
-  catch(cause){if(ticket===seq)error.value=cause instanceof Error?cause.message:'复盘读取失败'}
+  const ticket=++listSeq
+  const filters:Record<string,string>={}
+  for(const field of ['q','kind','sort','projectId','from','to','page']){const value=queryString(route.query[field]);if(value)filters[field]=value}
+  try{const next=await api.reviews(filters);if(ticket===listSeq){result.value=next;error.value=''}}
+  catch(cause){if(ticket===listSeq)error.value=cause instanceof Error?cause.message:'复盘读取失败'}
 }
-watch(()=>route.query,q=>{kind.value=queryString(q.kind);project.value=queryString(q.projectId);from.value=queryString(q.from);to.value=queryString(q.to)})
-watch([()=>route.fullPath,()=>store.generation],()=>{if(!creating.value)void load()},{immediate:true})
-onBeforeUnmount(()=>{seq++})
-function filter(){void router.replace({query:{kind:kind.value||undefined,projectId:project.value||undefined,from:from.value||undefined,to:to.value||undefined}})}
-function start(){
+function fill(review:Review|null) {
+  savedReview.value=review
+  const values=sections(review?.body).map(section=>section.text)
+  summary.value=values[0]??'';risks.value=values[1]??'';nextSteps.value=values[2]??''
+}
+async function loadDay(day:string) {
+  if(!day||dirty.value)return
+  const ticket=++editorSeq
+  reviewDate.value=day
+  editorLoading.value=true
+  fill(null)
+  editorError.value=''
+  try{
+    const records=await api.reviews({kind:'daily',from:day,to:day})
+    if(ticket===editorSeq)fill(records.items[0]??null)
+  } catch(cause) {
+    if(ticket===editorSeq)editorError.value=cause instanceof Error?cause.message:'复盘读取失败'
+  } finally {
+    if(ticket===editorSeq)editorLoading.value=false
+  }
+}
+watch(()=>route.query,q=>{
+  query.value=queryString(q.q);kind.value=queryString(q.kind);sort.value=queryString(q.sort)||'recent'
+  project.value=queryString(q.projectId);from.value=queryString(q.from);to.value=queryString(q.to)
+},{immediate:true})
+watch([()=>route.fullPath,()=>store.generation,pane],()=>{if(pane.value==='history'&&!dirty.value)void load()},{immediate:true})
+watch(()=>store.authenticated,authenticated=>{if(authenticated&&pane.value==='write'&&!dirty.value&&reviewKind.value==='daily')void loadDay(reviewDate.value)},{immediate:true})
+function clearDirty(){dirty.value=false;store.editing=false}
+onBeforeUnmount(()=>{listSeq++;editorSeq++;if(dirty.value)clearDirty()})
+function filter(){void router.replace({query:{q:query.value.trim()||undefined,kind:kind.value||undefined,sort:sort.value==='recent'?undefined:sort.value,projectId:project.value||undefined,from:from.value||undefined,to:to.value||undefined}})}
+function markDirty(){if(!dirty.value){dirty.value=true;store.editing=true}}
+function selectPane(next:'write'|'history') {
   if(store.editing||store.busy)return
-  reviewKind.value=project.value||kind.value==='project'?'project':'daily'
-  reviewProject.value=project.value;reviewDate.value=today();summary.value='';risks.value='';nextSteps.value=''
-  creating.value=true;store.editing=true
+  if(next==='write'&&pane.value!=='write')startDaily()
+  else pane.value=next
 }
-function close(){creating.value=false;store.editing=false}
+function startDaily() {
+  if(dirty.value||store.busy)return
+  reviewKind.value='daily';reviewProject.value='';pane.value='write';void loadDay(today())
+}
+function startProject() {
+  if(store.editing||store.busy)return
+  editorSeq++;editorLoading.value=false;editorError.value=''
+  reviewKind.value='project';reviewProject.value=project.value;reviewDate.value=today();fill(null);pane.value='write'
+}
+function openSaved(review:Review) {
+  if(store.editing||store.busy)return
+  editorSeq++;editorLoading.value=false;editorError.value=''
+  reviewKind.value=review.kind;reviewProject.value=review.projectId??'';reviewDate.value=review.occurredOn
+  fill(review);pane.value='write'
+}
+function changeDate(day:string) {
+  if(reviewKind.value==='daily')void loadDay(day)
+  else if(day)reviewDate.value=day
+}
+function discard(){
+  if(dirty.value)clearDirty()
+  editorError.value=''
+  fill(savedReview.value)
+}
 async function save(){
-  const saved=await store.write(()=>api.createReview({kind:reviewKind.value,projectId:reviewKind.value==='project'?reviewProject.value:null,occurredOn:reviewDate.value,body:{summary:summary.value,risks:risks.value,nextSteps:nextSteps.value}}),'复盘已保存。',close)
-  if(saved){kind.value=reviewKind.value;project.value=reviewKind.value==='project'?reviewProject.value:'';from.value='';to.value='';filter();void load()}
+  if(editorLoading.value||editorError.value||!textEntered.value)return
+  const body={...bodyObject(savedReview.value?.body),summary:summary.value,risks:risks.value,nextSteps:nextSteps.value}
+  const merged:Record<string,unknown>=body
+  for(const [modern,legacy] of keys)if(Object.hasOwn(merged,legacy))merged[legacy]=merged[modern]
+  if(reviewKind.value==='daily'&&!Object.hasOwn(merged,'snapshot'))merged.snapshot={completed:taskRefs.value.map(({id,title})=>({id,title}))}
+  await store.write(async()=>{
+    const {review}=await api.createReview({id:savedReview.value?.id,kind:reviewKind.value,projectId:reviewKind.value==='project'?reviewProject.value:null,occurredOn:reviewDate.value,body})
+    fill(review)
+  },'复盘已保存。',clearDirty)
 }
-const bodyText=(body:unknown)=>{
-  if(typeof body==='string')return body
-  if(!body||typeof body!=='object')return ''
-  const labels:Record<string,string>={summary:'阶段成果',risks:'风险与问题',nextSteps:'后续计划'}
-  return Object.entries(body).filter(([,value])=>value!==''&&value!=null).map(([key,value])=>(labels[key]??key)+'：'+(typeof value==='string'?value:JSON.stringify(value))).join('\n')
+async function copyReview(){
+  const blocks=[reviewDate.value+' '+(reviewKind.value==='daily'?'每日复盘':'项目复盘')]
+  if(reviewKind.value==='daily')blocks.push('完成事项\n'+(taskRefs.value.map(item=>'- '+item.title).join('\n')||'暂无'))
+  blocks.push(...sections({summary:summary.value,risks:risks.value,nextSteps:nextSteps.value}).map(({label,text})=>label+'\n'+text))
+  try{await navigator.clipboard.writeText(blocks.join('\n\n'));store.tell('复盘已复制。')}
+  catch{store.tell('复制失败，请选中正文后手动复制。',true)}
 }
 </script>
+
 <template>
-  <section class="page">
-    <div class="page-heading"><div><h1>复盘记录</h1><p class="muted">每日复盘与项目阶段总结</p></div><UiButton variant="primary" :disabled="store.editing||store.busy" @click="start">＋ 新建复盘</UiButton></div>
-    <section class="content-panel review-filters">
-      <UiSelect label="复盘类型" v-model="kind" :options="reviewTypes" :disabled="store.editing||store.busy" @update:model-value="filter" />
-      <UiSelect label="所属项目" v-model="project" :options="projectOptions" :disabled="store.editing||store.busy" @update:model-value="filter" />
-      <UiDate label="起始日期" v-model="from" :disabled="store.editing||store.busy" @update:model-value="filter" />
-      <UiDate label="结束日期" v-model="to" :disabled="store.editing||store.busy" @update:model-value="filter" />
-    </section>
-    <form v-if="creating" class="editor-panel review-editor" @submit.prevent="save">
-      <div class="section-heading"><h2>新建复盘</h2><UiButton :disabled="store.busy" @click="close">取消</UiButton></div>
-      <div class="form-grid">
-        <UiSelect label="复盘类型" v-model="reviewKind" :options="[{value:'daily',label:'每日复盘'},{value:'project',label:'项目复盘'}]" :disabled="store.busy"/>
-        <UiDate label="复盘日期" v-model="reviewDate" :clearable="false" :disabled="store.busy"/>
-        <UiSelect v-if="reviewKind==='project'" label="所属项目" v-model="reviewProject" :options="projectOptions.filter(option=>option.value)" placeholder="选择项目" :disabled="store.busy"/>
+  <section class="page legacy-reviews">
+    <div class="page-heading"><h1>每日复盘</h1></div>
+    <nav class="review-segment" aria-label="复盘视图">
+      <UiButton :aria-pressed="pane === 'write'" aria-controls="review-write" :disabled="store.editing||store.busy" @click="selectPane('write')">写复盘</UiButton>
+      <UiButton :aria-pressed="pane === 'history'" aria-controls="review-history" :disabled="store.editing||store.busy" @click="selectPane('history')">复盘记录</UiButton>
+    </nav>
+    <section v-show="pane==='write'" id="review-write" class="content-panel">
+      <div class="review-editor-header">
+        <div class="review-date-controls">
+          <UiDate label="复盘日期" :model-value="reviewDate" :clearable="false" :disabled="dirty||store.busy||Boolean(savedReview&&reviewKind==='project')" @update:model-value="changeDate"/>
+          <UiButton v-if="reviewKind==='daily'&&reviewDate!==today()" :disabled="dirty||store.busy" @click="changeDate(today())">回到今天</UiButton>
+          <UiSelect v-if="reviewKind==='project'" label="所属项目" v-model="reviewProject" :options="projectOptions" placeholder="选择项目" :disabled="store.busy||Boolean(savedReview)" />
+        </div>
+        <small class="muted" role="status">{{ editorLoading?'读取中…':dirty?'未保存':savedReview?'已保存':'未保存' }}</small>
       </div>
-      <UiField label="阶段成果"><textarea v-model="summary" rows="4" required :disabled="store.busy" maxlength="40000"></textarea></UiField>
-      <UiField label="风险与问题"><textarea v-model="risks" rows="3" :disabled="store.busy" maxlength="40000"></textarea></UiField>
-      <UiField label="后续计划"><textarea v-model="nextSteps" rows="3" :disabled="store.busy" maxlength="40000"></textarea></UiField>
-      <div class="form-footer"><UiButton type="submit" variant="primary" :disabled="store.busy||!summary.trim()||(reviewKind==='project'&&!reviewProject)">保存复盘</UiButton></div>
-    </form>
-    <section class="content-panel">
-      <div class="section-heading"><h2>历史复盘 <small>{{ result?.total??0 }} 条</small></h2></div>
+      <p v-if="editorError" role="alert" class="workspace-notice is-error">{{ editorError }} <UiButton @click="loadDay(reviewDate)">重试</UiButton></p>
+      <section v-if="reviewKind==='daily'" class="review-context">
+        <h3>已完成任务 <small>{{ taskRefs.length }}</small></h3>
+        <p v-if="!taskRefs.length" class="muted">这天没有已完成的任务。</p>
+        <ul v-else>
+          <li v-for="task in taskRefs.slice(0,4)" :key="task.id"><RouterLink v-if="task.number" :to="{name:'tasks',query:{q:'#'+task.number}}">{{ task.title }}</RouterLink><span v-else>{{ task.title }}</span></li>
+        </ul>
+        <details v-if="taskRefs.length>4"><summary>其余 {{ taskRefs.length-4 }} 项</summary><ul><li v-for="task in taskRefs.slice(4)" :key="task.id"><RouterLink v-if="task.number" :to="{name:'tasks',query:{q:'#'+task.number}}">{{ task.title }}</RouterLink><span v-else>{{ task.title }}</span></li></ul></details>
+      </section>
+      <form @submit.prevent="save">
+        <div class="review-compose-grid">
+          <UiField label="成果与收获"><textarea v-model="summary" rows="4" :disabled="store.busy||editorLoading||Boolean(editorError)" maxlength="40000" @input="markDirty"></textarea></UiField>
+          <UiField label="卡点与改进"><textarea v-model="risks" rows="4" :disabled="store.busy||editorLoading||Boolean(editorError)" maxlength="40000" @input="markDirty"></textarea></UiField>
+          <UiField label="下一步"><textarea v-model="nextSteps" rows="4" :disabled="store.busy||editorLoading||Boolean(editorError)" maxlength="40000" @input="markDirty"></textarea></UiField>
+        </div>
+        <div class="review-actions">
+          <UiButton type="submit" variant="primary" :disabled="store.busy||!dirty||!textEntered||(reviewKind==='project'&&!reviewProject)">保存复盘</UiButton>
+          <UiButton :disabled="store.busy||editorLoading" @click="copyReview">复制复盘</UiButton>
+          <UiButton v-if="dirty" :disabled="store.busy" @click="discard">放弃编辑</UiButton>
+        </div>
+      </form>
+    </section>
+    <section v-show="pane==='history'" id="review-history" class="content-panel">
+      <div class="section-heading"><h2>所有复盘 <small>{{ result?.total??0 }} 条</small></h2><UiButton :disabled="store.editing||store.busy" @click="startProject">新建项目复盘</UiButton></div>
+      <div class="review-history-controls">
+        <UiField label="搜索记录"><input v-model="query" type="search" maxlength="200" placeholder="日期、项目或关键词" @change="filter" @keyup.enter="filter"></UiField>
+        <UiSelect label="记录类型" v-model="kind" :options="reviewTypes" :disabled="store.editing||store.busy" @update:model-value="filter" />
+        <UiSelect label="排序" v-model="sort" :options="sortOptions" :disabled="store.editing||store.busy" @update:model-value="filter" />
+      </div>
+      <div v-if="project||from||to" class="review-date-controls">
+        <small class="muted">{{ projectOptions.find(option=>option.value===project)?.label }} {{ from }} {{ to }}</small>
+        <UiButton @click="project='';from='';to='';filter()">清除范围</UiButton>
+      </div>
       <p v-if="error" role="alert" class="workspace-notice is-error">{{ error }}</p>
-      <EmptyState v-if="!result?.items.length" title="暂无复盘记录" detail="可按日期或项目查看历史复盘。" />
-      <article v-for="review in result?.items??[]" :key="review.id" class="review-row"><strong>{{ review.projectName|| (review.kind==='daily'?'每日复盘':'项目复盘') }}</strong><span class="muted">{{ review.occurredOn }}</span><p>{{ bodyText(review.body) }}</p></article>
+      <EmptyState v-if="result&&!result.items.length" title="暂无符合条件的复盘" />
+      <details v-for="review in result?.items??[]" :key="review.id" class="legacy-review-record">
+        <summary>
+          <span class="review-record-head"><strong>{{ review.projectName||(review.kind==='daily'?'每日复盘':'项目复盘') }}</strong><time class="muted" :datetime="review.occurredOn">{{ review.occurredOn }}</time></span>
+          <small v-if="sections(review.body).find(part=>part.text.trim())" class="muted review-clip">{{ sections(review.body).find(part=>part.text.trim())?.text }}</small>
+        </summary>
+        <div class="review-record-body">
+          <section v-for="part in sections(review.body).filter(part=>part.text.trim())" :key="part.label"><h3>{{ part.label }}</h3><p>{{ part.text }}</p></section>
+          <UiButton :disabled="store.editing||store.busy" @click="openSaved(review)">{{ review.kind==='daily'?'打开当日复盘':'编辑项目复盘' }}</UiButton>
+        </div>
+      </details>
       <PaginationBar v-if="result" :page="result.page" :pages="result.pages" :total="result.total" :disabled="store.editing||store.busy" @change="router.replace({query:{...route.query,page:String($event)}})" />
     </section>
   </section>
 </template>
+
+<style scoped>
+.review-segment { justify-self:start; display:inline-flex; gap:2px; padding:3px; border-radius:9px; background:var(--surface-raised); }
+.review-segment :deep(button) { border-color:transparent; background:transparent; }
+.review-segment :deep(button[aria-pressed="true"]) { color:var(--accent); background:var(--surface); border-color:var(--line); }
+.review-editor-header, .review-date-controls, .review-actions { display:flex; flex-wrap:wrap; align-items:end; gap:10px; }
+.review-editor-header { justify-content:space-between; }
+.review-context { margin:12px 0; padding:12px; background:var(--surface-raised); border-radius:8px; }
+.review-context ul { margin:6px 0; padding-inline-start:20px; }
+.review-compose-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.review-compose-grid > :last-child { grid-column:1/-1; }
+.review-compose-grid textarea { width:100%; resize:vertical; }
+.review-actions { margin-top:12px; }
+.review-history-controls { display:grid; grid-template-columns:minmax(180px,2fr) repeat(2,minmax(125px,1fr)); gap:10px; margin-bottom:12px; }
+.legacy-review-record { border-top:1px solid var(--line); padding:9px 0; }
+.legacy-review-record summary { cursor:pointer; }
+.review-record-head { display:inline-flex; gap:10px; align-items:baseline; flex-wrap:wrap; }
+.review-clip { display:block; margin:3px 0 0 14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.review-record-body { display:grid; gap:10px; padding:10px 0 4px 14px; align-items:start; justify-items:start; }
+.review-record-body p { white-space:pre-wrap; overflow-wrap:anywhere; }
+@media(max-width:640px) {
+  .review-compose-grid, .review-history-controls { grid-template-columns:minmax(0,1fr); }
+}
+</style>

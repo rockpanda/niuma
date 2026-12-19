@@ -15,16 +15,32 @@ import SourceTasks from '../components/SourceTasks.vue'
 import TaskEditor from '../components/TaskEditor.vue'
 
 const route=useRoute(),store=useWorkspace()
-const labels:Record<MessageGroup,string>={pending:'待处理',task:'任务记录',archived:'已归档',reconcile:'待对账'}
+const labels:Record<MessageGroup,string>={task:'任务记录',pending:'待确认',archived:'已归档',reconcile:'待对账'}
 const sourceName=(value:string)=>({weixin:'微信机器人',wechat:'微信',dingtalk:'企业钉钉',feishu:'飞书'} as Record<string,string>)[value]??value
-const group=computed<MessageGroup>(()=>Object.hasOwn(labels,queryString(route.query.group))?queryString(route.query.group) as MessageGroup:'pending')
+const group=computed<MessageGroup>(()=>Object.hasOwn(labels,queryString(route.query.group))?queryString(route.query.group) as MessageGroup:'task')
 const q=ref(queryString(route.query.q)),channel=ref(queryString(route.query.channel))
-const {result,detail,selected,loading,error,change}=useIntakePage<MessageRow,MessageDetail,MessagePage>(
+const {result,detail,selected,loading,error,change,load}=useIntakePage<MessageRow,MessageDetail,MessagePage>(
   ()=>api.messages({q:queryString(route.query.q),channel:queryString(route.query.channel),group:group.value,page:queryString(route.query.page,'1')}),
   api.message,
 )
 watch(()=>route.query,query=>{q.value=queryString(query.q);channel.value=queryString(query.channel)})
 const channels=computed(()=>[{value:'',label:'全部来源'},...(result.value?.channels??[]).map(value=>({value,label:sourceName(value)}))])
+const mobileDetail=computed(()=>Boolean(selected.value)&&queryString(route.query.id)===selected.value&&!error.value)
+const dayFormat=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'long',day:'numeric'})
+const timeFormat=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',hour12:false})
+function formatMessagePart(value:number,formatter:Intl.DateTimeFormat){
+  const d=new Date(value)
+  return Number.isFinite(d.getTime())?formatter.format(d):'日期待核对'
+}
+const groupedMessages=computed(()=>{
+  const groups=new Map<string,MessageRow[]>()
+  for(const row of result.value?.items??[]) {
+    const day=formatMessagePart(row.receivedAt,dayFormat),rows=groups.get(day)??[]
+    rows.push(row);groups.set(day,rows)
+  }
+  return [...groups].map(([day,rows])=>({day,rows}))
+})
+const clearSearch=()=>change({q:undefined,channel:undefined,page:undefined,id:undefined})
 const converting=ref(false),original=ref<MessageDetail|null>(null)
 function search(){change({q:q.value.trim()||undefined,page:undefined,id:undefined})}
 function start(){if(!detail.value||loading.value||detail.value.group!=='pending'||store.busy||store.editing)return;original.value=detail.value;converting.value=true;store.editing=true}
@@ -40,40 +56,106 @@ async function archive(restore=false) {
 </script>
 <template>
   <section class="page">
-    <div class="page-heading"><div><h1>消息收件箱</h1><p class="muted">查看消息、确认任务及处理记录</p></div></div>
-    <div class="message-tabs" aria-label="消息状态">
-      <button v-for="(label,key) in labels" :key="key" type="button" :aria-pressed="group===key" :class="{active:group===key}" :disabled="store.editing||store.busy" @click="change({group:key,page:undefined,id:undefined})">{{ label }} <b>{{ result?.counts[key]??0 }}</b></button>
-    </div>
-    <div class="intake-layout">
-      <section class="content-panel intake-sidebar">
-        <form class="intake-search" @submit.prevent="search"><UiField label="搜索消息"><input v-model="q" type="search" placeholder="搜索消息内容" maxlength="200" :disabled="store.editing||store.busy"></UiField><UiButton type="submit" :disabled="store.editing||store.busy">搜索</UiButton></form>
-        <UiSelect label="消息来源" v-model="channel" :options="channels" :disabled="store.editing||store.busy" @update:model-value="change({channel:channel||undefined,page:undefined,id:undefined})" />
-        <p v-if="error" role="alert" class="workspace-notice is-error">{{ error }}</p>
-        <div class="intake-list">
-          <button v-for="row in result?.items??[]" :key="row.id" type="button" class="intake-row" :class="{active:selected===row.id}" :disabled="store.editing||store.busy" @click="change({id:row.id})">
-            <span class="intake-meta"><span>{{ sourceName(row.channel) }}</span><span>{{ formatDateTime(row.receivedAt) }}</span></span>
-            <strong>{{ row.excerpt||'消息内容为空' }}</strong><span v-if="row.tasks.length" class="muted">{{ row.tasks.length }} 项关联任务</span>
-          </button>
-          <p v-if="!loading&&!result?.items.length" class="muted">没有匹配的消息。</p>
+    <div class="page-heading"><div><h1>消息收件箱</h1><p class="muted">集中查看待确认消息、任务记录和已归档消息。</p></div></div>
+    <section class="content-panel inbox-workbench" aria-label="消息收件箱">
+      <div class="inbox-toolbar">
+        <div class="inbox-tabs" role="group" aria-label="消息分类">
+          <button v-for="(label,key) in labels" :key="key" type="button" :aria-pressed="group===key" :disabled="store.editing||store.busy" @click="change({group:key,page:undefined,id:undefined})">{{ label }} <b :class="{attention:key==='pending'&&(result?.counts[key]??0)>0}">{{ result?.counts[key]??0 }}</b></button>
         </div>
-        <PaginationBar v-if="result" :page="result.page" :pages="result.pages" :total="result.total" :disabled="store.editing||store.busy" @change="change({page:String($event),id:undefined})" />
-      </section>
-      <div v-if="detail" class="intake-detail">
-        <section class="content-panel message-detail">
-          <div class="section-heading message-header"><h2>{{ sourceName(detail.channel) }}</h2><span class="muted">收到 {{ formatDateTime(detail.receivedAt) }}</span></div>
-          <p class="message-original">{{ detail.body||'消息内容为空' }}</p>
-          <p v-if="detail.group==='reconcile'" class="reconcile-note">旧版处理记录或任务投影待对账，请先核对历史数据。</p>
-          <div class="meeting-actions">
-            <UiButton v-if="detail.canArchive" :disabled="loading||store.editing||store.busy" @click="archive()">归档消息</UiButton>
-            <UiButton v-if="detail.canRestore" :disabled="loading||store.editing||store.busy" @click="archive(true)">恢复消息</UiButton>
-            <UiButton v-if="detail.group==='pending'" :disabled="loading||store.editing||store.busy" variant="primary" @click="start">转成任务</UiButton>
-            <span v-if="detail.group==='archived'&&!detail.canRestore" class="muted">历史处理记录已保留，可查看关联任务。</span>
-          </div>
-        </section>
-        <TaskEditor v-if="converting&&original" heading="确认任务" :initial="{title:original.body.slice(0,240),notes:original.body.slice(0,40000)}" @save="convert" @cancel="close" />
-        <div v-if="detail.tasks.length" class="content-panel"><SourceTasks :tasks="detail.tasks" /></div>
+        <UiButton :disabled="loading||store.editing||store.busy" @click="load">刷新</UiButton>
       </div>
-      <section v-else class="content-panel"><EmptyState :title="result?.total?'选择一条消息':'暂无'+labels[group]+'消息'" :detail="result?.total?'查看原文及处理进度。':undefined" /></section>
-    </div>
+      <div :class="{ 'show-detail':mobileDetail }" class="inbox-body">
+        <form v-if="!result||result.counts[group]||route.query.q||route.query.channel" class="inbox-search" role="search" aria-label="搜索消息" @submit.prevent="search">
+          <div class="inbox-search-box"><input v-model="q" type="search" aria-label="搜索消息内容" placeholder="搜索消息原文或任务标题" maxlength="200" :disabled="store.editing||store.busy"><UiButton type="submit" :disabled="store.editing||store.busy">搜索</UiButton></div>
+          <UiSelect label="消息来源" v-model="channel" :options="channels" :disabled="store.editing||store.busy" @update:model-value="change({channel:channel||undefined,page:undefined,id:undefined})" />
+        </form>
+        <div v-if="route.query.q||route.query.channel" class="inbox-search-status"><span class="muted" role="status">{{ loading?'正在搜索…':result?.total?'已找到 '+result.total+' 条':'没有匹配的消息' }}</span><button type="button" class="text-link" :disabled="store.editing||store.busy" @click="clearSearch">清除搜索</button></div>
+        <p v-if="error" role="alert" class="workspace-notice is-error">{{ error }}</p>
+        <div v-if="groupedMessages.length" class="inbox-columns">
+          <section class="inbox-list" aria-label="消息列表">
+            <div class="intake-list inbox-rows">
+              <section v-for="cluster in groupedMessages" :key="cluster.day" class="inbox-day">
+                <h3>{{ cluster.day }}</h3>
+                <button v-for="row in cluster.rows" :key="row.id" type="button" class="intake-row" :class="{active:selected===row.id}" :aria-pressed="selected===row.id" :disabled="store.editing||store.busy" @click="change({id:row.id})">
+                  <span class="inbox-source-mark" :class="row.channel" aria-hidden="true">{{ row.channel==='weixin'||row.channel==='wechat'?'微':row.channel==='dingtalk'?'钉':'信' }}</span>
+                  <span class="inbox-row-copy"><strong>{{ row.group==='task'&&row.tasks[0]?.title||row.excerpt||'消息内容为空' }}</strong><span class="muted">{{ sourceName(row.channel) }}<template v-if="row.tasks.length"> · {{ row.tasks.length }} 项关联任务</template></span></span>
+                  <time class="muted">{{ formatMessagePart(row.receivedAt,timeFormat) }}</time>
+                </button>
+              </section>
+            </div>
+            <PaginationBar v-if="result" :page="result.page" :pages="result.pages" :total="result.total" :disabled="store.editing||store.busy" @change="change({page:String($event),id:undefined})" />
+          </section>
+          <section v-if="detail" class="inbox-detail" aria-label="消息详情">
+            <UiButton v-if="mobileDetail" class="inbox-back" :disabled="store.editing||store.busy" @click="change({id:undefined})">‹ 消息列表</UiButton>
+            <div class="inbox-meta"><strong>{{ sourceName(detail.channel) }}</strong><time class="muted">收到 {{ formatDateTime(detail.receivedAt) }}</time></div>
+            <template v-if="detail.group==='task'">
+              <SourceTasks :tasks="detail.tasks" heading="任务记录" />
+              <details class="inbox-original"><summary>消息原文</summary><blockquote class="message-original">{{ detail.body||'消息内容为空' }}</blockquote></details>
+            </template>
+            <div v-else class="inbox-original"><h2>消息原文</h2><blockquote class="message-original">{{ detail.body||'消息内容为空' }}</blockquote></div>
+            <p v-if="detail.group==='reconcile'" class="reconcile-note">旧版处理记录或任务投影待对账，请先核对历史数据。</p>
+            <TaskEditor v-if="converting&&original" heading="确认任务" :initial="{title:original.body.slice(0,240),notes:original.body.slice(0,40000)}" @save="convert" @cancel="close" />
+            <div v-else class="inbox-actions">
+              <UiButton v-if="detail.canArchive" :disabled="loading||store.editing||store.busy" @click="archive()">归档消息</UiButton>
+              <UiButton v-if="detail.canRestore" :disabled="loading||store.editing||store.busy" @click="archive(true)">恢复消息</UiButton>
+              <UiButton v-if="detail.group==='pending'" :disabled="loading||store.editing||store.busy" variant="primary" @click="start">转成任务</UiButton>
+              <span v-if="detail.group==='archived'&&!detail.canRestore" class="muted">历史处理记录已保留，可查看关联任务。</span>
+            </div>
+            <SourceTasks v-if="detail.group!=='task'&&detail.tasks.length" :tasks="detail.tasks" />
+          </section>
+          <section v-else class="inbox-detail"><EmptyState title="选择一条消息" detail="查看原文及处理进度。" /></section>
+        </div>
+        <section v-else class="inbox-empty">
+          <EmptyState :title="loading?'正在读取消息…':route.query.q||route.query.channel?'没有匹配的消息':group==='pending'?'暂时没有待确认消息':group==='task'?'还没有任务记录':group==='archived'?'还没有归档消息':'没有待对账消息'" :detail="!loading&&!route.query.q&&!route.query.channel&&group==='task'?'消息转成任务后，可在这里查看任务进度和原文。':undefined" />
+          <UiButton v-if="group==='task'&&(result?.counts.pending??0)>0" @click="change({group:'pending',q:undefined,channel:undefined,page:undefined,id:undefined})">查看 {{ result?.counts.pending }} 条待确认</UiButton>
+        </section>
+      </div>
+    </section>
   </section>
 </template>
+<style scoped>
+.inbox-workbench{container-type:inline-size;min-width:0}
+.inbox-toolbar,.inbox-search,.inbox-search-box,.inbox-search-status,.inbox-meta,.inbox-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.inbox-toolbar{margin-bottom:13px;flex-wrap:nowrap}
+.inbox-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;flex:1;min-width:0;padding:4px;background:var(--bg);border:1px solid var(--line);border-radius:11px}
+.inbox-tabs button{display:flex;align-items:center;justify-content:center;gap:5px;min-width:0;padding:7px 5px;min-height:34px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--muted);white-space:nowrap;font-size:13px}
+.inbox-tabs button[aria-pressed=true]{background:#322849;border-color:#655585;color:#eee5ff}
+.inbox-tabs b{font-size:11px;color:var(--accent);border-radius:5px;background:#292239;padding:2px 5px}
+.inbox-tabs b.attention{color:#f5c18c;background:#533525}
+.inbox-search{gap:8px;margin-bottom:12px}
+.inbox-search-box{min-width:0;flex:1 1 190px;flex-wrap:nowrap}
+.inbox-search-box input{flex:1;width:0;min-width:0;padding:8px 11px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:inherit}
+.inbox-search-status{justify-content:space-between;margin-bottom:8px;font-size:12px}
+.inbox-columns{display:grid;grid-template-columns:minmax(220px,.9fr) minmax(0,1.45fr);align-items:start;border:1px solid var(--line);border-radius:11px}
+.inbox-list{min-width:0;padding:9px;border-inline-end:1px solid var(--line)}
+.inbox-rows{gap:7px}
+.inbox-day{display:grid;gap:3px;min-width:0}
+.inbox-day h3{font-size:11px;color:var(--muted);margin:0;padding:4px 7px}
+.inbox-day .intake-row{grid-template-columns:auto minmax(0,1fr) auto;align-items:start;background:transparent;border-color:transparent;gap:7px;padding:7px 6px}
+.inbox-day .intake-row.active,.inbox-day .intake-row:hover{background:#302940;border-color:#655585}
+.inbox-source-mark{border-radius:9px;background:#303455;color:#bfcafb;font-size:11px;font-weight:650;display:grid;place-items:center;width:28px;height:28px}
+.inbox-source-mark.weixin,.inbox-source-mark.wechat{background:#244537;color:#c0f0cc}
+.inbox-row-copy{min-width:0;display:grid;gap:3px}
+.inbox-row-copy .muted,.inbox-day time{font-size:11px}
+.inbox-detail{padding:18px;min-width:0;display:grid;gap:14px}
+.inbox-meta{font-size:12px;justify-content:space-between}
+.inbox-original{border:1px solid var(--line);border-radius:9px;padding:11px 13px;min-width:0}
+.inbox-original h2,.inbox-original summary{font-size:14px;margin:0}
+.inbox-original summary{cursor:pointer}
+.inbox-original blockquote{margin:8px 0 0}
+.inbox-actions{justify-content:flex-end}
+.inbox-empty{display:grid;place-items:center;gap:8px}
+.inbox-detail .inbox-back{display:none}
+@container (max-width:640px){
+ .inbox-columns{display:block}
+ .inbox-list{border-inline-end:0}
+ .inbox-body:not(.show-detail) .inbox-detail,.inbox-body.show-detail :is(.inbox-list,.inbox-search,.inbox-search-status){display:none}
+ .inbox-detail .inbox-back{display:inline-flex;justify-self:start}
+}
+@container (max-width:420px){
+ .inbox-toolbar{flex-wrap:wrap}
+ .inbox-tabs{flex-basis:100%}
+ .inbox-tabs button{font-size:12px;gap:3px;padding-inline:3px}
+ .inbox-search-box{flex-basis:100%}
+}
+</style>

@@ -1,4 +1,5 @@
 import {createOrganizer} from './organizer-service.mjs';
+import {readLegacyLayoutPreference} from './legacy-layout.mjs';
 import {createServer} from 'node:http';
 import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
 import {readFileSync,readdirSync,mkdtempSync,rmSync,lstatSync,realpathSync} from 'node:fs';
@@ -122,9 +123,17 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,hea
           for(const field of ['kind','projectId','from','to']) if(searchParams.get(field)) filters[field]=searchParams.get(field);
           const requested=Number(page);
           if(!Number.isSafeInteger(requested)||requested<1||requested>100000) fail(400,'页码无效');
-          const rows=reports.listReviews(filters);
-          const pages=Math.max(1,Math.ceil(rows.length/20)),actual=Math.min(requested,pages);
-          return send(200,{items:rows.slice((actual-1)*20,actual*20),page:actual,pages,total:rows.length});
+          const sort=searchParams.get('sort')??'recent';
+          if(!['recent','oldest'].includes(sort)||q.length>200) fail(400,'复盘搜索或排序参数无效');
+          const normalized=value=>String(value??'').normalize('NFKC').toLocaleLowerCase().trim();
+          const query=normalized(q);
+          const rows=reports.listReviews(filters).filter(row=>!query||[
+            row.occurredOn,row.projectName,row.kind==='daily'?'每日复盘':'项目复盘',
+            typeof row.body==='object'?JSON.stringify(row.body):row.body,
+          ].some(value=>normalized(value).includes(query)));
+          if(sort==='oldest') rows.sort((a,b)=>a.occurredOn.localeCompare(b.occurredOn));
+          const size=8,pages=Math.max(1,Math.ceil(rows.length/size)),actual=Math.min(requested,pages);
+          return send(200,{items:rows.slice((actual-1)*size,actual*size),page:actual,pages,total:rows.length});
         }
         if(pathname==='/api/operations') return send(200,getPreviewOperations(db,{kind:searchParams.get('kind')??'notifications',page}));
       }
@@ -133,7 +142,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,hea
         const day=searchParams.get('day')||new Date(now+28800000).toISOString().slice(0,10);
         const materials=reports.getMaterials(kind,day);
         return send(200,{tasks:tasks.list({includeClosed:true}), projects:catalog.listProjects(),lists:catalog.listLists(),
-          report:{draft:reports.getReport(kind,day),materials}, reviews:reports.listReviews({from:materials.periodStart,to:materials.periodEnd}),
+          legacyLayout:readLegacyLayoutPreference(db), report:{draft:reports.getReport(kind,day),materials}, reviews:reports.listReviews({from:materials.periodStart,to:materials.periodEnd}),
           kind:materials.kind,day});
       }
       if(req.method==='POST') {
@@ -150,10 +159,10 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,hea
         }
 
         if(pathname==='/api/tasks/create') {
-          const {title,notes,projectId,listId,dueDate,dueTime,startDate,startTime,priority,status}=body;
+          const {title,notes,projectId,listId,dueDate,dueTime,startDate,startTime,priority,status,milestone}=body;
           if(status!==undefined&&!["todo","doing","waiting"].includes(status)) fail(400,"无效的初始任务状态");
           const assignment=catalog.matchAssignment({kind:'web',title,notes:notes??'',projectId,listId});
-          return send(201,{task:tasks.create({title,notes,dueDate,dueTime,startDate,startTime,priority,status,...assignment,actor:'web'})});
+          return send(201,{task:tasks.create({title,notes,dueDate,dueTime,startDate,startTime,priority,status,milestone,...assignment,actor:'web'})});
         }
         if(pathname==='/api/tasks/update') return send(200,{task:tasks.update(id,patch,{expectedRevision,actor:'web'})});
         if(pathname==='/api/tasks/transition') return send(200,{task:tasks.transition(id,action,{expectedRevision,result,actor:'web'})});

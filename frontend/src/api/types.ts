@@ -7,6 +7,7 @@ export interface CatalogEntry {
   id: string
   name: string
   status?: string
+  color?: string
   aliases?: string[]
   archivedAt?: number | null
   deletedAt?: number | null
@@ -28,6 +29,7 @@ export interface Task {
   listId: string | null
   priority: string
   steps: TaskStep[]
+  milestone?: boolean
   startDate: string | null
   startTime: string | null
   dueDate: string | null
@@ -39,6 +41,7 @@ export interface Task {
 }
 
 export interface TaskInput {
+  milestone?: boolean
   priority?: string
   title: string
   notes: string
@@ -81,7 +84,14 @@ export interface Review {
   body: unknown
 }
 
+export interface LegacyLayout {
+  workspaceName?:string
+  showStats?:boolean
+  showSidebar?:boolean
+  sort?:'priority'|'date'|'newest'
+}
 export interface Workspace {
+  legacyLayout?: LegacyLayout | null
   tasks: Task[]
   projects: CatalogEntry[]
   lists: CatalogEntry[]

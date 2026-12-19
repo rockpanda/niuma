@@ -14,6 +14,7 @@ try {
 const opts={skip:!migrateLegacy&&'SQLite requires Node 24+'};
 const fixture=()=>({
   browser:{
+    settings:{name:'合成旧工作台',showMetrics:false,showSidebar:true,sort:'date',apiKey:'must-not-leak'},
     tasks:[
       {id:'im-row',title:'已完成示例',created:16,done:true,completedDate:'2026-12-01',list:'l',projectId:'p',activity:[{when:50,message:'事实'}],attachments:[{id:'a',name:'test.txt',type:'text/plain',size:3}]},
       {id:'closed',title:'已关',created:17,done:false,closedAt:62},
@@ -62,6 +63,8 @@ test('旧包预演和正式产物对账：编号、手写正文、附件、删�
   assert.equal(db.prepare("SELECT body FROM messages WHERE id='row-deleted'").get().body,null);
   assert.equal(db.prepare('SELECT task_id FROM task_sources').get().task_id,'im-row');
   assert.equal(readFileSync(join(out,db.prepare('SELECT storage_key FROM attachments').get().storage_key),'utf8'),'abc');
+  const layout=db.prepare("SELECT detail_json FROM audit_logs WHERE id='migration:legacy-layout'").get();
+  assert.deepEqual(JSON.parse(layout.detail_json),{workspaceName:'合成旧工作台',showStats:false,showSidebar:true,sort:'date'});
   assert.equal(readFileSync(file).includes(Buffer.from('must-not-leak')),false);
   assert.equal(JSON.parse(readFileSync(join(out,'READY.json'))).counts.tasks,2);
 });

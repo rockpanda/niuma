@@ -3,6 +3,7 @@ import { mkdirSync, chmodSync, readFileSync, rmSync, writeFileSync } from 'node:
 import { join } from 'node:path';
 import { openDatabase, inTransaction } from './sqlite.mjs';
 import { applyLegacyWechatHistory } from './legacy-wechat-sync.mjs';
+import {addLegacyLayoutPreference,legacyLayoutPreference} from './legacy-layout.mjs';
 
 const hash=x=>createHash('sha256').update(x).digest('hex');
 const obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
@@ -205,6 +206,7 @@ export function migrateLegacy({browser,server,output}={}) {
       }
       db.prepare('UPDATE task_number_sequence SET high_water=?').run(p.watermark);
       p.result.legacyWechat=applyLegacyWechatHistory(db,{browser,server});
+      addLegacyLayoutPreference(db,legacyLayoutPreference(browser.settings));
       p.result.counts.audit_logs=db.prepare('SELECT COUNT(*) AS n FROM audit_logs').get().n;
       req(!db.prepare('PRAGMA foreign_key_check').get(),'Invalid migrated foreign keys');
       req(db.prepare('PRAGMA integrity_check').get().integrity_check==='ok','SQLite integrity verification failed');
