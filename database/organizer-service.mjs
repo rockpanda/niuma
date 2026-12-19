@@ -104,13 +104,13 @@ export function createOrganizer(db,{tasks,catalog,clock=Date.now}={}) {
       const fromIdea=kind==='ideas';
       const title=field(b.title,'任务名称',240)||t.title||t.name;
       const notes=fromIdea?[t.body,t.url&&'来源：'+t.url,t.tags&&'标签：'+t.tags].filter(Boolean).join('\n\n'):
-        [t.notes,t.tags&&'标签：'+t.tags,t.steps.length&&'子任务：\n'+t.steps.map(s=>'□ '+s).join('\n')].filter(Boolean).join('\n\n');
+        [t.notes,t.tags&&'标签：'+t.tags].filter(Boolean).join('\n\n');
       const current=(rows,id)=>rows.some(r=>r.id===id&&!r.archivedAt&&!r.deletedAt)?id:null;
       const defaults=fromIdea?{}:{projectId:current(catalog.listProjects(),t.projectId),listId:current(catalog.listLists(),t.listId)};
       const assignment=catalog.matchAssignment({kind:'web',title,notes,...defaults});
       const task=tasks.create({title,notes,dueDate:fromIdea?null:deadline(clock,t.dueAfter),priority:t.priority??'none',...assignment,actor:'web',source:linkedSource});
       if(!fromIdea)db.prepare('UPDATE tasks SET legacy_json=? WHERE id=?').run(JSON.stringify({organizer:{templateId:t.id,steps:t.steps,tags:t.tags}}),task.id);
-      return task;
+      return fromIdea?task:tasks.get(task.id);
     });
   }
   return {list,saveTemplate,saveIdea,saveCategory,deleteTemplate:b=>remove('task_templates',b),deleteIdea:b=>remove('ideas',b),deleteCategory:b=>remove('idea_categories',b),fromOrganizer};

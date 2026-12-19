@@ -44,6 +44,9 @@ export const api = {
   updateTask: (task: Task, patch: TaskInput) => request('tasks/update', {
     id: task.id, expectedRevision: task.revision, patch,
   }),
+  setTaskStep: (task: Task, stepId: string, done: boolean) => request<{ task: Task }>('tasks/checklist', {
+    id: task.id, expectedRevision: task.revision, stepId, done,
+  }),
   progress: (task: Task, text: string) => request('tasks/progress', {
     id: task.id, expectedRevision: task.revision, text,
   }),

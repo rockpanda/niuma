@@ -14,6 +14,7 @@ import StatusBadge from '../components/StatusBadge.vue'
 import EmptyState from '../components/EmptyState.vue'
 import TaskEditor from '../components/TaskEditor.vue'
 import TaskProgress from '../components/TaskProgress.vue'
+import TaskChecklist from '../components/TaskChecklist.vue'
 
 const props = defineProps<{ scope?: TaskView }>()
 const day = ref(today())
@@ -44,7 +45,7 @@ const visible = computed(() => scoped.value.filter(task => {
   const matches = status.value === 'all' || status.value === 'open' && !['done', 'closed'].includes(task.status) || task.status === status.value
   const query = normalized(search.value)
   if (/^#\d+$/.test(query)) return matches && '#' + task.number === query
-  return matches && (!query || ['#' + task.number, task.title, task.notes, lookup('projects', task.projectId), lookup('lists', task.listId)].some(value => normalized(value).includes(query)))
+  return matches && (!query || ['#' + task.number, task.title, task.notes, ...(task.steps ?? []).map(step => step.title), lookup('projects', task.projectId), lookup('lists', task.listId)].some(value => normalized(value).includes(query)))
 }))
 const groups = computed(() => {
   if (props.scope === 'quadrants') return [
@@ -115,6 +116,11 @@ onMounted(async()=>{
   }
 })
 onUnmounted(()=>{ if(dateTimer!==undefined) clearInterval(dateTimer); onUnmountCleanup?.() })
+async function setStep(task: Task, stepId: string, done: boolean) {
+  if (store.editing || store.busy) return
+  const saved = await store.write(() => api.setTaskStep(task, stepId, done), '子任务已更新。')
+  if (!saved && store.authenticated) void store.refresh(true, true)
+}
 async function reopen(task: Task) {
   await store.write(() => api.transition(task, 'reopen'), '任务已重新打开。')
 }
@@ -152,6 +158,7 @@ async function reopen(task: Task) {
                 <span v-if="task.completedDate">完成于 {{ task.completedDate }}</span>
               </div>
               <p v-if="task.notes" class="task-notes">{{ task.notes }}</p>
+              <TaskChecklist :task="task" :disabled="store.editing || store.busy" @toggle="(id, done) => setStep(task, id, done)" />
             </div>
             <div class="task-actions">
               <template v-if="!['done','closed'].includes(task.status)">

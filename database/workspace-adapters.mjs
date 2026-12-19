@@ -4,6 +4,7 @@ import {createCatalogService} from './catalog-service.mjs';
 import {inTransaction} from './sqlite.mjs';
 import {createJobService} from './job-service.mjs';
 import {parseWechatTaskCommand} from '../im-intake.mjs';
+import {legacyWechatReceiptKey,legacyWechatReceiptOperation} from './legacy-wechat-commands.mjs';
 
 const known = new Set(['weixin','dingtalk','feishu','hearing','harness','mcp']);
 const inputError=(status,message)=>Object.assign(new Error(message),{status});
@@ -14,6 +15,14 @@ const sourceUrlIdentity=value=>typeof value==='string'&&URL.canParse(value)?new 
 const cleanTitle=s=>String(s??'').normalize('NFKC').replace(/\s+/gu,'').toLowerCase();
 const statusName={todo:'待处理',doing:'进行中',waiting:'等反馈',done:'已完成',closed:'已关闭'};
 const taskLine=task=>'#'+task.number+'｜'+task.title+'｜'+statusName[task.status]+'｜'+(task.dueDate?[task.dueDate,task.dueTime].filter(Boolean).join(' '):'未设截止');
+
+// Keep parity with the classic WeChat rule: future plans are not evidence of execution.
+function wechatProgressShowsWork(value) {
+  if(typeof value!=="string") return false;
+  const actual=/已(?:经)?\s*(?:开始|启动|跟进|推进|联系|沟通|对接|约|发|提交|同步|确认|核对|验证|测试|完成|处理|排查|收到|回复|安排|整理|更新)|(?:开始|启动|跟进|联系|沟通|对接|确认|核对|验证|测试|发给|发出|提交|回复|处理|讨论|查看|看到|交流)(?:过|完|了)|(?:看到|收到|拿到)(?:了)?(?:对方|客户|前端|研发|产品|通知|回复|反馈|结果|排期|要到)|(?:客户|对方|产品|研发|前端)(?:已)?(?:反馈|回复|确认|给出|告知)/u;
+  const planned=/计划|打算|准备|预计|拟于|尚未|还没|没有|未开始|未跟进|未沟通|未发送|未确认|待开始|后再|之后再|再跟进|将(?:要|于|跟进|沟通|联系|提交|发)|如果|假如|确认是否|是否已|[？?]/u;
+  return value.split(/[，,。；;\n]/u).some(clause=>actual.test(clause)&&!planned.test(clause));
+}
 
 export function createWorkspaceAdapters(db, options={}) {
   const tasks=createTaskService(db,options);
@@ -34,6 +43,11 @@ export function createWorkspaceAdapters(db, options={}) {
   const browserExtras=db.prepare("SELECT detail_json FROM audit_logs WHERE id='migration:browser-extras'");
   const commandReceipt=db.prepare("SELECT detail_json FROM audit_logs WHERE id=? AND operation='weixin_command'");
   const writeReceipt=db.prepare("INSERT INTO audit_logs VALUES(?,'weixin_command','message',?,?,?)");
+  const migratedWechatReceipt=db.prepare('SELECT 1 FROM audit_logs WHERE id=? AND operation=?');
+  const historicalWechatCommand=id=>{
+    const key=legacyWechatReceiptKey(id);
+    return key&&migratedWechatReceipt.get(key,legacyWechatReceiptOperation);
+  };
 
   // Trusted channel adapters call this only after provider validation. It does not receive tokens.
   function acceptDraft(input) {
@@ -42,6 +56,7 @@ export function createWorkspaceAdapters(db, options={}) {
       body!==undefined&&typeof body!=='string'||String(body??'').length>4000) throw inputError(400,'来源无效');
     if(['hearing','harness','mcp'].includes(kind)&&confirmed!==true) throw inputError(403,'这条来源须明确确认');
     return inTransaction(db,()=>{
+      if(kind==='weixin'&&historicalWechatCommand(id)) return {state:'quarantined'};
       const meetingRef=recordId||id;
       const record=kind==='hearing'?meeting.get(meetingRef,meetingRef,meetingRef):null;
       if(record?.deleted_at!=null) return {state:'deleted'};
@@ -151,10 +166,11 @@ export function createWorkspaceAdapters(db, options={}) {
   // Source ID is supplied by the verified receiver, never by a chatbot's text.
   function applyWechatCommand({scope,id,body,receivedAt}={}) {
     if(!text(scope,240)||!text(id,240)||!text(body,4000)) throw inputError(400,'微信指令来源无效');
-    const parsed=parseWechatTaskCommand(body.trim());
-    if(!parsed) return null;
-    const signature=hash(['weixin-command',scope,id]);
     return inTransaction(db,()=>{
+      if(historicalWechatCommand(id)) return {state:'quarantined',duplicate:true,suppressDelivery:true};
+      const parsed=parseWechatTaskCommand(body.trim());
+      if(!parsed) return null;
+      const signature=hash(['weixin-command',scope,id]);
       const old=commandReceipt.get(signature);
       if(old) return {...JSON.parse(old.detail_json),duplicate:true};
       const save=result=>{
@@ -189,8 +205,7 @@ export function createWorkspaceAdapters(db, options={}) {
       if(task.status==='done') return save({state:'rejected',text:'任务已完成，未修改。'});
       if(parsed.notes||parsed.stage) task=tasks.update(task.id,{...(parsed.notes?{notes:parsed.notes}:{}),...(parsed.stage?{status:parsed.stage}:{})},opts());
       if(parsed.progress) {
-        task=tasks.recordProgress(task.id,parsed.progress,opts());
-        if(parsed.stage==='todo'&&task.status!=='todo') task=tasks.update(task.id,{status:'todo'},opts());
+        task=tasks.recordProgress(task.id,parsed.progress,{...opts(),advance:!parsed.stage&&wechatProgressShowsWork(parsed.progress)});
       }
       return save({state:'updated',text:'已更新 '+taskLine(task)});
     });
@@ -200,7 +215,9 @@ export function createWorkspaceAdapters(db, options={}) {
     if(typeof send!=='function') throw inputError(400,'需要已绑定的发送器');
     const result=applyWechatCommand(event);
     if(!result) return null;
+    if(result.suppressDelivery) return {result,delivery:'suppressed'};
     const row=jobs.queueNotification({channel:'weixin',bindingRef:event.scope,scheduleKey:'command:'+hash(event.id)});
+    if(row.blocked) return {result,delivery:'suppressed'};
     const lease=jobs.reserveNotification(row.id);
     if(!lease) return {result,delivery:jobs.getNotification(row.id).state};
     let outcome='unknown',code=null;

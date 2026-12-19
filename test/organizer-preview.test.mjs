@@ -34,7 +34,8 @@ test('预览模板、灵感和分类可管理，套用保留事实，不重复�
  const {task}=await send('/templates/task',application,201);
  assert.equal(task.dueDate,'2026-12-20');
  assert.equal(task.priority,'high');
- assert.match(task.notes,/核对参数/);
+ assert.deepEqual(task.steps,[{id:'step:1',title:'核对参数',done:false}]);
+ assert.doesNotMatch(task.notes,/核对参数/);
  assert.equal((await send('/templates/task',application,201)).task.id,task.id);
  template=await send('/templates/save',{id:template.id,expectedRevision:1,name:'更新名称',steps:[]});
  assert.equal(template.revision,2);

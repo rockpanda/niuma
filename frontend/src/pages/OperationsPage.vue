@@ -13,6 +13,9 @@ const store=useWorkspace(),route=useRoute(),router=useRouter()
 const kind=computed(()=>route.query.kind==='jobs'?'jobs':'notifications')
 const result=ref<OperationsResult|null>(null),error=ref('')
 const labels:Record<string,string>={queued:'待执行',running:'执行中',succeeded:'成功',sent:'已发送',unknown:'送达未确认',failed:'失败',cancelled:'已取消'}
+const history=computed(()=>result.value?.legacyWechat)
+const hasHistory=computed(()=>Boolean(Object.keys(history.value?.commands??{}).length||Object.keys(history.value?.outbound??{}).length))
+const legacyLabels:Record<string,string>={applied:'已核对',rejected:'未执行',pending:'待核对',orphan:'缺关联',superseded:'已有后续状态',conflict:'状态冲突',unsupported:'格式不支持',accepted:'微信已受理',unknown:'送达未确认',failed:'未发送成功'}
 const due=computed(()=>(store.data?.tasks??[]).filter(t=>t.deletedAt===null&&t.dueDate&&!['done','closed'].includes(t.status)).sort((a,b)=>(a.dueDate??'').localeCompare(b.dueDate??'')))
 let seq=0
 async function load(){
@@ -30,6 +33,12 @@ onBeforeUnmount(()=>{seq++})
       <div class="section-heading"><h2>待完成任务的截止时间 <small>{{ due.length }} 项</small></h2></div>
       <EmptyState v-if="!due.length" title="暂无设置截止日期的待办" />
       <div class="operation-list"><article v-for="task in due" :key="task.id" class="source-task-row"><div><strong>{{ task.title }}</strong><div class="task-meta"><span class="date-label" :class="{'overdue-text':task.dueDate!<today()}">截止 {{ task.dueDate }} {{ task.dueTime??'' }}</span><StatusBadge :status="task.status"/></div></div><RouterLink class="text-link" :to="{name:'tasks',query:{q:'#'+task.number}}">查看任务 ›</RouterLink></article></div>
+    </section>
+    <section v-if="hasHistory" class="content-panel">
+      <div class="section-heading"><h2>旧版微信历史</h2></div>
+      <p class="muted">已登记的旧指令和通知不会重放。送达未确认不代表未送达。</p>
+      <div v-if="Object.keys(history?.commands??{}).length" class="operation-summary"><strong>任务指令</strong><span v-for="(count,state) in history?.commands" :key="state">{{ legacyLabels[state]??state }} <b>{{ count }}</b></span></div>
+      <div v-if="Object.keys(history?.outbound??{}).length" class="operation-summary"><strong>发送凭证</strong><span v-for="(count,state) in history?.outbound" :key="state">{{ legacyLabels[state]??state }} <b>{{ count }}</b></span></div>
     </section>
     <section class="content-panel">
       <div class="message-tabs"><button type="button" :class="{active:kind==='notifications'}" @click="router.replace({query:{kind:'notifications'}})">通知回执</button><button type="button" :class="{active:kind==='jobs'}" @click="router.replace({query:{kind:'jobs'}})">自动化作业</button></div>

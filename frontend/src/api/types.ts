@@ -12,6 +12,12 @@ export interface CatalogEntry {
   deletedAt?: number | null
 }
 
+export interface TaskStep {
+  id: string
+  title: string
+  done: boolean
+}
+
 export interface Task {
   id: string
   number: number
@@ -21,6 +27,7 @@ export interface Task {
   projectId: string | null
   listId: string | null
   priority: string
+  steps: TaskStep[]
   startDate: string | null
   startTime: string | null
   dueDate: string | null
@@ -158,4 +165,4 @@ export interface OperationRow {
   leaseUntil?:number|null
   failureCode:string|null
 }
-export type OperationsPage=Page<OperationRow>&{kind:'notifications'|'jobs';counts:Record<string,number>}
+export type OperationsPage=Page<OperationRow>&{kind:'notifications'|'jobs';counts:Record<string,number>;legacyWechat?:{commands:Record<string,number>;outbound:Record<string,number>}}

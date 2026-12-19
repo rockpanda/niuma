@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { openDatabase, inTransaction } from './sqlite.mjs';
+import { applyLegacyWechatHistory } from './legacy-wechat-sync.mjs';
 
 const hash=x=>createHash('sha256').update(x).digest('hex');
 const obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
@@ -177,7 +178,7 @@ function makePlan(browser, server={}) {
   }
   append('audit_logs',['migration:browser-extras','import','workspace','legacy-browser',0,safeJson(pick(browser,['taskTemplates','taskTagNames','customFilters','notes','habits','focusLogs','reportSelection','imImportReceipts','imDeletedTaskIds']))]);
   if (confirmedIm.size) warnings.push({code:'LEGACY_IM_RECEIPTS_RETAINED',count:confirmedIm.size});
-  const unsupported=['weixinTaskUpdates','wechatReminderReceipts','wechatReminderSnapshot','wechatDailyLast','wechatWeeklyLast','weixinSends','harness'].filter(k=>own(server,k));
+  const unsupported=['harness'].filter(k=>own(server,k));
   warnings.push(...unsupported.map(k=>({code:'KEPT_IN_READ_ONLY_LEGACY_BACKUP',key:k})));
   const counts=Object.fromEntries(Object.entries(rows).map(([k,v])=>[k,v.length]));
   return {rows,blobs,watermark,result:{counts,highWater:watermark,warnings,attachmentBlobs:blobs.size}};
@@ -203,6 +204,8 @@ export function migrateLegacy({browser,server,output}={}) {
         req(db.prepare('SELECT count(*) AS count FROM '+table).get().count===list.length,'Count mismatch: '+table);
       }
       db.prepare('UPDATE task_number_sequence SET high_water=?').run(p.watermark);
+      p.result.legacyWechat=applyLegacyWechatHistory(db,{browser,server});
+      p.result.counts.audit_logs=db.prepare('SELECT COUNT(*) AS n FROM audit_logs').get().n;
       req(!db.prepare('PRAGMA foreign_key_check').get(),'Invalid migrated foreign keys');
       req(db.prepare('PRAGMA integrity_check').get().integrity_check==='ok','SQLite integrity verification failed');
     });

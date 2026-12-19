@@ -157,6 +157,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,hea
         }
         if(pathname==='/api/tasks/update') return send(200,{task:tasks.update(id,patch,{expectedRevision,actor:'web'})});
         if(pathname==='/api/tasks/transition') return send(200,{task:tasks.transition(id,action,{expectedRevision,result,actor:'web'})});
+        if(pathname==='/api/tasks/checklist') return send(200,{task:tasks.setStep(id,body.stepId,body.done,{expectedRevision,actor:'web'})});
         if(pathname==='/api/tasks/progress') return send(200,{task:tasks.recordProgress(id,text,{expectedRevision,actor:'web'})});
         if(pathname==='/api/reports/save') return send(200,{report:reports.saveReport({kind:body.kind,day:body.day,body:body.body,expectedRevision})});
         if(pathname==='/api/reviews/save') return send(200,{review:reports.saveReview(body)});

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { inTransaction } from './sqlite.mjs';
+import { checklistMetadata, taskChecklist } from './task-checklist.mjs';
 
 const open = new Set(['todo', 'doing', 'waiting']);
 const kinds = new Set(['web', 'weixin', 'dingtalk', 'feishu', 'hearing', 'harness', 'mcp', 'legacy']);
@@ -9,7 +10,7 @@ const fields = Object.freeze({ title:'title', notes:'notes', status:'status', li
   updatedAt:'updated_at', revision:'revision' });
 const writable = Object.keys(fields).slice(0,10);
 const select = 'SELECT t.id,n.number,' + Object.entries(fields).map(([js,sql])=>'t.'+sql+' AS '+js).join(',') +
-  ' FROM tasks t JOIN task_numbers n ON n.task_id=t.id';
+  ',t.legacy_json AS checklistSource FROM tasks t JOIN task_numbers n ON n.task_id=t.id';
 const makeError = (code,status,message) => Object.assign(new Error(message),{code,status});
 const invalid = m => makeError('INVALID_INPUT',400,m);
 const conflict = m => makeError('CONFLICT',409,m);
@@ -37,6 +38,11 @@ function time(value,label) {
 const optionalId=(value,label)=>value==null||value===''?null:text(value,label,240,true);
 const dayInBeijing=ms=>new Date(ms+8*3600000).toISOString().slice(0,10);
 const asObject=row=>row?{...row}:null;
+function asTask(row) {
+  if (!row) return null;
+  const {checklistSource, ...task} = row;
+  return {...task, steps:taskChecklist(checklistMetadata(checklistSource))};
+}
 
 export function createTaskService(db,{clock=Date.now,id=randomUUID}={}) {
   const byId=db.prepare(select+' WHERE t.id=?');
@@ -52,12 +58,14 @@ export function createTaskService(db,{clock=Date.now,id=randomUUID}={}) {
   const insertColumns=['id',...Object.values(fields)];
   const insert=db.prepare('INSERT INTO tasks('+insertColumns.join(',')+') VALUES('+insertColumns.map(()=>'?').join(',')+')');
   const save=db.prepare('UPDATE tasks SET '+Object.values(fields).map(c=>c+'=?').join(',')+' WHERE id=? AND revision=?');
+  const readMetadata=db.prepare('SELECT legacy_json FROM tasks WHERE id=?');
+  const saveMetadata=db.prepare('UPDATE tasks SET legacy_json=? WHERE id=?');
   const activitiesRead=db.prepare('SELECT id,kind,actor,detail,occurred_at AS occurredAt,recorded_at AS recordedAt FROM task_activities WHERE task_id=? ORDER BY recorded_at,rowid');
-  const get=taskId=>asObject(byId.get(text(taskId,'task id',240,true)));
+  const get=taskId=>asTask(byId.get(text(taskId,'task id',240,true)));
   function getByNumber(value) {
     if(typeof value==='string'&&/^#?[1-9]\d*$/.test(value)) value=Number(value.replace(/^#/,''));
     if(!Number.isSafeInteger(value)||value<=0) throw invalid('Invalid task number');
-    return asObject(byNumber.get(value));
+    return asTask(byNumber.get(value));
   }
   function list(options={}) {
     const {includeClosed=false,includeDeleted=false,projectId,listId}=object(options,'list options');
@@ -70,7 +78,7 @@ export function createTaskService(db,{clock=Date.now,id=randomUUID}={}) {
       if(ref===null) predicates.push('t.'+key+' IS NULL');
       else {predicates.push('t.'+key+'=?');bindings.push(ref);}
     }
-    return db.prepare(select+(predicates.length?' WHERE '+predicates.join(' AND '):'')+' ORDER BY n.number').all(...bindings).map(asObject);
+    return db.prepare(select+(predicates.length?' WHERE '+predicates.join(' AND '):'')+' ORDER BY n.number').all(...bindings).map(asTask);
   }
   function currentTime() {
     const now=clock();
@@ -148,10 +156,11 @@ export function createTaskService(db,{clock=Date.now,id=randomUUID}={}) {
       if(!task) throw missing();
       if(task.revision!==options.expectedRevision) throw conflict('Task revision changed');
       const now=Math.max(currentTime(),task.updatedAt);
-      const {next,kind,detail}=apply(task,now);
+      const {next,kind,detail,metadata}=apply(task,now);
       if(!next) return task;
       const updated={...next,updatedAt:now,revision:task.revision+1};
       if(save.run(...Object.keys(fields).map(key=>updated[key]),task.id,task.revision).changes!==1) throw conflict('Task revision changed');
+      if(metadata) saveMetadata.run(JSON.stringify(metadata),task.id);
       event(task.id,kind,options,now,detail);
       return get(task.id);
     });
@@ -204,9 +213,22 @@ export function createTaskService(db,{clock=Date.now,id=randomUUID}={}) {
     const detail=text(progress,'progress',40000,true);
     return mutate(taskId,options,task=>{
       if(task.deletedAt!==null||!open.has(task.status)) throw conflict('Task is not open');
-      return {next:{...task,status:task.status==='todo'?'doing':task.status},kind:'progress',detail};
+      return {next:{...task,status:task.status==='todo'&&options.advance!==false?'doing':task.status},kind:'progress',detail};
+    });
+  }
+  function setStep(taskId,stepId,done,options={}) {
+    text(stepId,'step id',240,true);
+    if(typeof done!=='boolean') throw invalid('Invalid step completion');
+    return mutate(taskId,options,task=>{
+      if(task.deletedAt!==null||!open.has(task.status)) throw conflict('Task is not open');
+      const step=task.steps.find(item=>item.id===stepId);
+      if(!step) throw makeError('NOT_FOUND',404,'Checklist item not found');
+      if(step.done===done) return {};
+      const metadata=checklistMetadata(readMetadata.get(task.id)?.legacy_json);
+      metadata.checklist=task.steps.map(item=>item.id===stepId?{...item,done}:item);
+      return {next:task,kind:'checklist',detail:(done?'勾选：':'取消勾选：')+step.title,metadata};
     });
   }
   const activities=taskId=>activitiesRead.all(text(taskId,'task id',240,true)).map(asObject);
-  return {create,get,getByNumber,list,update,transition,recordProgress,activities};
+  return {create,get,getByNumber,list,update,transition,recordProgress,setStep,activities};
 }

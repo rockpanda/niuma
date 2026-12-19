@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { inTransaction } from './sqlite.mjs';
+import { checkLegacyWechatOutbound, legacyWechatScheduleKey } from './legacy-wechat-outbound.mjs';
 
 const required = (value, name) => {
   if (typeof value !== 'string' || !value.trim() || value.length > 240) throw new TypeError('Invalid '+name);
@@ -57,16 +58,34 @@ export function createJobService(db,{clock=Date.now,id=randomUUID,maxAttempts=3,
     required(id,'id');
     return transaction(()=>sql("UPDATE automation_jobs SET state='cancelled',lease_until=NULL WHERE id=? AND state IN ('queued','running')",id).changes ? get(id):null);
   }
+  function historicalGate(channel,scheduleKey) {
+    if (channel!=='weixin') return null;
+    const legacy=/^[a-f0-9]{64}$/.test(scheduleKey)?scheduleKey:null;
+    const semantic=/^(brief|daily|weekly):(\d{4}-\d{2}-\d{2})$/.exec(scheduleKey);
+    let key=legacy;
+    if(semantic) {
+      try {key=legacyWechatScheduleKey({kind:semantic[1],date:semantic[2]});}
+      catch {return null;}
+    }
+    if(!key) return null;
+    const prior=checkLegacyWechatOutbound(db,{scheduleKey:key});
+    return prior.blocked?prior:null;
+  }
   function queueNotification({channel,bindingRef,scheduleKey}) {
     required(channel,'channel'); required(bindingRef,'bindingRef'); required(scheduleKey,'scheduleKey');
     return transaction(()=>{
+      const historical=historicalGate(channel,scheduleKey);
+      if(historical) return {id:null,...historical};
       sql("INSERT INTO notifications(id,channel,binding_ref,schedule_key,state) VALUES(?,?,?,?,'queued') ON CONFLICT(channel,binding_ref,schedule_key) DO NOTHING",id(),channel,bindingRef,scheduleKey);
       return one('SELECT * FROM notifications WHERE channel=? AND binding_ref=? AND schedule_key=?',channel,bindingRef,scheduleKey);
     });
   }
   function reserveNotification(id) {
+    if(id===null) return null; // already blocked during queueing
     required(id,'id');
     return transaction(()=>{
+      const current=getNotification(id);
+      if(!current||historicalGate(current.channel,current.scheduleKey)) return null;
       const now=time();
       // Record unknown first. A crash around delivery cannot cause a duplicate send.
       const r=sql(`UPDATE notifications SET state='unknown',attempt=attempt+1,attempted_at=?,failure_code=NULL
