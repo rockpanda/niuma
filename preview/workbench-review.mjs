@@ -53,7 +53,7 @@ async function seedReview() {
   const cookie = session.headers.get('set-cookie')?.split(';')[0]
   const message = await fetch(base + '/api/collab/im/paste', {
     method: 'POST', redirect: 'error', headers: { ...json, Origin: base, Cookie: cookie },
-    body: JSON.stringify({ clientId: 'demo:im-message', text: '示例：收到云平台演示环境信息，谢谢。' }),
+    body: JSON.stringify({ clientId: 'demo-im-message', text: '示例：收到云平台演示环境信息，谢谢。' }),
   })
   if (!message.ok) throw Error('无法加载示例消息')
 }
