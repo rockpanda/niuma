@@ -329,6 +329,12 @@ function keepCurrentNavInView(nav=$("sidebar-navigation")) {
   if(target.bottom>frame.bottom-5) nav.scrollTop+=target.bottom-frame.bottom+5;
   else if(target.top<frame.top+5) nav.scrollTop-=frame.top-target.top+5;
 }
+function mountWorkbenchCore(id,model) {
+  const ui=globalThis.NiumaBoardUI,host=$(id);
+  if(!host||typeof ui?.renderWorkbenchCore!=="function") return false;
+  ui.renderWorkbenchCore(host,model);
+  return true;
+}
 function renderNav() {
   const scrollArea=$("sidebar-navigation");
   const scrollTop=scrollArea?.scrollTop??0;
@@ -350,18 +356,24 @@ function renderNav() {
     const section=$(group+"-module");
     section.toggleAttribute("data-current",active);
     if(active&&viewChanged) section.open=true;
-    $(group+"-nav").innerHTML=ids.map(id=>{
-      if(isRemoteSyncWorkspace()&&["im","hearing","collab"].includes(id)) return "";
+    const buttons=ids.flatMap(id=>{
+      if(isRemoteSyncWorkspace()&&["im","hearing","collab"].includes(id)) return [];
       const entry=views.find(row=>row[0]===id)??advanced?.viewEntry(id);
-      if(!entry) return "";
+      if(!entry) return [];
       const [,label,glyph]=entry;
-      return button(id,id==="month"?"日历":label,icon(moduleGlyphs[id]??glyph),counts[id]);
-    }).join("");
+      return [{id,label:id==="month"?"日历":label,glyph:moduleGlyphs[id]??glyph,count:counts[id],current:currentEntry===id}];
+    });
+    if(!mountWorkbenchCore(group+"-nav",{kind:"nav",buttons})) {
+      $(group+"-nav").innerHTML=buttons.map(row=>button(row.id,row.label,icon(row.glyph),row.count)).join("");
+    }
   }
   $("list-module").toggleAttribute("data-current",inList);
   if(inList&&viewChanged) $("list-module").open=true;
-  $("list-nav").innerHTML=button("lists","清单管理",icon("layers"))+activeLists().map(l=>
-    button("list:"+l.id,l.name,'<i class="list-dot" style="color:'+l.color+'"></i>',tasks.filter(t=>!t.done&&t.list===l.id).length)).join("");
+  const listNav=[{id:"lists",label:"清单管理",glyph:"layers",current:currentEntry==="lists"},...activeLists().map(l=>({
+    id:"list:"+l.id,label:l.name,color:l.color,count:tasks.filter(t=>!t.done&&t.list===l.id).length,current:currentEntry==="list:"+l.id
+  }))];
+  if(!mountWorkbenchCore("list-nav",{kind:"nav",buttons:listNav})) $("list-nav").innerHTML=listNav.map(l=>
+    button(l.id,l.label,l.glyph?icon(l.glyph):'<i class="list-dot" style="color:'+l.color+'"></i>',l.count)).join("");
   if(scrollArea?.clientHeight) {
     scrollArea.scrollTop=scrollTop;
     if(viewChanged) keepCurrentNavInView(scrollArea);
@@ -402,7 +414,10 @@ function renderOverview(rows) {
   const overview=activeListView()?.archivedAt?"已归档，可在清单管理中恢复。":
     ({upcoming:"查看今天起七天内到期的任务。",inbox:"查看尚未归入清单的任务，包含已完成项。",done:""})[view]??"";
   const date=view==="today"?'<div class="hero-date">'+icon("calendar")+esc(dateLabel(today))+'</div>':"";
-  $("hero").innerHTML=pageHeading(esc(header),overview,"",date);
+  const key=moduleKey(view);
+  const glyph=key==="hearing"||key==="done"?"":moduleGlyphs[key]??(views.find(([id])=>id===key)??advanced?.viewEntry(key))?.[2]??"";
+  if(!mountWorkbenchCore("hero",{kind:"hero",title:header,summary:overview,date:view==="today"?dateLabel(today):"",glyph,tone:moduleAccents[key]??"neutral"}))
+    $("hero").innerHTML=pageHeading(esc(header),overview,"",date);
   const metrics=view==="today"?[
     ["scheduled","今日安排","calendar","#b6a4ff",rows.filter(t=>!t.done&&!taskIsOverdue(t)).length],
     ["overdue","待补逾期","alert","#f3a2a9",rows.filter(taskIsOverdue).length],
@@ -412,6 +427,7 @@ function renderOverview(rows) {
     ["completed","已完成","checkcircle","#87d6b6",rows.filter(t=>t.done&&!t.closedAt).length]
   ];
   $("metrics").hidden=view==="done"||!data.settings.showMetrics;
+  if(mountWorkbenchCore("metrics",{kind:"metrics",rows:metrics.map(([id,label,glyph,color,count])=>({id,label,glyph,color,count,active:filter===id}))})) return;
   $("metrics").innerHTML=metrics.map(([id,label,glyph,color,count])=>'<button class="metric'+(filter===id?' selected':'')+'" data-metric="'+id+'" aria-pressed="'+(filter===id)+'"'+tone(color)+'><span class="metric-icon">'+icon(glyph)+'</span><span><strong>'+count+'</strong><small>'+label+'</small></span></button>').join("");
 }
 const taskIsOverdue=t=>Boolean(!t.closedAt&&!t.done&&t.date&&t.date<today);
@@ -454,6 +470,31 @@ function taskSchedule(t) {
     :time(date,hour,label+(hour?" "+hour:""));
   return '<span class="task-date'+(!t.done&&t.date<today?' late':'')+'">'+icon("calendar")+
     '<span>'+(range?"日程 ":t.date?"截止 ":"开始 ")+value+'</span></span>';
+}
+function workbenchTaskCard(t) {
+  const [priority,color]=priorities[t.priority];
+  const steps=t.steps??[],badges=[];
+  if(advanced) {
+    if(t.repeat&&t.repeat!=="none") badges.push({icon:"repeat",title:repeatOptions[t.repeat],chip:true});
+    if(!t.closedAt&&(planner?.hasReminders(t)??(t.reminder&&t.reminder!=="none"))) badges.push({icon:"bell",title:"任务或子任务提醒",chip:true});
+    if(!t.closedAt&&!t.done&&stage(t)!=="todo") badges.push({text:stages[stage(t)]});
+    if(steps.length) badges.push({title:"子任务",text:steps.filter(step=>step.done).length+"/"+steps.length});
+    if(planner&&t.attachments?.length) badges.push({text:"附件 "+t.attachments.length});
+  }
+  const dayLabel=day=>{
+    if(day===today) return "今天";
+    const [year,month,date]=day.split("-");
+    return (year===today.slice(0,4)?"":year+"年")+Number(month)+"月"+Number(date)+"日";
+  };
+  const timeRecord=(day,hour,label)=>({value:day+(hour?"T"+hour:""),label});
+  const at=(day,hour)=>dayLabel(day)+(hour?" "+hour:"");
+  const end=t.date||t.startDate, hour=t.date?t.time:t.startTime;
+  const range=t.startDate&&t.date&&(t.startDate!==t.date||t.startTime&&t.time);
+  const schedule=end?{label:range?"日程":t.date?"截止":"开始",late:!t.done&&t.date<today,
+    times:range?[timeRecord(t.startDate,t.startTime,at(t.startDate,t.startTime)),timeRecord(t.date,t.time,t.startDate===t.date?t.time:at(t.date,t.time))]
+      :[timeRecord(end,hour,at(end,hour))]}:null;
+  return {id:t.id,title:t.title,done:Boolean(t.done),closed:Boolean(t.closedAt),priority,color,list:listName(t.list),
+    listColor:listColor(t.list),tags:t.tags.split(/[，,]/).map(s=>s.trim()).filter(Boolean),badges,schedule};
 }
 function taskHtml(t) {
   const [priority,color]=priorities[t.priority];
@@ -522,6 +563,17 @@ function renderCompleted() {
   const groupsHtml=rows.length?groupButton("*","全部完成",rows.length,!selected,"checkcircle","success")+groups.map(group=>
       groupButton("g:"+group.id,group.name,group.rows.length,selected?.id===group.id,
         group.id?(mode==="project"?"folder":"layers"):"inbox",group.id?(mode==="project"?"project":"planning"):"neutral")).join(""):"";
+  const groupModels=rows.length?[{id:"*",label:"全部完成",count:rows.length,pressed:!selected,glyph:"checkcircle",tone:"success"},...groups.map(group=>({
+    id:"g:"+group.id,label:group.name,count:group.rows.length,pressed:selected?.id===group.id,
+    glyph:group.id?(mode==="project"?"folder":"layers"):"inbox",tone:group.id?(mode==="project"?"project":"planning"):"neutral"
+  }))]:[];
+  if(mountWorkbenchCore("tasks",{kind:"completed",result:{mode,period,page,pages,count:rows.length,range:rangeLabel,groupCount:groups.length,
+    title:selected?.name??"完成明细",totalChosen:chosen.length,groups:groupModels.map(row=>({...row,share:100*row.count/rows.length})),
+    days:[...days].map(([day,items])=>({day,label:day?dateLabel(day)+(day.slice(0,4)!==today.slice(0,4)?" · "+day.slice(0,4):""):"",
+      rows:items.map(task=>{
+        const project=projectFor(task.projectId)?.name||"未分配项目",list=listName(task.list);
+        return {id:task.id,title:task.title,context:selected?(mode==="project"?list:project):[...new Set([project,list])].join(" · ")};
+      })}))}})) return;
   $("tasks").innerHTML='<section class="completed-workspace completion-archive" aria-label="完成任务总览">'+
     '<div class="completion-overview"><div class="completion-summary">'+visualMark("checkcircle","success","module")+
     '<div><div class="completion-number"><strong>'+rows.length+'</strong><span> 项完成</span></div>'+
@@ -574,13 +626,19 @@ function renderTasks(rows) {
   const groups=taskGroups(rows);
   const count=groups.reduce((sum,[,,items])=>sum+items.length,0);
   $("task-caption").textContent=count+" 项";
-  $("task-actions").innerHTML=
+  if(!mountWorkbenchCore("task-actions",{kind:"toolbar",filter,sort:data.settings.sort,filters:taskFilterChoices(),sorts:Object.entries(sorts)})) $("task-actions").innerHTML=
     '<span class="task-toolbar-select"><select id="task-status-filter" aria-label="筛选任务" data-control-icon="filter">'+
       options(taskFilterChoices(),filter)+'</select></span>'+
     '<span class="task-toolbar-select"><select id="task-sort-order" aria-label="排序方式" data-control-icon="sort">'+
       options(Object.entries(sorts),data.settings.sort)+'</select></span>';
   $("quick").hidden=view==="done"||Boolean(activeListView()?.archivedAt);
   $("quick").style.display=$("quick").hidden?"none":"";
+  const empty=filter==="any"?(view==="today"?"今天还没有安排。可以快速新建一项任务。":"这里还没有任务"):"没有符合当前筛选的任务";
+  if(mountWorkbenchCore("tasks",{kind:"tasks",empty,groups:groups.filter(([, ,items])=>items.length).map(([id,title,items])=>{
+    const show=taskGroupLimits.get(id)??taskGroupPageSize, folded=collapsed.has(id);
+    return {id,title,collapsed:folded,count:items.length,show,more:Math.max(0,Math.min(items.length-show,taskGroupPageSize)),
+      cards:folded?[]:items.slice(0,show).map(workbenchTaskCard)};
+  })})) return;
   $("tasks").innerHTML=groups.filter(g=>g[2].length).map(([id,label,items])=>{
     const limit=taskGroupLimits.get(id)??taskGroupPageSize, hidden=collapsed.has(id);
     const remaining=items.length-limit;
@@ -597,10 +655,15 @@ function renderCalendar() {
   const first=(calendarMonth.getDay()+6)%7;
   const last=new Date(yr,mo+1,0).getDate();
   const scheduled=activeTasks().filter(t=>!t.done&&(t.date||t.startDate));
-  const days=Array.from({length:Math.ceil((first+last)/7)*7},(_,i)=>{
-    const d=new Date(yr,mo,i-first+1), k=dateKey(d);
-    const classes=["day",d.getMonth()!==mo?"outside":"",k===today?"today":"",scheduled.some(t=>taskOnDay(t,k))?"has-task":""].join(" ");
-    return '<button class="'+classes+'" data-date="'+k+'" aria-label="'+esc(dateLabel(k))+'" aria-pressed="'+(view==="date"&&selectedDate===k)+'">'+d.getDate()+'</button>';
+  const cells=Array.from({length:Math.ceil((first+last)/7)*7},(_,i)=>{
+    const d=new Date(yr,mo,i-first+1), day=dateKey(d);
+    return {day,label:dateLabel(day),number:d.getDate(),outside:d.getMonth()!==mo,today:day===today,
+      scheduled:scheduled.some(t=>taskOnDay(t,day)),selected:view==="date"&&selectedDate===day};
+  });
+  if(mountWorkbenchCore("calendar",{kind:"calendar",year:yr,month:mo+1,cells})) return;
+  const days=cells.map(cell=>{
+    const classes=["day",cell.outside?"outside":"",cell.today?"today":"",cell.scheduled?"has-task":""].join(" ");
+    return '<button class="'+classes+'" data-date="'+cell.day+'" aria-label="'+esc(cell.label)+'" aria-pressed="'+cell.selected+'">'+cell.number+'</button>';
   });
   $("calendar").innerHTML='<div class="panel-title"><h2>'+icon("calendar")+'日历</h2><button class="icon-btn" data-action="today" aria-label="回到今天" title="回到今天">'+icon("target")+'</button></div>'+
     '<div class="calendar-header"><strong>'+yr+' 年 '+(mo+1)+' 月</strong><span class="calendar-nav"><button class="icon-btn" data-month="-1" aria-label="上个月">'+icon("left")+'</button><button class="icon-btn" data-month="1" aria-label="下个月">'+icon("right")+'</button></span></div>'+
@@ -609,6 +672,9 @@ function renderCalendar() {
 }
 function renderMilestones() {
   const list=activeTasks().filter(t=>!t.done&&t.milestone&&t.date).sort((a,b)=>a.date.localeCompare(b.date)||a.time.localeCompare(b.time));
+  if(mountWorkbenchCore("milestones",{kind:"milestones",count:list.length,items:list.slice(0,4).map(t=>({
+    id:t.id,title:t.title,list:listName(t.list),color:listColor(t.list),date:t.date,label:shortDate(t.date)
+  }))})) return;
   $("milestones").innerHTML='<div class="panel-title"><h2>'+icon("flag")+'近期交付节点</h2></div><div class="milestone-list">'+
     (list.slice(0,4).map(t=>'<button class="milestone" data-task="'+esc(t.id)+'"><i class="milestone-dot"'+tone(listColor(t.list))+'></i><span><strong class="mile-title">'+esc(t.title)+'</strong><small>'+esc(listName(t.list))+'</small></span><time datetime="'+t.date+'">'+shortDate(t.date)+'</time></button>').join("")||'<p class="settings-note">为带截止日期的任务标记交付节点后即可在这里查看。</p>')+'</div>'+
     (list.length?'<div class="panel-foot"><button data-action="milestones">查看全部节点 '+list.length+' '+(list.length===1?"项":"项")+'</button></div>':"");
@@ -640,6 +706,8 @@ function render() {
 }
 const dialog=$("dialog");
 function modal(title,body,headerAction="") {
+  const lastTaskEditor=$("task-vue-editor");
+  if(lastTaskEditor) globalThis.NiumaBoardUI?.unmountWorkbenchCore?.(lastTaskEditor);
   dialog.setAttribute("aria-labelledby","modal-title");
   $("dialog-body").innerHTML='<div class="modal"><div class="modal-head"><h2 id="modal-title">'+title+'</h2>'+headerAction+'<button class="icon-btn" data-close aria-label="关闭">'+icon("close")+'</button></div>'+body+'</div>';
   if(!dialog.open) dialog.showModal();
@@ -683,7 +751,33 @@ function taskEditor(existing,preset) {
   const hearingSource=typeof hearingSourceForTask==="function"?hearingSourceForTask(t):null;
   if(list?.deletedAt) return toast("请先到清单管理的「已归档」恢复该清单");
   const referenceButton=existing?'<span id="task-reference-slot"></span>':"";
-  modal(existing?"任务详情":"新建任务",'<form id="task-form"><div class="task-editor-body">'+
+  const ui=globalThis.NiumaBoardUI;
+  if(typeof ui?.renderWorkbenchTaskEditor==="function") {
+    modal(existing?"任务详情":"新建任务",'<div id="task-vue-editor" style="display:contents"></div>',referenceButton);
+    const fieldModel=(name,label,value,options)=>({name,label,value,options});
+    const dateModel=(name,label,type)=>({name,label,type,value:t[name]??""});
+    const activity=existing&&planner?activityEntries(t).map(({when,message})=>{
+      const at=new Date(when);
+      if(!Number.isFinite(at.getTime())) return {message};
+      return {message,date:at.toISOString(),label:at.toLocaleString("zh-CN",{hour12:false,year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"})};
+    }):[];
+    ui.renderWorkbenchTaskEditor($("task-vue-editor"),{
+      id:t.id,title:t.title,existing:Boolean(existing),tags:t.tags,notes:t.notes,hearing:hearingSource,closed:Boolean(t.closedAt),
+      personal:document.body?.dataset?.hearingPersonal==="true",milestone:Boolean(t.milestone),advanced:Boolean(advanced),planner:Boolean(planner),
+      info:[
+        fieldModel("list","所属清单",t.list||automaticListOption||"",editorListOptions),
+        fieldModel("projectId","所属项目",t.projectId??"",projectOptions()),
+        fieldModel("priority","优先级",t.priority,Object.entries(priorities).map(([id,value])=>[id,value[0]]))
+      ],
+      schedule:[...(planner?[dateModel("startDate","开始日期","date"),dateModel("startTime","开始时间","time")]:[]),
+        dateModel("date","截止日期","date"),dateModel("time","结束时间","time")],
+      stateFields:advanced?[fieldModel("repeat","重复",t.repeat??"none",Object.entries(repeatOptions)),
+        ...(!t.closedAt&&!t.done?[fieldModel("stage","状态",stage(t),Object.entries(stages).filter(([k])=>k!=="done"))]:[])]:[],
+      steps:t.steps??[],reminders:planner?taskReminders(t):[],
+      reminderChoices:planner?Object.entries(reminderSlots):advanced?Object.entries(reminderOptions):[],
+      reminderMode:t.reminder??"none",activity
+    });
+  } else modal(existing?"任务详情":"新建任务",'<form id="task-form"><div class="task-editor-body">'+
     field("任务名称",'<input name="title" maxlength="120" required'+attr("value",t.title)+'>')+
     (hearingSource?'<div class="task-hearing-source" aria-label="关联听记"><span class="task-hearing-caption">'+icon("note")+'关联听记</span>'+
       (hearingSource.deleted?'<span class="task-hearing-value">原听记已删除</span>':!existing?'<span class="task-hearing-value"'+attr("title",hearingSource.title)+'>'+esc(hearingSource.title)+'</span>':
@@ -1242,6 +1336,9 @@ function search(initial="") {
     const q=input.value.trim().toLocaleLowerCase();
     const matches=q?data.tasks.filter(t=>!listFor(t.list)?.deletedAt&&[t.title,t.tags,t.notes,listName(t.list),projectName(t.projectId)]
       .some(value=>value.toLocaleLowerCase().includes(q))).sort(compareTasks):[];
+    if(mountWorkbenchCore("search-results",{kind:"search",empty:q?"未找到匹配的任务":"输入关键字搜索全部任务",items:matches.slice(0,30).map(t=>({
+      id:t.id,title:t.title,description:"清单 "+listName(t.list)+" · 项目 "+projectName(t.projectId)+(t.done?" · 已完成":"")
+    }))})) return;
     $("search-results").innerHTML=matches.slice(0,30).map(t=>'<button class="result" data-task="'+esc(t.id)+'"><strong>'+esc(t.title)+'</strong><small>'+
       '清单 '+esc(listName(t.list))+' · 项目 '+esc(projectName(t.projectId))+(t.done?" · 已完成":"")+'</small></button>').join("")||
       '<p class="settings-note">'+(q?"未找到匹配的任务":"输入关键字搜索全部任务")+'</p>';

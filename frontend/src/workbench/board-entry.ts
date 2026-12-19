@@ -9,3 +9,5 @@ export function renderBoardGrid(target: HTMLElement, model: BoardModel) {
 export function unmountBoardGrid(target: HTMLElement) {
   render(null, target)
 }
+
+export { renderWorkbenchCore, unmountWorkbenchCore, renderWorkbenchTaskCard, renderWorkbenchTaskEditor } from "./core/entry"
