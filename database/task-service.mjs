@@ -145,7 +145,10 @@ export function createTaskService(db,{clock=Date.now,id=randomUUID}={}) {
       if(!Number.isSafeInteger(high)||high>=Number.MAX_SAFE_INTEGER) throw conflict('No available task number');
       reserve.run(task.id,high+1);
       insert.run(...insertColumns.map((_,i)=>i===0?task.id:task[Object.keys(fields)[i-1]]));
-      if(input.milestone===true) saveMetadata.run(JSON.stringify({milestone:true}),task.id);
+      const metadata={};
+      if(input.milestone===true)metadata.milestone=true;
+      if(input.manualProjectChoice===true&&task.projectId===null)metadata.projectAssignmentManual=true;
+      if(Object.keys(metadata).length)saveMetadata.run(JSON.stringify(metadata),task.id);
       if(src) sourceWrite.run(...src,task.id);
       event(task.id,'created',task.status==='done'?{...input,occurredOn:task.completedDate}:input,now);
       return get(task.id);
@@ -178,10 +181,13 @@ export function createTaskService(db,{clock=Date.now,id=randomUUID}={}) {
       if(!open.has(next.status)) throw invalid('Use a transition to complete or close');
       verifyRefs(next,task);
       const changed=writable.filter(k=>task[k]!==next[k]);
-      if(patch.milestone!==undefined&&patch.milestone!==task.milestone){
+      const milestoneChange=patch.milestone!==undefined&&patch.milestone!==task.milestone;
+      const manualUnassign=task.projectId!==null&&next.projectId===null&&options.actor!=='board-rule';
+      if(milestoneChange||manualUnassign){
         const metadata=checklistMetadata(readMetadata.get(task.id)?.legacy_json);
-        metadata.milestone=patch.milestone;
-        return {next,kind:'updated',detail:[...changed,'milestone'].join(','),metadata};
+        if(milestoneChange){metadata.milestone=patch.milestone;changed.push('milestone');}
+        if(manualUnassign)metadata.projectAssignmentManual=true;
+        return {next,kind:'updated',detail:changed.join(','),metadata};
       }
       return changed.length?{next,kind:'updated',detail:changed.join(',')}:{};
     });
@@ -218,6 +224,15 @@ export function createTaskService(db,{clock=Date.now,id=randomUUID}={}) {
       return {next:task,kind:action,detail};
     });
   }
+  function moveBoardStage(taskId,target,options={}) {
+    if(!open.has(target)&&target!=='done') throw invalid('Invalid board stage');
+    return mutate(taskId,options,(task,now)=>{
+      if(task.deletedAt!==null||task.status==='closed') throw conflict('Task is not on the board');
+      if(task.status===target)return {};
+      const next={...task,status:target,closedAt:null,completedDate:target==='done'?dayInBeijing(now):null};
+      return {next,kind:target==='done'?'complete':task.status==='done'?'reopen':'updated',detail:'board:'+target};
+    });
+  }
   function recordProgress(taskId,progress,options={}) {
     const detail=text(progress,'progress',40000,true);
     return mutate(taskId,options,task=>{
@@ -239,5 +254,5 @@ export function createTaskService(db,{clock=Date.now,id=randomUUID}={}) {
     });
   }
   const activities=taskId=>activitiesRead.all(text(taskId,'task id',240,true)).map(asObject);
-  return {create,get,getByNumber,list,update,transition,recordProgress,setStep,activities};
+  return {create,get,getByNumber,list,update,transition,moveBoardStage,recordProgress,setStep,activities};
 }

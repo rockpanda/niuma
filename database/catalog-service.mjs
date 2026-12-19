@@ -13,7 +13,36 @@ function aliases(value=[]) {
   if(!Array.isArray(value)||value.length>50) fail(400,'无效的项目别名');
   return [...new Set(value.map(alias=>string(alias,'别名',180)))];
 }
-const project=row=>row?{id:row.id,name:row.name,status:row.status,aliases:JSON.parse(row.aliases_json),archivedAt:row.deleted_at,deletedAt:row.deleted_at}:null;
+function legacyProject(row) {
+  const parsed=JSON.parse(row.legacy_json??'{}');
+  return parsed&&typeof parsed==='object'&&!Array.isArray(parsed)?parsed:{};
+}
+const metadataText=(data,key)=>typeof data[key]==='string'?data[key]:'';
+const project=row=>{
+  if(!row) return null;
+  const data=legacyProject(row);
+  return {id:row.id,name:row.name,status:row.status,aliases:JSON.parse(row.aliases_json),archivedAt:row.deleted_at,deletedAt:row.deleted_at,
+    owner:metadataText(data,'owner'),startDate:metadataText(data,'startDate'),dueDate:metadataText(data,'dueDate'),summary:metadataText(data,'summary')};
+};
+function projectMetadata(data,patch) {
+  if (patch.owner!==undefined) {
+    data.owner=patch.owner===''?'':string(patch.owner,'负责人',60);
+  }
+  if (patch.summary!==undefined) {
+    if(typeof patch.summary!=='string'||patch.summary.length>1500||/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(patch.summary)) fail(400,'无效的项目目标与说明');
+    data.summary=patch.summary.trim();
+  }
+  for(const [field,label] of [['startDate','计划开始日期'],['dueDate','计划完成日期']]) {
+    const value=patch[field];
+    if(value===undefined) continue;
+    if(value!==''&&(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value)||value<'1900-01-01'
+      ||!Number.isFinite(Date.parse(value))||new Date(value).toISOString().slice(0,10)!==value)) fail(400,'无效的'+label);
+    data[field]=value;
+  }
+  if((patch.startDate!==undefined||patch.dueDate!==undefined)&&data.startDate&&data.dueDate&&data.startDate>data.dueDate)
+    fail(400,'计划完成日期应晚于或等于开始日期');
+  return JSON.stringify(data);
+}
 const list=row=>{
   if(!row) return null;
   const color=JSON.parse(row.legacy_json??'{}')?.color;
@@ -39,11 +68,16 @@ export function createCatalogService(db,{clock=Date.now,id=randomUUID}={}) {
     if(!Number.isSafeInteger(v)) fail(400,'无效的清单位置');
     return v;
   };
+  function uniqueProjectName(value,current) {
+    const name=string(value,'项目名',60);
+    if(current?.name!==name&&listProjects().some(p=>p.id!==current?.id&&p.name.toLocaleLowerCase()===name.toLocaleLowerCase())) fail(409,'项目名称已存在');
+    return name;
+  }
   function createProject(input) {
     const key=string(input?.id??id(),'项目编号');
     if(getProject(key)) fail(409,'项目编号已存在');
-    db.prepare('INSERT INTO projects(id,name,status,aliases_json) VALUES(?,?,?,?)'
-    ).run(key,string(input?.name,'项目名',60),projectStatus(input?.status??'active'),JSON.stringify(aliases(input?.aliases)));
+    db.prepare('INSERT INTO projects(id,name,status,aliases_json,legacy_json) VALUES(?,?,?,?,?)'
+    ).run(key,uniqueProjectName(input?.name),projectStatus(input?.status??'active'),JSON.stringify(aliases(input?.aliases)),projectMetadata({},input));
     return getProject(key);
   }
   function createList(input) {
@@ -54,12 +88,12 @@ export function createCatalogService(db,{clock=Date.now,id=randomUUID}={}) {
     return getList(key);
   }
   function updateProject(key,patch={}) {
-    const prior=getProject(key);
+    const row=rowFor('projects',key),prior=project(row);
     if(!prior) fail(404,'项目不存在');
-    db.prepare('UPDATE projects SET name=?,status=?,aliases_json=? WHERE id=?').run(
-      patch.name===undefined?prior.name:string(patch.name,'项目名',60),
+    db.prepare('UPDATE projects SET name=?,status=?,aliases_json=?,legacy_json=? WHERE id=?').run(
+      patch.name===undefined?prior.name:uniqueProjectName(patch.name,prior),
       patch.status===undefined?prior.status:projectStatus(patch.status),
-      JSON.stringify(patch.aliases===undefined?prior.aliases:aliases(patch.aliases)),prior.id);
+      JSON.stringify(patch.aliases===undefined?prior.aliases:aliases(patch.aliases)),projectMetadata(legacyProject(row),patch),prior.id);
     return getProject(prior.id);
   }
   function updateList(key,patch={}) {

@@ -13,6 +13,13 @@ const hasDraft=computed(()=>Boolean(form.value||draft.value))
 watch(hasDraft,value=>{store.editing=value},{flush:'sync'})
 onUnmounted(()=>{store.editing=false})
 
+const priorityLabels:Record<string,string>={low:'低优先级',medium:'中优先级',high:'高优先级'}
+function templateMeta(t:TaskTemplate){
+  const list=store.data?.lists.find(r=>r.id===t.listId&&!r.archivedAt&&!r.deletedAt)?.name
+  const project=store.data?.projects.find(r=>r.id===t.projectId&&!r.archivedAt&&!r.deletedAt)?.name
+  const due=t.dueAfter===null?'':t.dueAfter===0?'当天截止':'套用后 '+t.dueAfter+' 天截止'
+  return [list,project,priorityLabels[t.priority],due].filter(Boolean).join(' · ')
+}
 const groups=computed(()=>[{name:'我的模板',rows:all.value.filter(t=>t.revision>0)},{name:'内置模板',rows:all.value.filter(t=>t.revision===0)}])
 async function load(){all.value=(await organizerApi.list()).templates;loading.value=false}
 onMounted(async()=>{try{await load()}catch(e){error.value=String(e instanceof Error?e.message:e);loading.value=false}})
@@ -69,7 +76,9 @@ function create(){
       <p v-if="!group.rows.length && !loading">暂无模板</p>
       <div class="form-grid">
         <article v-for="t in group.rows" :key="t.id" class="editor-panel">
-          <h3>{{ t.name }}</h3><p>{{ t.title || t.notes || (t.steps.length+' 个子任务') }}</p>
+          <h3>{{ t.name }}</h3><p v-if="templateMeta(t)" class="muted">{{ templateMeta(t) }}</p>
+          <ul v-if="t.steps.length" class="template-preview"><li v-for="(step,index) in t.steps.slice(0,4)" :key="index">{{ step }}</li></ul>
+          <p v-if="t.steps.length>4" class="muted">还有 {{ t.steps.length-4 }} 个子任务</p>
           <button class="ui-button ui-button--secondary" :disabled="busy || hasDraft" @click="start(t)">套用模板</button>
           <template v-if="t.revision"><button class="ui-button ui-button--secondary" :disabled="busy || hasDraft" @click="edit(t)">编辑模板</button>
             <button class="ui-button ui-button--secondary" v-if="remove!==t.id" :disabled="busy" @click="remove=t.id">删除模板</button>
@@ -80,3 +89,7 @@ function create(){
     </div>
   </section>
 </template>
+<style scoped>
+.template-preview{margin:8px 0;padding-inline-start:1.35em;overflow-wrap:anywhere}
+.template-preview li+li{margin-top:3px}
+</style>

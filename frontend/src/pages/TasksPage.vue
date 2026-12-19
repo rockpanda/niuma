@@ -24,6 +24,7 @@ const viewCopy = computed(() => props.scope === 'today' ? ['今日', day.value +
 const store = useWorkspace()
 const preferences=usePreferences()
 const initialDue=ref('')
+const initialSchedule=ref<Partial<TaskInput>>({})
 const taskDialog=ref<HTMLDialogElement>()
 const route = useRoute()
 const router = useRouter()
@@ -73,6 +74,13 @@ const metrics=computed(()=>props.scope==='today'?[
 const formattedToday=computed(()=>new Intl.DateTimeFormat('zh-CN',{month:'long',day:'numeric',weekday:'long',timeZone:'Asia/Shanghai'}).format(new Date(day.value+'T00:00:00Z')))
 const isOpen=(task: Task)=>!['done','closed'].includes(task.status)
 const overdue=(task: Task)=>isOpen(task)&&Boolean(task.dueDate&&task.dueDate<day.value)
+function taskSchedule(task:Task) {
+  const {startDate,startTime,dueDate,dueTime}=task
+  const label=(date:string,time?:string|null)=>(date===day.value?'今天':date.slice(5).replace('-','/'))+(time?' '+time:'')
+  if(startDate&&dueDate&&(startDate!==dueDate||startTime&&dueTime)) return '日程 '+label(startDate,startTime)+' 至 '+(startDate===dueDate&&dueTime?dueTime:label(dueDate,dueTime))
+  if(dueDate) return '截止 '+label(dueDate,dueTime)
+  return startDate?'开始 '+label(startDate,startTime):''
+}
 const search = ref(typeof route.query.q === 'string' ? route.query.q : '')
 const status = ref(typeof route.query.status === 'string' ? route.query.status : 'all')
 const projectId = computed(() => typeof route.query.project === 'string' ? route.query.project : '')
@@ -99,7 +107,7 @@ const groups = computed(() => {
   ].map(([key, title, detail]) => ({ key, title, detail, tasks: visible.value.filter(task => quadrantForTask(task, day.value) === key)
     .sort((a,b) => (a.dueDate || '9999').localeCompare(b.dueDate || '9999') || a.number - b.number) }))
   const sorted=[...visible.value].sort((a,b)=>{
-    const date=()=>(a.dueDate||'9999').localeCompare(b.dueDate||'9999')
+    const date=()=>(a.dueDate||'9999').localeCompare(b.dueDate||'9999')||(a.dueTime||'99:99').localeCompare(b.dueTime||'99:99')
     const rank=(t:Task)=>({high:3,medium:2,low:1}[t.priority as 'high'|'medium'|'low']??0)
     return sort.value==='newest'? b.number-a.number : sort.value==='date'?date()||b.number-a.number : rank(b)-rank(a)||date()||b.number-a.number
   })
@@ -149,6 +157,7 @@ function edit(mode: 'create' | 'edit' | 'progress' | 'complete' | 'close', task?
 }
 function close() {
   initialDue.value=''
+  initialSchedule.value={}
   taskDialog.value?.close()
   editor.value = null
   store.editing = false
@@ -178,14 +187,40 @@ onMounted(async()=>{
   window.addEventListener("focus",refreshDate)
   onUnmountCleanup=()=>window.removeEventListener("focus",refreshDate)
 })
-watch(()=>route.query.create,async request=>{
-  if(request!=='1'||store.editing||store.busy) return
-  const target=validDay(route.query.day)?route.query.day:''
-  const {create:_,...query}=route.query
-  if(route.query.scheduled!=='1') delete query.day
-  await router.replace({query})
-  initialDue.value=target
-  edit('create')
+const validTime=(value:unknown):value is string=>typeof value==='string'&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)
+let handlingTaskRoute=false
+watch([()=>route.fullPath,()=>store.data,()=>store.busy,()=>store.editing],async ([_path,data,busy,editing])=>{
+  const before=route.query
+  const name=route.name
+  const editingLink=name==='tasks'&&before.edit==='1'
+  if((!editingLink&&before.create!=='1')||!data||busy||editing||handlingTaskRoute) return
+  const query={...before}
+  handlingTaskRoute=true
+  try {
+    if(editingLink) {
+      const number=before.q
+      const target=typeof number==='string'&&/^#[1-9]\d*$/.test(number)
+        ? data.tasks.find(task=>task.deletedAt===null&&'#'+task.number===number) : undefined
+      delete query.edit
+      const failure=await router.replace({query})
+      if(failure||route.name!==name||route.query.q!==number||route.query.edit!==undefined) return
+      if(target) edit('edit',target)
+      else store.tell('没有找到该任务。',true)
+      return
+    }
+    const due=validDay(before.day)?before.day:''
+    const start=validDay(before.startDate)?before.startDate:''
+    const startTime=validTime(before.startTime)?before.startTime:''
+    const dueTime=validTime(before.dueTime)?before.dueTime:''
+    const timed=Boolean(due&&start&&startTime&&dueTime&&(start<due||start===due&&startTime<dueTime))
+    for(const key of ['create','startDate','startTime','dueTime']) delete query[key]
+    if(before.scheduled!=='1') delete query.day
+    const failure=await router.replace({query})
+    if(failure||route.name!==name||route.query.create!==undefined) return
+    initialDue.value=due
+    initialSchedule.value=timed?{startDate:start,startTime,dueTime}:{}
+    edit('create')
+  } finally {handlingTaskRoute=false}
 },{immediate:true})
 onUnmounted(()=>{ if(dateTimer!==undefined) clearInterval(dateTimer); onUnmountCleanup?.() })
 async function setStep(task: Task, stepId: string, done: boolean) {
@@ -254,7 +289,7 @@ async function reopen(task: Task) {
                     <span class="legacy-task-meta">
                       <span>{{ lookup('lists',task.listId) || (task.listId?'已归档清单':'收集箱') }}</span>
                       <span v-if="task.projectId">{{ lookup('projects',task.projectId) || '已归档项目' }}</span>
-                      <span v-if="task.dueDate" class="legacy-task-date" :class="{ late:overdue(task) }">{{ task.dueDate.slice(5).replace('-','/') }}{{ task.dueTime?' '+task.dueTime:'' }}</span>
+                      <span v-if="task.dueDate || task.startDate" class="legacy-task-date" :class="{ late:overdue(task) }">{{ taskSchedule(task) }}</span>
                       <StatusBadge v-if="['doing','waiting','closed'].includes(task.status)" :status="task.status" />
                     </span>
                   </button>
@@ -271,7 +306,7 @@ async function reopen(task: Task) {
         </div>
       </section>
       <dialog ref="taskDialog" class="classic-dialog legacy-task-dialog" aria-label="任务详情" @cancel.prevent="!store.busy&&cancel()">
-      <TaskEditor v-if="editor?.mode === 'create' || editor?.mode === 'edit'" :key="editor.mode === 'edit' ? editor.task.id : 'create'" :task="editor.mode === 'edit' ? editor.task : undefined" :project-id="projectId || undefined" :list-id="props.scope === 'inbox' ? '' : listId || undefined" :initial="{dueDate:initialDue||null}" @save="saveTask" @cancel="cancel" />
+      <TaskEditor v-if="editor?.mode === 'create' || editor?.mode === 'edit'" :key="editor.mode === 'edit' ? editor.task.id : 'create'" :task="editor.mode === 'edit' ? editor.task : undefined" :project-id="projectId || undefined" :list-id="props.scope === 'inbox' ? '' : listId || undefined" :initial="{...initialSchedule,dueDate:initialDue||null}" @save="saveTask" @cancel="cancel" />
       <TaskProgress v-else-if="editor" :key="editor.task.id + editor.mode" :task="editor.task" :mode="editor.mode" @save="saveProgress" @cancel="cancel" />
       </dialog>
     </div>

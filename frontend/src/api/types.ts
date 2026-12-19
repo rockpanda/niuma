@@ -2,6 +2,16 @@ export type TaskStatus = 'todo' | 'doing' | 'waiting' | 'done' | 'closed'
 export type ReportKind = 'daily' | 'weekly'
 export type TaskAction = 'complete' | 'close' | 'reopen'
 export type CatalogKind = 'projects' | 'lists'
+export type ProjectStatus = 'planned' | 'active' | 'paused' | 'completed'
+export interface ProjectInput {
+  name: string
+  owner: string
+  status: ProjectStatus
+  startDate: string
+  dueDate: string
+  aliases: string[]
+  summary: string
+}
 
 export interface CatalogEntry {
   id: string
@@ -9,6 +19,10 @@ export interface CatalogEntry {
   status?: string
   color?: string
   aliases?: string[]
+  owner?: string
+  startDate?: string
+  dueDate?: string
+  summary?: string
   archivedAt?: number | null
   deletedAt?: number | null
 }
@@ -37,6 +51,7 @@ export interface Task {
   completedDate: string | null
   closedAt: number | null
   deletedAt: number | null
+  createdAt?: number
   revision: number
 }
 

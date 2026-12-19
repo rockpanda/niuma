@@ -1,4 +1,5 @@
 import type { CatalogKind, ReportKind, Task, TaskAction, TaskInput, Workspace, MeetingPage, MeetingDetail, MessagePage, MessageDetail, OperationsPage, MessageGroup, Page, Review } from './types'
+import type { CatalogEntry, ProjectInput } from './types'
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -40,6 +41,10 @@ export const api = {
   login: (key: string) => request('session', { key }),
   workspace: (kind: ReportKind, day: string) =>
     request<Workspace>('workspace?' + new URLSearchParams({ kind, day })),
+  createBoardTask: (input: Pick<TaskInput,'title'|'status'|'projectId'|'listId'>) => request<{task:Task}>('board/tasks',input),
+  moveBoardTask: (task:Task,status:Task['status']) => request<{task:Task}>('board/stage',{id:task.id,expectedRevision:task.revision,status}),
+  assignBoardTasks: () => request<{assigned:number;remaining:number;batchId:string|null}>('board/assign-unassigned',{}),
+  undoBoardAssignment: (batchId:string) => request<{undone:number;skipped:number}>('board/undo-assignment',{batchId}),
   createTask: (input: TaskInput) => request<{ task: Task }>('tasks/create', input),
   updateTask: (task: Task, patch: TaskInput) => request('tasks/update', {
     id: task.id, expectedRevision: task.revision, patch,
@@ -54,6 +59,8 @@ export const api = {
     id: task.id, expectedRevision: task.revision, action, result,
   }),
   createCatalog: (kind: CatalogKind, name: string) => request(kind + '/create', { name }),
+  createProject: (input: ProjectInput) => request<{ project: CatalogEntry; assigned?: number }>('projects/create', input),
+  updateProject: (id: string, patch: ProjectInput) => request<{ project: CatalogEntry; assigned?: number }>('projects/update', { id, patch }),
   saveReport: (kind: ReportKind, day: string, body: string, expectedRevision: number) =>
     request('reports/save', { kind, day, body, expectedRevision }),
 }

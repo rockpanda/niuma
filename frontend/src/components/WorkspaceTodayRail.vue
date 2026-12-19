@@ -30,12 +30,12 @@ const milestones=computed(()=>openTasks.value.filter(t=>t.milestone&&t.dueDate).
         <span v-for="weekDay in '一二三四五六日'" :key="weekDay" class="muted">{{ weekDay }}</span>
         <RouterLink v-for="date in monthDays(month)" :key="date" :aria-label="date" :aria-current="date===day?'date':undefined" :class="{outside:date.slice(0,7)!==month, today:date===day, scheduled:marks.has(date)}" :to="{name:'tasks',query:{day:date,scheduled:'1'}}">{{ Number(date.slice(8)) }}</RouterLink>
       </div>
-      <footer class="classic-panel-foot"><RouterLink :to="{name:'calendar',query:{month}}">打开完整日历</RouterLink></footer>
+      <footer class="classic-panel-foot"><RouterLink :to="{name:'calendar',query:{day:month===day.slice(0,7)?day:month+'-01'}}">打开完整日历</RouterLink></footer>
     </section>
     <section class="classic-panel">
       <header class="classic-panel-title"><h2><WorkspaceIcon name="flag"/>近期交付节点</h2></header>
       <p v-if="!milestones.length" class="muted">为带截止日期的任务标记交付节点后即可在这里查看。</p>
-      <RouterLink v-for="task in milestones.slice(0,4)" :key="task.id" class="classic-milestone" :to="{name:'tasks',query:{q:'#'+task.number}}"><i aria-hidden="true"/><span><strong>{{ task.title }}</strong><small>{{ workspace.data?.lists.find(x=>x.id===task.listId)?.name??'收集箱' }}</small></span><time :datetime="task.dueDate!">{{ task.dueDate!.slice(5).replace('-','/') }}</time></RouterLink>
+      <RouterLink v-for="task in milestones.slice(0,4)" :key="task.id" class="classic-milestone" :to="{name:'tasks',query:{q:'#'+task.number,edit:'1'}}"><i aria-hidden="true"/><span><strong>{{ task.title }}</strong><small>{{ workspace.data?.lists.find(x=>x.id===task.listId)?.name??'收集箱' }}</small></span><time :datetime="task.dueDate!">{{ task.dueDate!.slice(5).replace('-','/') }}</time></RouterLink>
     </section>
   </aside>
 </template>

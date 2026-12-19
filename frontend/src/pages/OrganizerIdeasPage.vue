@@ -5,6 +5,7 @@ import { useWorkspace } from '../stores/workspace'
 const store=useWorkspace()
 const taskNumber=ref<number|null>(null)
 const ideas=ref<Idea[]>([]), categories=ref<Category[]>([])
+const quickTitle=ref(''), quickInput=ref<HTMLInputElement|null>(null)
 const query=ref(''), filter=ref('all'), busy=ref(false), error=ref(''), notice=ref(''), loading=ref(true)
 const form=ref<{id:string;revision:number;title:string;categoryId:string;tags:string;body:string;url:string}|null>(null)
 const categoryForm=ref<{id:string;revision:number;name:string}|null>(null)
@@ -15,7 +16,7 @@ watch(hasDraft,value=>{store.editing=value},{flush:'sync'})
 onUnmounted(()=>{store.editing=false})
 
 const shown=computed(()=>ideas.value.filter(r=>(filter.value==='all'||(r.categoryId??'none')===filter.value)&&
-  query.value.trim().toLowerCase().split(/\s+/).every(w=>(r.title+' '+r.body+' '+r.tags).toLowerCase().includes(w))))
+  query.value.trim().toLowerCase().split(/\s+/).every(w=>(r.title+' '+r.body+' '+r.tags+' '+r.url).toLowerCase().includes(w))))
 const name=(id:string|null)=>categories.value.find(c=>c.id===id)?.name??'未分类'
 async function load(){const data=await organizerApi.list();ideas.value=data.ideas;categories.value=data.categories;loading.value=false}
 onMounted(async()=>{try{await load()}catch(e){error.value=e instanceof Error?e.message:'暂时无法读取灵感';loading.value=false}})
@@ -23,6 +24,18 @@ async function run(fn:()=>Promise<void>){
   if(busy.value)return
   busy.value=true;error.value='';notice.value=''
   try{await fn()}catch(e){error.value=e instanceof Error?e.message:'操作未完成'}finally{busy.value=false}
+}
+async function quickSave(){
+  const title=quickTitle.value.trim()
+  if(!title||loading.value||busy.value||hasDraft.value)return
+  const categoryId=filter.value==='all'?(categories.value.find(c=>c.id==='idea')?.id??null):
+    filter.value==='none'?null:categories.value.find(c=>c.id===filter.value)?.id??null
+  await run(async()=>{
+    await organizerApi.save('ideas',{title,categoryId,tags:'',body:'',url:''})
+    // Clear only once the write succeeds; a failed reload must not create a second record.
+    quickTitle.value='';query.value='';await load();notice.value='灵感已保存'
+  })
+  quickInput.value?.focus()
 }
 function edit(r?:Idea){
   conversion.value=null;confirm.value=''
@@ -79,6 +92,10 @@ function create(){
       <p>记录内容、来源链接与标签将保留在任务描述中。</p>
       <button class="ui-button ui-button--primary" :disabled="busy">创建任务</button> <button class="ui-button ui-button--secondary" type="button" @click="conversion=null">取消</button>
     </form>
+    <form class="idea-quick" @submit.prevent="quickSave">
+      <input ref="quickInput" v-model="quickTitle" aria-label="快速记录" required maxlength="120" placeholder="输入记录标题，回车保存" :disabled="loading||busy||hasDraft">
+      <button class="ui-button ui-button--secondary" type="submit" :disabled="loading||busy||hasDraft||!quickTitle.trim()">快速记录</button>
+    </form>
     <div class="form-grid"><label class="ui-field">搜索灵感<input v-model="query" type="search" placeholder="标题、内容或标签"></label>
       <label class="ui-field">分类筛选<select v-model="filter"><option value="all">全部</option><option value="none">未分类</option><option v-for="c in categories" :key="c.id" :value="c.id">{{ c.name }}</option></select></label></div>
     <p v-if="loading">正在加载灵感…</p><p v-else-if="!shown.length">没有匹配的记录。</p>
@@ -95,3 +112,8 @@ function create(){
     </div>
   </section>
 </template>
+<style scoped>
+.idea-quick{display:flex;align-items:center;gap:8px;min-width:0;padding:7px 9px;border:1px solid var(--line);border-radius:9px;background:var(--panel)}
+.idea-quick input{flex:1;min-width:0;border:0;background:transparent;color:inherit;padding:6px 4px}
+.idea-quick .ui-button{flex:none;white-space:nowrap}
+</style>

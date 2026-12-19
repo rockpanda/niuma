@@ -1,3 +1,4 @@
+import {createBoardService} from './board-service.mjs';
 import {createOrganizer} from './organizer-service.mjs';
 import {readLegacyLayoutPreference} from './legacy-layout.mjs';
 import {createServer} from 'node:http';
@@ -66,6 +67,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,hea
   const tasks=createTaskService(db,{clock}), catalog=createCatalogService(db,{clock}), reports=createReportService(db,{clock});
   const intake=createIntakeService(db,{clock});
   const organizer=createOrganizer(db,{tasks,catalog,clock});
+  const board=createBoardService(db,{tasks,catalog,clock});
   const sessions=new Map(), ttl=12*3600000, maxSessions=10;
   const events=createPreviewEvents(db,{clock,sessionActive:(token,now)=>(sessions.get(token)??0)>now});
   let failures=[];
@@ -162,8 +164,12 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,hea
           const {title,notes,projectId,listId,dueDate,dueTime,startDate,startTime,priority,status,milestone}=body;
           if(status!==undefined&&!["todo","doing","waiting"].includes(status)) fail(400,"无效的初始任务状态");
           const assignment=catalog.matchAssignment({kind:'web',title,notes:notes??'',projectId,listId});
-          return send(201,{task:tasks.create({title,notes,dueDate,dueTime,startDate,startTime,priority,status,milestone,...assignment,actor:'web'})});
+          return send(201,{task:tasks.create({title,notes,dueDate,dueTime,startDate,startTime,priority,status,milestone,manualProjectChoice:projectId===null,...assignment,actor:'web'})});
         }
+        if(pathname==='/api/board/tasks') return send(201,{task:board.quickCreate(body)});
+        if(pathname==='/api/board/stage') return send(200,{task:tasks.moveBoardStage(id,body.status,{expectedRevision,actor:'web'})});
+        if(pathname==='/api/board/assign-unassigned') return send(200,board.assignUnassigned());
+        if(pathname==='/api/board/undo-assignment') return send(200,board.undoAssignment(body.batchId));
         if(pathname==='/api/tasks/update') return send(200,{task:tasks.update(id,patch,{expectedRevision,actor:'web'})});
         if(pathname==='/api/tasks/transition') return send(200,{task:tasks.transition(id,action,{expectedRevision,result,actor:'web'})});
         if(pathname==='/api/tasks/checklist') return send(200,{task:tasks.setStep(id,body.stepId,body.done,{expectedRevision,actor:'web'})});
@@ -175,7 +181,8 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,hea
         if(pathname==='/api/meetings/task') return send(201,{task:intake.createMeetingTask(body)});
         if(pathname==='/api/messages/convert') return send(201,{task:intake.convertMessage(body)});
         if(pathname==='/api/messages/archive') return send(200,{message:intake.archiveMessage(body)});
-        if(pathname==='/api/projects/create') return send(201,{project:catalog.createProject({name:body.name})});
+        if(pathname==='/api/projects/create') return send(201,{project:catalog.createProject(body)});
+        if(pathname==='/api/projects/update') return send(200,{project:catalog.updateProject(id,patch)});
         if(pathname==='/api/lists/create') return send(201,{list:catalog.createList({name:body.name})});
       }
       fail(404,'接口不存在');

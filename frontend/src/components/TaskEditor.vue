@@ -25,10 +25,10 @@ const values = ref({
   projectId: props.task ? props.task.projectId ?? '' : props.projectId ?? auto,
   listId: props.task ? props.task.listId ?? '' : props.listId ?? auto,
   status: (props.task?.status ?? 'todo') as TaskStatus,
-  startDate: props.task?.startDate ?? '',
-  startTime: props.task?.startTime ?? '',
+  startDate: props.task?.startDate ?? props.initial?.startDate ?? '',
+  startTime: props.task?.startTime ?? props.initial?.startTime ?? '',
   dueDate: props.task?.dueDate ?? props.initial?.dueDate ?? '',
-  dueTime: props.task?.dueTime ?? '',
+  dueTime: props.task?.dueTime ?? props.initial?.dueTime ?? '',
 })
 watch(()=>values.value.startDate,value=>{if(!value)values.value.startTime=''})
 watch(()=>values.value.dueDate,value=>{if(!value)values.value.dueTime=''})

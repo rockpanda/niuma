@@ -8,6 +8,31 @@ try {
   if(error.code!=='ERR_UNKNOWN_BUILTIN_MODULE'||!error.message.includes('node:sqlite')||Number(process.versions.node.split('.')[0])>=24) throw error;
 }
 const gate={skip:!database};
+test('项目编辑读回旧版字段，保留无关 JSON，验证日期并允许清空字段',gate,t=>{
+  const {db,service:s}=fixture(t);
+  db.prepare('UPDATE projects SET legacy_json=? WHERE id=?').run(JSON.stringify({owner:'负责人甲',startDate:'2026-01-02',dueDate:'2026-02-01',summary:'旧说明',unknown:{saved:true}}),'a');
+  assert.equal(s.getProject('a').owner,'负责人甲');
+  assert.throws(()=>s.updateProject('a',{dueDate:'2026-02-30'}),{status:400});
+  assert.throws(()=>s.updateProject('a',{startDate:'2026-03-01'}),{status:400});
+  const result=s.updateProject('a',{owner:'',status:'paused',aliases:['新名称'],dueDate:'',summary:'步骤一\n步骤二'});
+  assert.equal(result.startDate,'2026-01-02');
+  assert.equal(result.owner,'');
+  assert.equal(result.dueDate,'');
+  assert.equal(result.summary,'步骤一\n步骤二');
+  assert.equal(result.status,'paused');
+  assert.deepEqual(result.aliases,['新名称']);
+  assert.deepEqual(JSON.parse(db.prepare('SELECT legacy_json FROM projects WHERE id=?').get('a').legacy_json).unknown,{saved:true});
+  const created=s.createProject({name:'新建项目',status:'planned',owner:'负责人乙',startDate:'2028-02-29',dueDate:'2028-02-29'});
+  assert.equal(created.owner,'负责人乙');
+  assert.equal(created.status,'planned');
+  assert.equal(created.dueDate,'2028-02-29');
+  const other=s.createProject({id:'english-1',name:'Example Project'});
+  assert.throws(()=>s.createProject({id:'english-2',name:'example project'}),{status:409});
+  assert.throws(()=>s.updateProject('a',{name:'EXAMPLE PROJECT'}),{status:409});
+  assert.equal(s.updateProject(other.id,{name:'Example Project'}).name,'Example Project');
+  s.archiveProject(other.id);
+  assert.equal(s.updateProject('a',{name:'example project'}).name,'example project');
+});
 function fixture(t) {
   const db=database.openDatabase(':memory:');
   t.after(()=>db.close());
