@@ -15,9 +15,10 @@ import SourceTasks from '../components/SourceTasks.vue'
 import TaskEditor from '../components/TaskEditor.vue'
 
 const route=useRoute(),store=useWorkspace()
-const labels:Record<MessageGroup,string>={task:'任务记录',pending:'待确认',archived:'已归档',reconcile:'待对账'}
+type VisibleGroup=Exclude<MessageGroup,'reconcile'>
+const labels:Record<VisibleGroup,string>={task:'任务记录',pending:'待确认',archived:'已归档'}
 const sourceName=(value:string)=>({weixin:'微信机器人',wechat:'微信',dingtalk:'企业钉钉',feishu:'飞书'} as Record<string,string>)[value]??value
-const group=computed<MessageGroup>(()=>Object.hasOwn(labels,queryString(route.query.group))?queryString(route.query.group) as MessageGroup:'task')
+const group=computed<VisibleGroup>(()=>Object.hasOwn(labels,queryString(route.query.group))?queryString(route.query.group) as VisibleGroup:'task')
 const q=ref(queryString(route.query.q)),channel=ref(queryString(route.query.channel))
 const {result,detail,selected,loading,error,change,load}=useIntakePage<MessageRow,MessageDetail,MessagePage>(
   ()=>api.messages({q:queryString(route.query.q),channel:queryString(route.query.channel),group:group.value,page:queryString(route.query.page,'1')}),
@@ -93,7 +94,6 @@ async function archive(restore=false) {
               <details class="inbox-original"><summary>消息原文</summary><blockquote class="message-original">{{ detail.body||'消息内容为空' }}</blockquote></details>
             </template>
             <div v-else class="inbox-original"><h2>消息原文</h2><blockquote class="message-original">{{ detail.body||'消息内容为空' }}</blockquote></div>
-            <p v-if="detail.group==='reconcile'" class="reconcile-note">旧版处理记录或任务投影待对账，请先核对历史数据。</p>
             <TaskEditor v-if="converting&&original" heading="确认任务" :initial="{title:original.body.slice(0,240),notes:original.body.slice(0,40000)}" @save="convert" @cancel="close" />
             <div v-else class="inbox-actions">
               <UiButton v-if="detail.canArchive" :disabled="loading||store.editing||store.busy" @click="archive()">归档消息</UiButton>
@@ -106,7 +106,7 @@ async function archive(restore=false) {
           <section v-else class="inbox-detail"><EmptyState title="选择一条消息" detail="查看原文及处理进度。" /></section>
         </div>
         <section v-else class="inbox-empty">
-          <EmptyState :title="loading?'正在读取消息…':route.query.q||route.query.channel?'没有匹配的消息':group==='pending'?'暂时没有待确认消息':group==='task'?'还没有任务记录':group==='archived'?'还没有归档消息':'没有待对账消息'" :detail="!loading&&!route.query.q&&!route.query.channel&&group==='task'?'消息转成任务后，可在这里查看任务进度和原文。':undefined" />
+          <EmptyState :title="loading?'正在读取消息…':route.query.q||route.query.channel?'没有匹配的消息':group==='pending'?'暂时没有待确认消息':group==='task'?'还没有任务记录':'还没有归档消息'" :detail="!loading&&!route.query.q&&!route.query.channel&&group==='task'?'消息转成任务后，可在这里查看任务进度和原文。':undefined" />
           <UiButton v-if="group==='task'&&(result?.counts.pending??0)>0" @click="change({group:'pending',q:undefined,channel:undefined,page:undefined,id:undefined})">查看 {{ result?.counts.pending }} 条待确认</UiButton>
         </section>
       </div>
@@ -117,7 +117,7 @@ async function archive(restore=false) {
 .inbox-workbench{container-type:inline-size;min-width:0}
 .inbox-toolbar,.inbox-search,.inbox-search-box,.inbox-search-status,.inbox-meta,.inbox-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .inbox-toolbar{margin-bottom:13px;flex-wrap:nowrap}
-.inbox-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;flex:1;min-width:0;padding:4px;background:var(--bg);border:1px solid var(--line);border-radius:11px}
+.inbox-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;flex:1;min-width:0;padding:4px;background:var(--bg);border:1px solid var(--line);border-radius:11px}
 .inbox-tabs button{display:flex;align-items:center;justify-content:center;gap:5px;min-width:0;padding:7px 5px;min-height:34px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--muted);white-space:nowrap;font-size:13px}
 .inbox-tabs button[aria-pressed=true]{background:#322849;border-color:#655585;color:#eee5ff}
 .inbox-tabs b{font-size:11px;color:var(--accent);border-radius:5px;background:#292239;padding:2px 5px}

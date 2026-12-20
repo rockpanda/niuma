@@ -339,16 +339,18 @@ try {
   assert.deepEqual(db.prepare('SELECT body,state FROM messages WHERE id=?').get(compoundId),Object.assign(Object.create(null),{body:null,state:'deleted'}));
   assert.equal(intake.acceptDraft({...first,itemKey:'new-key'}).state,'deleted');
   for(const t of [a,b]) assert.equal(createTaskService(db).get(t.id).number,t.number);
-  await clickVisible('[data-im-group="reconcile"]');
-  await clickVisible('[data-im-select="fixture-reconcile"]');
-  await poll(()=>evaluate("document.querySelector('.im-detail')?.innerText.includes('这里只可查看原文')"),'legacy reconcile record is visible with read-only explanation');
-  assert.ok(await evaluate("document.querySelector('.im-original')?.innerText.includes('待对账合成消息原文')"));
-  assert.ok(await evaluate("!document.querySelector('#im-convert-form,#im-archive,#im-restore,#im-delete-archive,[data-im-task-action]')"));
+  const expectedGroups=['tasks','inbox','archive'];
+  const displayedGroups=()=>evaluate("Array.from(document.querySelectorAll('.im-tabs [data-im-group]')).map(t=>t.dataset.imGroup)");
+  assert.deepEqual(await displayedGroups(),expectedGroups);
+  for (const group of expectedGroups) {
+    await clickVisible('[data-im-group="'+group+'"]');
+    await poll(()=>evaluate("!imInboxRequest && !imInbox.error && imInbox.group==="+JSON.stringify(group)),'ordinary inbox group '+group);
+    assert.ok(await evaluate("!document.querySelector('[data-im-select=fixture-reconcile]')"));
+  }
   await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:850,deviceScaleFactor:1,mobile:false});
-  await poll(()=>evaluate("document.querySelector('.im-tabs')?.getBoundingClientRect().right<=innerWidth && document.documentElement.scrollWidth===innerWidth"),'four inbox tabs fit at 390px');
-  await clickVisible('#im-back');
-  await clickVisible('[data-im-select="fixture-reconcile"]');
-  await poll(()=>evaluate("document.querySelector('.im-columns')?.classList.contains('im-show-detail')"),'open read-only reconcile detail on narrow screen');
+  await poll(()=>evaluate("document.querySelector('.im-tabs')?.getBoundingClientRect().right<=innerWidth && document.documentElement.scrollWidth===innerWidth"),'three inbox tabs fit at 390px');
+  assert.deepEqual(await displayedGroups(),expectedGroups);
+  assert.equal(db.prepare('SELECT body FROM messages WHERE id=?').get('fixture-reconcile').body,'待对账合成消息原文');
   await cdp('Emulation.setDeviceMetricsOverride',{width:1360,height:850,deviceScaleFactor:1,mobile:false});
 
   // Historical input shapes with fictional customers. Run the normal receiver
@@ -403,7 +405,7 @@ try {
   }
   assert.deepEqual(createWorkspaceAdapters(db).acceptLegacyState(people,{scope}).slice(0,2).map(row=>row.task.number),generated.map(t=>t.number));
 
-  console.log('Original Vue workbench ↔ SQLite: auth, task creation/editor/checklist/tags/attachments, board stage, completion to report materials, stale conflict, hearing proofread/link, message conversion and archive tombstone, read-only reconciliation at 390px, template and note conversion, categories, synthetic WeChat receiver-to-UI with replay and no guessed deadlines, delete and restart persistence passed.');
+  console.log('Original Vue workbench ↔ SQLite: auth, task creation/editor/checklist/tags/attachments, board stage, completion to report materials, stale conflict, hearing proofread/link, message conversion and archive tombstone, three inbox groups at 390px and hidden history preserved, template and note conversion, categories, synthetic WeChat receiver-to-UI with replay and no guessed deadlines, delete and restart persistence passed.');
 } finally {
   socket?.close();
   if(child?.pid&&child.exitCode===null&&child.signalCode===null){const exited=once(child,'exit');child.kill();const force=setTimeout(()=>child.kill('SIGKILL'),2000);try{await exited;}finally{clearTimeout(force);}}

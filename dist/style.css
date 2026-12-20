@@ -1697,7 +1697,6 @@ button[aria-pressed="true"].secondary{background:var(--control-selected);border-
 .im-workbench .im-toolbar{gap:8px;margin-bottom:13px}
 .im-workbench .im-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;
   width:min(100%,410px);padding:0;border:0;border-radius:0;background:none}
-.im-workbench .im-tabs:has([data-im-group="reconcile"]){grid-template-columns:repeat(4,minmax(0,1fr))}
 .im-workbench .im-tabs button{display:flex;justify-content:center;gap:7px;
   padding:7px 9px;min-width:0;min-height:38px;border:1px solid transparent;border-radius:9px;font-size:13px}
 .im-workbench .im-tabs button:hover{background:var(--control-hover)}
