@@ -144,15 +144,15 @@ try {
     const layout=await poll(()=>evaluate(`(()=>{
       const h=[...document.querySelectorAll('.workbench-page-heading')].find(el=>el.getClientRects().length);
       const mark=h?.querySelector('.visual-mark-module'), title=h?.querySelector('h1');
-      const top=document.querySelector('#add-task'), b=document.querySelector('.topbar .crumb');
+      const top=document.querySelector('#reminder-open'), b=document.querySelector('.topbar .crumb');
       if(!mark||!title||!top.getClientRects().length)return null;
       const r=mark.getBoundingClientRect(),t=title.getBoundingClientRect(),c=b.getBoundingClientRect();
-      return {left:r.left,top:r.top,width:r.width,height:r.height,titleLeft:t.left,titleTop:t.top,crumbLeft:c.left,newTask:top.textContent,headingText:title.textContent};
+      return {left:r.left,top:r.top,width:r.width,height:r.height,titleLeft:t.left,titleTop:t.top,crumbLeft:c.left,globalCreate:Boolean(document.querySelector(".top-actions #add-task")),headingText:title.textContent};
     })()`),route+' page heading');
     reference??=layout;
     for(const key of ['left','top','width','height','titleLeft','titleTop']) assert.ok(Math.abs(layout[key]-reference[key])<=1,route+' '+key+' '+layout[key]+' != '+reference[key]);
     assert.ok(Math.abs(layout.left-layout.crumbLeft)<=1,route+' frame alignment');
-    assert.match(layout.newTask,/新建任务/);
+    assert.equal(layout.globalCreate,false,route);
   }
   await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:850,deviceScaleFactor:1,mobile:false});
   await evaluate("navigate('filters')");
@@ -161,7 +161,7 @@ try {
     return header?.querySelector('h1')?.textContent==='筛选器';
   })()`),'narrow header');
   assert.ok(await evaluate(`(()=>{
-    const top=document.querySelector('#add-task').getBoundingClientRect();
+    const top=document.querySelector('#reminder-open').getBoundingClientRect();
     const action=document.querySelector('#new-custom-filter').getBoundingClientRect();
     return [top,action].every(r=>r.left>=0&&r.right<=innerWidth+1);
   })()`),'narrow header actions fit viewport');

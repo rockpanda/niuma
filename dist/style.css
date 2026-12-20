@@ -389,7 +389,6 @@ dialog{background:#1b1b23;color:var(--text);border:1px solid #494158;border-radi
 .guest-wrap h3{margin-bottom:7px}
 .guest-wrap form{margin-top:12px}
 
-#add-task[hidden]{display:none}
 #hero[hidden] ~ #advanced-panel{margin-top:0}
 .workspace-tabs{margin:10px 0}
 .workspace-rows,.workspace-cards,.project-sections{display:grid;gap:10px}

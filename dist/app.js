@@ -709,9 +709,6 @@ function render() {
   renderOverview(rows);
   const custom=advanced?.renderPanel();
   const showSidebar=view==="today"&&data.settings.showSidebar;
-  const add=$("add-task");
-  add.hidden=false;
-  add.innerHTML=icon("plus")+"新建任务";
   $("hero").hidden=Boolean(custom)&&view!=="templates";
   $("work").setAttribute("aria-label",currentTitle());
   document.querySelector(".task-toolbar").hidden=Boolean(custom)||view==="done";
@@ -1548,7 +1545,6 @@ $("quick").onsubmit=event=>{
   input.value="";
   persist("已新建任务");
 };
-$("add-task").onclick=()=>taskEditor();
 $("add-list").onclick=()=>{toggleNav(false);listEditor();};
 $("settings").onclick=()=>{toggleNav(false);settings();};
 $("search-open").onclick=()=>{toggleNav(false);search();};

@@ -29,7 +29,6 @@ const currentTitle=computed(()=>listId.value?store.data?.lists.find(list=>list.i
   navSections.flatMap(section=>workspaceNav[section].links).find(link=>link.id===navId.value)?.label??
   ({operations:'提醒中心',lists:'清单管理'} as Record<string,string>)[navId.value]??'工作台')
 const showRail=computed(()=>activeName.value==='today'&&preferences.settings.showSidebar)
-const canCreate=computed(()=>['today','upcoming','inbox','tasks','quadrants','calendar'].includes(activeName.value)&&navId.value!=='done')
 const lists=computed(()=>(store.data?.lists??[]).filter(list=>list.deletedAt==null&&list.archivedAt==null))
 const palette=['#ad9aff','#8fa9ff','#efb783','#71dabe','#df9fdb','#f58fa8']
 const tasks=computed(()=>(store.data?.tasks??[]).filter(task=>task.deletedAt===null))
@@ -100,11 +99,6 @@ function openTaskSearch(number?:number){
  searchBox.value?.close()
  void router.push({name:'tasks',query:{q:number?'#'+number:searchQuery.value.trim()}})
 }
-function openCreate(){
- if(!canCreate.value||store.busy||store.editing)return
- const section=['today','upcoming','inbox','tasks','quadrants'].includes(activeName.value)?activeName.value:'tasks'
- void router.push({name:section,query:{...(section===activeName.value?query.value:{}),create:'1'}})
-}
 function keyboard(event:KeyboardEvent){
  if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='k'){event.preventDefault();openSearch()}
  if(event.key==='Escape'&&navigationOpen.value)navigationOpen.value=false
@@ -168,7 +162,7 @@ async function connect(){if(await store.login(key.value))key.value=''}
     <main class="classic-main">
       <header class="classic-topbar">
         <div class="classic-crumb"><button class="classic-icon classic-mobile-toggle" aria-label="切换导航" aria-controls="sidebar-navigation" :aria-expanded="navigationOpen" type="button" @click="navigationOpen=!navigationOpen"><WorkspaceIcon name="menu"/></button><span class="classic-crumb-icon"><WorkspaceIcon name="panels"/></span><span class="classic-crumb-root">工作台</span><span class="classic-crumb-divider">/</span><strong>{{ currentTitle }}</strong></div>
-        <div class="classic-top-actions"><RouterLink class="classic-icon" :to="{name:'operations'}" aria-label="提醒中心" title="提醒中心"><WorkspaceIcon name="bell"/></RouterLink><UiButton v-if="canCreate" variant="primary" :disabled="store.editing||store.busy" @click="openCreate"><WorkspaceIcon name="plus"/>新建任务</UiButton></div>
+        <div class="classic-top-actions"><RouterLink class="classic-icon" :to="{name:'operations'}" aria-label="提醒中心" title="提醒中心"><WorkspaceIcon name="bell"/></RouterLink></div>
       </header>
       <p class="classic-notice workspace-notice" :class="{'is-error':store.error}" role="status" aria-live="polite">{{ store.notice }}</p>
       <div class="classic-canvas" :class="{'has-right-rail':showRail}">

@@ -29,7 +29,7 @@ defineProps<{ version: string }>()
         <button class="icon-btn mobile-nav" id="mobile-nav" aria-label="切换导航" aria-expanded="false" aria-controls="sidebar-navigation" data-icon="menu"></button>
         <span data-icon="panels"></span><span class="crumb-root">工作台</span><span class="slash">/</span><strong id="crumb-current">今日</strong>
       </div><div class="top-actions">
-        <button class="icon-btn" id="reminder-open" aria-label="提醒中心" title="提醒中心"></button><button class="primary" id="add-task"><span data-icon="plus"></span>新建任务</button>
+        <button class="icon-btn" id="reminder-open" aria-label="提醒中心" title="提醒中心"></button>
       </div></header>
       <div class="canvas">
         <section class="work" aria-label="任务列表" id="work">
