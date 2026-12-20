@@ -134,6 +134,10 @@ const taskAction=/^(?:核对|跟进|确认|提交|发送|发给|整理|准备|�
 
 // An unambiguous dated customer appointment may start with the organization, not the verb.
 const shortScheduledAction=/^(?:开会|参会|值班|出差|面试|考试|提交|汇报|对接|复盘)(?:[\s：:]*[^，。！？]*)?$/u;
+// A dated on-site filming instruction is a planned activity, not a deadline.
+const scheduledMedia=/^(?:去[^，,。!?！？；;\s]{2,28}\s*)?(?:拍摄|录制|拍)\s*([^，,。!?！？；;]{2,60})$/u;
+const isScheduledMedia=value=>scheduledMedia.test(value)&&/(?:视频|照片|合影|素材|短片|宣传片|花絮|成片|镜头)/u.test(value)
+  &&!/(?:能不能|可不可以|要不要|行不行|怎么样|什么时候|再说|打算|可能|考虑|是否|听说|据说|后续看)/u.test(value);
 const personalAppointment=/^(?:体检|吃烧烤|吃饭|聚餐|聚会)$/u;
 const vaguePeriodHead=/^(早上|上午|中午|下午|晚上|凌晨|傍晚|清晨)\s*/;
 const actionReminderHead=/^(?:别忘了|记得|需要|要去)\s*/;
@@ -188,10 +192,12 @@ export function classifyMessage(text,options) {
     candidate=(period?remaining.trimStart().slice(span[0].length):remaining.slice(clock.length))
       .replace(/^[\s,，:：]+/,'').replace(actionReminderHead,'').replace(/[。！!]+$/,'').trim();
     if(party) candidate=party+"："+candidate;
-    datedAppointment=datedCustomerAction.test(candidate)||!party&&
+    const media=!party&&!wholeWeek.test(leading[0])&&isScheduledMedia(candidate);
+    datedAppointment=media||datedCustomerAction.test(candidate)||!party&&
       (shortScheduledAction.test(candidate)||!wholeWeek.test(leading[0])&&personalAppointment.test(candidate));
     if(!taskAction.test(candidate)&&!datedAppointment) return {draft,eligible:false};
-    Object.assign(draft,{title:candidate,date,time:clock.time,...(period?{period}:{})});
+    Object.assign(draft,media?{title:candidate,startDate:date,startTime:clock.time,...(period?{period}:{})}:
+      {title:candidate,date,time:clock.time,...(period?{period}:{})});
   }
   if(/(?:周末|月底|月初|(?:下|本|这)(?:周|星期))|[零一二三四五六七八九十两\d]+\s*[点时](?!间)|(?:上午|早上|下午|晚上|中午)(?=\s|[零一二三四五六七八九十两\d])/.test(candidate)) {
     return {draft,eligible:false};

@@ -109,3 +109,38 @@ test('正式版旧备份可预览并导入，写入后拒绝覆盖且附件完�
   assert.equal((await post(check,{backup},reopened)).status,409);
   assert.equal(await (await fetch(app.origin+'/api/attachments/download?id=a1',{headers:{cookie:reopened}})).text(),'abc');
 });
+
+test('新版工作区 JSON 可原样恢复编号、来源和附件，但不恢复旧绑定',async t=>{
+  const root=mkdtempSync(join(tmpdir(),'niuma-modern-backup-local-'));
+  const key='workbench-json-test-owner';
+  const open=name=>startDesktopCandidate({workspace:join(root,name),key,port:0,localRelease:true});
+  const from=await open('source'),to=await open('target');
+  t.after(async()=>{await Promise.all([from.close(),to.close()]);rmSync(root,{recursive:true,force:true});});
+  async function client(app){
+    const origin=app.origin;
+    const start=await fetch(origin+'/api/desktop-session',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({ticket:app.issueDesktopLaunch()})});
+    const cookie=start.headers.get('set-cookie').split(';')[0];
+    return (path,body)=>fetch(origin+path,{headers:{cookie,...(body?{origin,'content-type':'application/json'}:{})},
+      ...(body?{method:'POST',body:JSON.stringify(body)}:{})});
+  }
+  const a=await client(from),b=await client(to);
+  const legacy={lists:[],tasks:[{id:'preserve-task',title:'保留编号的任务',done:false,created:1,
+    attachments:[{id:'file1',name:'记录.txt',type:'text/plain',size:3}]}],attachmentFiles:[{id:'file1',body:'YWJj'}]};
+  const c=await (await a('/api/legacy-import/check',{backup:legacy})).json();
+  assert.equal((await a('/api/legacy-import/apply',{backup:legacy,previewId:c.previewId})).status,201);
+  assert.equal((await a('/api/reports/save',{kind:'daily',day:'2026-12-20',expectedRevision:0,body:'人工保存的日报'})).status,200);
+  const backup=await (await a('/api/workspace-backup')).json();
+  assert.equal(backup.format,'niuma-workspace-json-v1');
+  assert.ok(backup.rows.reports.some(r=>r.body==='人工保存的日报'));
+  const bad=structuredClone(backup);bad.blobs[Object.keys(bad.blobs)[0]]='YWRj';
+  assert.equal((await b('/api/legacy-import/check',{backup:bad})).status,422);
+  const preview=await (await b('/api/legacy-import/check',{backup})).json();
+  assert.equal(preview.kind,'workspace');assert.equal(preview.counts.tasks,1);
+  assert.equal((await b('/api/legacy-import/apply',{backup,previewId:preview.previewId})).status,201);
+  const saved=await (await b('/api/workspace-backup')).json();
+  assert.deepEqual(saved.rows.task_numbers,backup.rows.task_numbers);
+  assert.deepEqual(saved.rows.reports,backup.rows.reports);
+  assert.deepEqual(saved.blobs,backup.blobs);
+  assert.equal((await (await b('/api/channels/weixin/status')).json()).state,'unbound');
+  assert.equal((await b('/api/legacy-import/check',{backup})).status,409);
+});

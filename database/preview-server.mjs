@@ -38,6 +38,7 @@ import {createWorkspaceAdapters} from './workspace-adapters.mjs';
 import {createPreviewHearingImport,hearingImportRoutes} from './preview-hearing-import.mjs';
 
 import {assertEmptyLegacyImport,importLegacyIntoEmptyWorkspace,migrateLegacy} from './legacy-import.mjs';
+import {exportWorkspaceBackup,previewWorkspaceBackup,restoreWorkspaceBackup,workspaceBackupFormat,workspaceBackupLimit} from './workbench-json-backup.mjs';
 import {localDesktopRelease} from './desktop-local-release.mjs';
 
 const fail=(status,t)=>{throw Object.assign(Error(t),{status});};
@@ -160,7 +161,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
     sessions.set(id,now+ttl);
     res.setHeader('Set-Cookie',sessionCookie+'='+id+'; Path=/api/; HttpOnly; SameSite=Strict; Max-Age='+ttl/1000);
   };
-  const importChecks=new Map(), importByteLimit=72*1024*1024;
+  const importChecks=new Map(), importByteLimit=workspaceBackupLimit+1024*1024;
   const importSummary=({counts,warnings})=>({
     counts:Object.fromEntries(['tasks','projects','lists','reports','reviews','attachments','ideas','task_templates'].map(key=>[key,counts[key]??0])),
     warnings:[...new Set(warnings.map(w=>w.code))]
@@ -215,28 +216,33 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
       }
       const token=(req.headers.cookie??'').match(sessionPattern)?.[1];
       if(!sessions.has(token)) fail(401,'请先解锁预览');
+      if(localRelease&&req.method==='GET'&&pathname==='/api/workspace-backup'){
+        if(searchParams.size)fail(400,'导出不接受查询参数');
+        try{return send(200,exportWorkspaceBackup(db,workspaceDirectory));}catch(error){if(error.status)throw error;fail(422,'无法完整读取备份或附件，未导出。');}
+      }
       if(localRelease&&req.method==='POST'&&['/api/legacy-import/check','/api/legacy-import/apply'].includes(pathname)){
         if(searchParams.size)fail(400,'导入不接受查询参数');
         assertEmptyLegacyImport(db);
         const {backup,previewId}=await readBody(req,importByteLimit);
-        if(!backup||typeof backup!=='object'||!Array.isArray(backup.tasks)||!Array.isArray(backup.lists))
-          fail(400,'请选择牛马罗盘旧版导出的 JSON 文件');
+        const nativeBackup=backup?.format===workspaceBackupFormat;
+        if(!backup||typeof backup!=='object'||!nativeBackup&&(backup.format!==undefined||!Array.isArray(backup.tasks)||!Array.isArray(backup.lists)))
+          fail(400,'请选择牛马罗盘导出的 JSON 备份文件');
         if((sessions.get(token)??0)<=clock())fail(401,'请从罗盘菜单重新打开工作台');
         const fingerprint=sha(JSON.stringify(backup)).toString('hex');
         if(pathname.endsWith('/check')){
           let result;
-          try{result=migrateLegacy({browser:backup});}
-          catch{fail(422,'备份中有无法核对的数据或附件，未写入工作区。请从旧版重新导出。');}
+          try{result=nativeBackup?previewWorkspaceBackup(backup):migrateLegacy({browser:backup});}
+          catch{fail(422,'备份中有无法核对的数据或附件，未写入工作区。请重新导出备份。');}
           const id=randomBytes(32).toString('base64url');
           for(const [session,entry] of importChecks)if(entry.expires<=clock()||!sessions.has(session))importChecks.delete(session);
           importChecks.set(token,{id,fingerprint,expires:clock()+5*60000});
-          return send(200,{previewId:id,...importSummary(result)});
+          return send(200,{previewId:id,kind:nativeBackup?'workspace':'legacy',...importSummary(result)});
         }
         const check=importChecks.get(token);
         if(!check||check.expires<=clock()||check.id!==previewId||check.fingerprint!==fingerprint)
           fail(409,'导入预览已失效或文件已变化，请重新选择备份');
         importChecks.delete(token);
-        try{return send(201,importSummary(importLegacyIntoEmptyWorkspace({db,browser:backup,workspace:workspaceDirectory})));}
+        try{return send(201,importSummary(nativeBackup?restoreWorkspaceBackup(db,workspaceDirectory,backup):importLegacyIntoEmptyWorkspace({db,browser:backup,workspace:workspaceDirectory})));}
         catch(error){if(error.status)throw error;fail(422,'无法完整保存备份，本次没有导入数据。');}
       }
       if(pathname.startsWith('/api/channels/dingtalk/')&&personalDingtalk) {

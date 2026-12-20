@@ -244,7 +244,7 @@ const occupied=(db)=>['tasks','task_numbers','projects','lists','messages','meet
   json(db.prepare('SELECT id,name,revision FROM idea_categories ORDER BY id').all().map(r=>[r.id,r.name,r.revision]))!==json(initialCategories);
 
 export function assertEmptyLegacyImport(db){
-  if(occupied(db))throw Object.assign(Error('当前工作区已有数据，不能导入旧版备份，以免覆盖。'),{status:409});
+  if(occupied(db))throw Object.assign(Error('当前工作区已有数据，不能导入备份，以免覆盖。'),{status:409});
 }
 
 export function importLegacyIntoEmptyWorkspace({db,browser,workspace}){

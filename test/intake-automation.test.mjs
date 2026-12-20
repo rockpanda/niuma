@@ -87,3 +87,24 @@ test('明确限流的补判作业在后台重试，重启不依赖消息重放�
   assert.equal(createTaskService(db).list({}).length,1);
   await afterRestart.tick();assert.equal(calls,2);
 });
+
+test('明确日期地点的拍摄安排直接入库；模糊时间段不猜时刻，也不设截止',async t=>{
+  let modelCalls=0;
+  const f=setup(t,async()=>{modelCalls++;return {state:'unknown'};});
+  const text='明天早上去文创园拍新年祝贺视频';
+  const {state,tasks}=await f.receive('filming',text);
+  assert.equal(state,'created');
+  assert.equal(tasks[0].title,'去文创园拍新年祝贺视频');
+  assert.equal(tasks[0].startDate,'2026-12-21');
+  assert.equal(tasks[0].startTime,null);
+  assert.equal(tasks[0].dueDate,null);
+  assert.equal(tasks[0].notes,text);
+  assert.equal(modelCalls,0);
+  await f.receive('filming',text);
+  assert.equal(f.tasks.list({}).length,1);
+  for(const [i,value] of ['明天早上去文创园拍视频吗？','明天考虑去文创园拍视频','明天早上去文创园拍'].entries())
+    assert.equal((await f.receive('no-'+i,value)).state,'review');
+  const explicit=await f.receive('exact','明天下午3点去文创园录制宣传视频');
+  assert.equal(explicit.tasks[0].startTime,'15:00');
+  assert.equal(explicit.tasks[0].dueTime,null);
+});

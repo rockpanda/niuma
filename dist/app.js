@@ -1454,18 +1454,17 @@ function settings(draft=data.settings,section="workspace") {
     const button=event.currentTarget;
     button.disabled=true;
     let backup;
-    try { backup=planner?await planner.exportBackup(data):data; }
+    try { backup=localDesktop?await workbenchSqliteRequest('/api/workspace-backup'):planner?await planner.exportBackup(data):data; }
     catch(error) { toast(error.message);return; }
     finally { button.disabled=false; }
     const a=document.createElement("a");
     const url=URL.createObjectURL(new Blob([JSON.stringify(backup)],{type:"application/json"}));
     a.href=url;
-    a.download="presales-compass-"+today+".json";
+    a.download=(localDesktop?"niuma-workspace-":"presales-compass-")+today+".json";
     a.click();
     setTimeout(()=>URL.revokeObjectURL(url),1000);
     toast("已导出备份");
   };
-  if(localDesktop&&$("import").lastChild?.nodeType===Node.TEXT_NODE)$("import").lastChild.textContent="导入旧版 JSON";
   $("import").onclick=()=>$("import-file").click();
 }
 function locateWorkspaceTask(id) {
@@ -1557,7 +1556,7 @@ $("import-file").onchange=async event=>{
   event.currentTarget.value="";
   if(!file) return;
   if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) {
-    if(typeof isLocalDesktopLaunch==="function"&&isLocalDesktopLaunch())return importLegacyDesktopBackup(file);
+    if(typeof isLocalDesktopLaunch==="function"&&isLocalDesktopLaunch())return importDesktopBackup(file);
     return toast("请通过迁移工具制作独立验收副本；此处未导入任何数据");
   }
   try {
