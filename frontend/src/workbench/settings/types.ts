@@ -38,6 +38,7 @@ export interface PrivateSettingsModel {
 export type WechatReminderSettingsModel = { failed: true; back: boolean } | {
   failed: false
   back: boolean
+  localDesktop?: boolean
   previewMode?: 'simulation' | 'off'
   backgroundIntake: boolean
   enabled: boolean

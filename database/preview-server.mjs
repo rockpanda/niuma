@@ -435,7 +435,10 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
   server.closeEventStreams=events.close;
   server.once('close',events.close);
   if(attachmentService)server.once('close',attachmentService.close);
-  if(personalWechat)server.once('close',personalWechat.pause);
+  if(personalWechat){
+    server.once('listening',personalWechat.boot);
+    server.once('close',personalWechat.stop);
+  }
   if(personalDingtalk)server.once('close',personalDingtalk.pause);
   server.tickIntakeAutomation=()=>imAutomation?.tick();
   return server;

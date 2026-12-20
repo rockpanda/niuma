@@ -10,7 +10,7 @@ test('实际微信适配只受手动接管门控制，验证模拟扫码、入�
   const workspace=await mkdtemp(join(tmpdir(),'niuma-weixin-test-'));
   const db=openDatabase(':memory:');
   let runtime;
-  t.after(async()=>{runtime?.pause();db.close();await rm(workspace,{force:true,recursive:true});});
+  t.after(async()=>{runtime?.stop();db.close();await rm(workspace,{force:true,recursive:true});});
   const now=Date.now(),clock=()=>now;
   const requests=[];
   const first={message_id:'new-id',message_type:1,from_user_id:'fixture-owner',to_user_id:'fixture-bot',create_time_ms:now,
@@ -41,12 +41,21 @@ test('实际微信适配只受手动接管门控制，验证模拟扫码、入�
   assert.equal((await runtime.send(message)).status,'unknown');
   assert.equal((await runtime.send(message)).status,'unknown');
   assert.deepEqual(requests.filter(r=>r.key==='sendmessage').map(r=>r.body.msg.to_user_id),['fixture-owner']);
+  runtime.stop(); // Clearing the in-memory reader on exit must not persist a pause.
+  const exitRequests=requests.length;
+  runtime=createWorkbenchWeixin(db,{workspace,clock,fetcher:fake});
+  assert.equal(requests.length,exitRequests);
+  runtime.boot();
+  assert.equal(requests.length,exitRequests+1);
+  assert.equal(requests.at(-1).body.get_updates_buf,'cursor-new');
+  assert.equal(runtime.status().state,'connecting');
   runtime.pause();
   assert.equal(runtime.status().state,'paused');
   const count=requests.length;
   runtime=createWorkbenchWeixin(db,{workspace,clock,fetcher:fake});
   assert.equal(requests.length,count);
-  assert.equal(runtime.status().state,'paused');
+  assert.equal(runtime.boot().state,'paused');
+  assert.equal(requests.length,count);
   await assert.rejects(runtime.resume({handoffConfirmed:false}),{status:409});
   await runtime.resume({handoffConfirmed:true});
   assert.equal(requests.at(-1).body.get_updates_buf,'cursor-new');

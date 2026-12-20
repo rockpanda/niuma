@@ -1262,10 +1262,12 @@ function openWechatReminders(back) {
   }
   if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) {
     const path="/api/settings/notifications";
-    const message=mode=>mode==="simulation"?"后台仅写模拟回执。":"调度未开启，规则只保存在联调库。";
+    const localDesktop=typeof isLocalDesktopLaunch==="function"&&isLocalDesktopLaunch();
+    const message=mode=>mode==="simulation"?"后台仅写模拟回执。":localDesktop?
+      "本版不自动发送提醒、日报或周报。此设置不影响消息接收。":"调度未开启，规则只保存在联调库。";
     function renderPreview({settings,mode,reports,reportDeliveryMode},notice="") {
       if(!active())return;
-      mount({failed:false,back:Boolean(back),...settings,previewMode:mode,backgroundIntake:false,
+      mount({failed:false,back:Boolean(back),...settings,previewMode:mode,localDesktop,backgroundIntake:false,
         weeklyDay:reports.weeklyDay,reports:["daily","weekly"].map(kind=>({kind,label:kind==="daily"?"日报":"周报",enabled:reports[kind],clock:reports[kind+"Clock"],template:reports[kind+"Template"],status:reportDeliveryMode==="simulation"?"仅模拟发送":"已保存规则，本实例不自动发送"})),status:notice+message(mode)});
       if(back) $("wechat-notification-back").onclick=back;
       const form=$("wechat-reminders-form"), status=$("wechat-reminders-status");
@@ -1770,7 +1772,7 @@ document.addEventListener("click",event=>{
       '<div class="modal-foot">'+imChildBackButton()+listButton("断开微信连接","im-weixin-stop","")+'</div></div>');
   }
   if(button.id==="im-weixin-resume") return void runCollabAction(button,async()=>{
-    if(!window.confirm("请确认旧版已停止接收，同一账号只在这里接收。是否继续？"))return;
+    if(!window.confirm("恢复接收可能影响同账号的其他连接。确认继续？"))return;
     await collabApi("im/weixin/resume",{handoffConfirmed:true});await finishImConnectionSettings();
   });
   if(button.id==="im-weixin-pause") return void runCollabAction(button,async()=>{

@@ -1,5 +1,5 @@
-// Independent user-controlled session. Never imports legacy storage or starts
-// on boot. Only the existing provider transport can supply inbound envelopes.
+// Independent user-controlled session. Boot restores only the locally enabled
+// receiver. Only the provider transport can supply inbound envelopes.
 import {lstatSync,readFileSync,mkdirSync,writeFileSync,renameSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
@@ -34,8 +34,8 @@ export function createWorkbenchWeixin(db,{workspace,clock=Date.now,fetcher=fetch
       verify(true);
       const next=structuredClone(current);
       fn(next);
-      if(next.weixin&&!current.weixin)next.enabledFrom=activeFrom;
-      if(!next.weixin)delete next.enabledFrom;
+      if(next.weixin&&!current.weixin){next.enabledFrom=activeFrom;next.receiveEnabled=true;}
+      if(!next.weixin){delete next.enabledFrom;delete next.receiveEnabled;}
       const temp=file+'.'+randomUUID()+'.tmp';
       try{writeFileSync(temp,JSON.stringify(next),{mode:0o600,flag:'wx'});renameSync(temp,file);}
       finally{rmSync(temp,{force:true});}
@@ -60,29 +60,40 @@ export function createWorkbenchWeixin(db,{workspace,clock=Date.now,fetcher=fetch
   const confirm=body=>{
     if(body?.handoffConfirmed!==true||Object.keys(body).some(key=>key!=='handoffConfirmed'))fail(409,'请先确认连接操作');
   };
-  function pause(){activeFrom=0;provider.stop();return status();}
+  function stop(){activeFrom=0;provider.stop();}
+  function pause(){
+    if(current.weixin&&current.receiveEnabled!==false)store.write(next=>{next.receiveEnabled=false;});
+    stop();return status();
+  }
+  function boot(){
+    if(!activeFrom&&current.weixin&&current.receiveEnabled===true&&Number.isSafeInteger(current.enabledFrom)&&current.enabledFrom>0){
+      activeFrom=current.enabledFrom;
+      provider.start();
+    }
+    return status();
+  }
   return {
-    status,pause,
+    status,pause,boot,stop,
     async begin(body){
       confirm(body);
       if(current.weixin)fail(409,'已有绑定，请继续接收或先在本工作台断开');
       activeFrom=clock();
-      try{return await provider.begin();}catch(e){pause();throw e;}
+      try{return await provider.begin();}catch(e){stop();throw e;}
     },
     async resume(body){
       confirm(body);
       if(!current.weixin)fail(409,'请先扫码绑定');
       if(!Number.isSafeInteger(current.enabledFrom)||current.enabledFrom<=0)fail(409,'无法证明此绑定的启用时间，请重新确认独立绑定');
-      if(!activeFrom){activeFrom=current.enabledFrom;provider.start();}
-      return status();
+      if(current.receiveEnabled!==true)store.write(next=>{next.receiveEnabled=true;});
+      return boot();
     },
     async poll(body){
       if(!activeFrom)fail(409,'尚未确认单端接入');
       if(!body||Object.keys(body).some(key=>!['id','pin'].includes(key)))fail(400,'无效扫码状态请求');
       return provider.poll(body);
     },
-    cancel(body){provider.cancel(body?.id);if(!current.weixin)pause();return {ok:true};},
-    disconnect(){pause();return provider.disconnect();},
+    cancel(body){provider.cancel(body?.id);if(!current.weixin)stop();return {ok:true};},
+    disconnect(){const state=provider.disconnect();stop();return state;},
     send(body){if(!activeFrom)fail(409,'请先手动开启接收');return provider.sendToSelf(body);}
   };
 }
