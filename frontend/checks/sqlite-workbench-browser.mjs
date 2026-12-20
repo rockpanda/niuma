@@ -498,6 +498,13 @@ try {
   await poll(()=>evaluate("document.querySelector('#wechat-reminders-form')"),'operation settings shortcut');
   assert.ok(await evaluate("!document.querySelector('#wechat-reminders-form [name=weekly],#wechat-reminders-form [name=daily]')"));
   assert.ok(await evaluate("document.querySelector('#wechat-reminders-form [name=enabled]').checked && !document.querySelector('#wechat-reminders-form [name=livePush]').checked && !document.querySelector('#wechat-reminders-form').innerText.includes('本人微信')"));
+  const beforeWeekly=await evaluate("workbenchSqliteRequest('/api/settings/notifications')");
+  await evaluate("(()=>{const f=document.querySelector('#weekly-release-plan-form');f.elements.weeklyDay.value='5';f.elements.weeklyClock.value='18:30';f.requestSubmit();})()");
+  await poll(()=>evaluate("document.querySelector('#weekly-release-plan-status')?.innerText.includes('已保存')"),'weekly plan saves without enabling sending');
+  const afterWeekly=await evaluate("workbenchSqliteRequest('/api/settings/notifications')");
+  assert.deepEqual(afterWeekly.settings,beforeWeekly.settings);
+  assert.deepEqual(afterWeekly.livePush,beforeWeekly.livePush);
+  assert.deepEqual(afterWeekly.reports,{...beforeWeekly.reports,revision:beforeWeekly.reports.revision+1,weeklyDay:5,weeklyClock:'18:30'});
   await evaluate("(()=>{const f=document.querySelector('#wechat-reminders-form');f.elements.clock.value='19:25';f.elements.first.value='12';f.elements.second.value='1';f.requestSubmit();})()");
   await poll(()=>evaluate("document.querySelector('#wechat-reminders-status')?.innerText.includes('已保存')"),'formal plan save');
   const plan=await evaluate("workbenchSqliteRequest('/api/operations').then(x=>({plan:x.notificationPlan,state:x.livePush.state}))");
@@ -509,7 +516,8 @@ try {
   await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:800,deviceScaleFactor:1,mobile:false});
   await poll(()=>evaluate("document.querySelector('.operations-plan').getBoundingClientRect().right<=innerWidth && document.documentElement.scrollWidth===innerWidth"),'reminder layout fits at 390px');
   await evaluate("settings()");
-  assert.ok(await evaluate("!document.querySelector('#settings-form [name=name]')"));
+  assert.ok(await evaluate("!document.querySelector('#settings-form [name=name],#personal-about')"));
+  assert.match(await evaluate("document.querySelector('#sidebar-connection #sidebar-version').textContent"),/^v/);
   await evaluate("document.querySelector('#dialog').close();openListManagement('active')");
   assert.ok(await evaluate("document.querySelector('[data-list-action=archive]')&&!document.querySelector('[data-list-action=transfer],[data-list-action=remove]')"));
   console.log('Formal operations: saved reminders visible, weekly/daily report controls absent, no real push enabled, compact 390px, dead controls absent.');

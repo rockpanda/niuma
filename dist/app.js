@@ -1328,7 +1328,7 @@ function settings(draft=data.settings,section="workspace") {
   const tabs=[["workspace","工作区","panels"],["notify","消息与通知","bell"],["ai","AI 模型","spark"],["backup",localDesktop?"数据备份":"数据与同步","archive"]];
   const routes={
     workspace:[["preferences","基础偏好"],["personal-task-tags","标签管理",manageTaskTags],
-      ...(sqlite?[["personal-about","关于",()=>settingsSubpage("关于牛马罗盘",'<dl class="settings-about"><div><dt>当前版本</dt><dd>'+esc($("sidebar-version")?.textContent??"未知")+'</dd></div><div><dt>工作区</dt><dd>'+esc(data.settings.name)+'</dd></div></dl>')]]:[])],
+      ...(sqlite&&!localDesktop?[["personal-about","关于",()=>settingsSubpage("关于牛马罗盘",'<dl class="settings-about"><div><dt>当前版本</dt><dd>'+esc($("sidebar-version")?.textContent??"未知")+'</dd></div><div><dt>工作区</dt><dd>'+esc(data.settings.name)+'</dd></div></dl>')]]:[])],
     notify:[["personal-im-connections","消息接入",openImConnections],
       ["personal-wechat-reminders","提醒计划",openWechatReminders]],
     ai:[["personal-model-settings","AI 模型设置",openReportModelSettings]],

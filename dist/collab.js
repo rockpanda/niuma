@@ -1271,6 +1271,25 @@ function openWechatReminders(back) {
         weeklyDay:reports.weeklyDay,reports:["daily","weekly"].map(kind=>({kind,label:kind==="daily"?"日报":"周报",enabled:reports[kind],clock:reports[kind+"Clock"],template:reports[kind+"Template"],status:reportDeliveryMode==="simulation"?"仅模拟发送":"已保存规则，本实例不自动发送"})),status:notice+message(mode,livePush)});
       if(back) $("wechat-notification-back").onclick=back;
       const form=$("wechat-reminders-form"), status=$("wechat-reminders-status");
+      const weeklyForm=$("weekly-release-plan-form");
+      if(weeklyForm){
+        let revision=reports.revision;
+        weeklyForm.onsubmit=async event=>{
+          event.preventDefault();
+          const button=weeklyForm.querySelector('button[type="submit"]'), f=weeklyForm.elements;
+          const status=$("weekly-release-plan-status");
+          if(button.disabled)return;
+          button.disabled=true;
+          try {
+            const saved=await workbenchSqliteRequest("/api/reports/weekly-plan",{
+              expectedRevision:revision,weeklyDay:Number(f.weeklyDay.value),weeklyClock:f.weeklyClock.value});
+            revision=saved.revision;
+            if(weeklyForm.isConnected)status.textContent="每周计划已保存，不会自动发布。";
+          } catch(error) {
+            if(weeklyForm.isConnected)status.textContent=error.message;
+          } finally {button.disabled=false;}
+        };
+      }
       form.onsubmit=async event=>{
         event.preventDefault();
         const button=form.querySelector('button[type="submit"]'), f=form.elements;

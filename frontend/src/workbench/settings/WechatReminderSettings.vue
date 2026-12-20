@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { WechatReminderSettingsModel } from './types'
-defineProps<{ model: WechatReminderSettingsModel }>()
+const props=defineProps<{ model: WechatReminderSettingsModel }>()
+const weekly=computed(()=>props.model.failed?null:props.model.reports.find(row=>row.kind==='weekly'))
 const weekdays = ['周日','周一','周二','周三','周四','周五','周六']
 </script>
 <template>
@@ -33,5 +35,16 @@ const weekdays = ['周日','周一','周二','周三','周四','周五','周六'
     </section>
     <p role="status" id="wechat-reminders-status" class="settings-note">{{ model.status }}</p>
     <div class="modal-foot"><button v-if="model.back" type="button" class="secondary" id="wechat-notification-back">返回</button><button class="primary" type="submit">保存通知设置</button></div>
+  </form>
+  <form v-if="!model.failed&&model.localDesktop&&weekly" id="weekly-release-plan-form" class="collab-form">
+    <section class="wechat-weekly-settings">
+      <h3>每周发布计划</h3>
+      <div class="fields">
+        <label class="field"><span>星期</span><select name="weeklyDay" :value="String(model.weeklyDay)"><option v-for="(day,index) in weekdays" :key="day" :value="String(index)">{{ day }}</option></select></label>
+        <label class="field"><span>时间（北京时间）</span><input name="weeklyClock" type="time" required :value="weekly.clock"></label>
+      </div>
+      <p class="settings-note" id="weekly-release-plan-status" role="status">当前只保存计划，不会自动发布周报。</p>
+      <div class="modal-foot"><button class="secondary" type="submit">保存每周计划</button></div>
+    </section>
   </form>
 </template>

@@ -321,6 +321,14 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
         }
         return send(200,{settings:notificationSettings.read(),reports:reportSettings.read(),reportDeliveryMode:reportDeliverySimulation?'simulation':'off',mode:notificationSimulation?'simulation':'off',...(liveNotifications?{livePush:liveNotifications.view()}:{})});
       }
+      if(localRelease&&pathname==='/api/reports/weekly-plan'){
+        if(req.method!=='POST'||searchParams.size)fail(400,'请通过设置保存每周发布计划');
+        const {weeklyDay,weeklyClock,expectedRevision}=await readBody(req,1024);
+        const {revision,...current}=reportSettings.read();
+        if(expectedRevision!==revision)fail(409,'报告设置已更新，请重新打开后保存。');
+        const saved=reportSettings.save({...current,weeklyDay,weeklyClock,expectedRevision});
+        return send(200,{revision:saved.revision,weeklyDay:saved.weeklyDay,weeklyClock:saved.weeklyClock});
+      }
       if(manualReport&&pathname==='/api/reports/manual-ai'){
         if(req.method!=='POST'||searchParams.size)fail(400,'必须手动确认报告生成操作');
         return send(200,await manualReport.execute(token,await readBody(req,4096),port));
