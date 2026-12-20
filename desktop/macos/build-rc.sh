@@ -1,0 +1,87 @@
+#!/bin/bash
+# Build the isolated candidate only. This does not package or launch the stable server.
+set -euo pipefail
+if [[ $# -lt 2 || $# -gt 3 ]]; then
+  echo '用法: build-rc.sh 输出目录 Node运行时目录（bin/node, LICENSE） [第二架构运行时目录]' >&2; exit 2
+fi
+project="$(cd "$(dirname "$0")/../.." && pwd)"
+desktop="$project/desktop/macos"
+output="$1";shift
+stage="$(mktemp -d /tmp/niuma-native-rc.XXXXXXXX)"
+trap 'rm -rf "$stage"' EXIT
+mkdir -p "$output"
+app="$stage/distribution/牛马罗盘测试版.app"
+bundle="$app/Contents"
+workbench="$bundle/Resources/workbench"
+mkdir -p "$bundle/MacOS" "$bundle/Helpers" "$workbench"
+# Read the checked-in candidate package version rather than the stable dist HTML version.
+version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$project/frontend/package.json")"
+if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]; then echo '测试版本号无效' >&2;exit 2;fi
+baseversion="${version%-rc.*}"
+candidate="${version##*.}"
+runtimes=()
+node_version=""
+for runtime in "$@"; do
+  [[ -x "$runtime/bin/node" && -f "$runtime/LICENSE" ]] || { echo "Node运行时缺少可执行文件或许可证" >&2;exit 2; }
+  v="$("$runtime/bin/node" -p 'process.versions.node')"
+  [[ "${v%%.*}" -ge 24 ]] || { echo '需要 Node 24 或以上' >&2;exit 2; }
+  [[ -z "$node_version" || "$node_version" == "$v" ]] || { echo '不同架构的 Node 版本不一致' >&2;exit 2; }
+  node_version="$v"
+  if ! /usr/bin/otool -L "$runtime/bin/node" | /usr/bin/awk '/^[[:space:]]/ && $1 !~ /^\/usr\/lib\// && $1 !~ /^\/System\/Library\// {failed=1} END{exit failed}'; then
+    echo 'Node 运行时有外部动态库依赖，不允许打包' >&2;exit 2
+  fi
+  runtimes+=("$runtime/bin/node")
+done
+if [[ ${#runtimes[@]} -eq 2 ]]; then
+  /usr/bin/lipo -create "${runtimes[@]}" -output "$bundle/Helpers/node"
+else
+  install -m 755 "${runtimes[0]}" "$bundle/Helpers/node"
+fi
+chmod 755 "$bundle/Helpers/node"
+read -r -a arches <<< "$(/usr/bin/lipo -archs "$bundle/Helpers/node")"
+case "${#arches[@]}:${arches[0]}" in
+  2:*) variant=Universal ;;
+  1:arm64) variant=AppleSilicon ;;
+  1:x86_64) variant=Intel ;;
+  *) echo '不支持的架构' >&2;exit 2;;
+esac
+flags=();for arch in "${arches[@]}"; do flags+=(-arch "$arch");done
+install -m 644 "$1/LICENSE" "$bundle/Resources/Node-LICENSE.txt"
+install -m 644 "$desktop/Info.plist" "$bundle/Info.plist"
+plist="$bundle/Info.plist"
+for field in CFBundleDisplayName CFBundleName; do /usr/libexec/PlistBuddy -c "Set $field 牛马罗盘测试版" "$plist";done
+/usr/libexec/PlistBuddy -c 'Set CFBundleIdentifier com.niuma.compass.desktop.rc' "$plist"
+/usr/libexec/PlistBuddy -c "Set CFBundleShortVersionString $baseversion" "$plist"
+/usr/libexec/PlistBuddy -c "Set CFBundleVersion 1300$candidate" "$plist"
+/usr/libexec/PlistBuddy -c "Add NIUMAReleaseVersion string $version" "$plist"
+mkdir -p "$workbench/database/migrations" "$workbench/ai" "$workbench/dist"
+install -m 644 "$project"/database/*.mjs "$workbench/database"
+install -m 644 "$project"/database/migrations/*.sql "$workbench/database/migrations"
+install -m 644 "$project"/ai/*.mjs "$workbench/ai"
+install -m 644 "$project/im-intake.mjs" "$project/archive-search.mjs" "$project/integrations.mjs" "$workbench"
+install -m 644 "$project"/dist/* "$workbench/dist"
+install -m 644 "$project/vendor/LICENSE-Vue.txt" "$bundle/Resources/Vue-LICENSE.txt"
+install -m 644 "$desktop/测试版使用说明.txt" "$stage/distribution/使用说明.txt"
+/usr/bin/clang "${flags[@]}" -mmacosx-version-min=13.5 -fobjc-arc -Wall -fmodules-cache-path="$stage/clang-cache" \
+  -framework AppKit -framework Security "$desktop/RCLauncher.m" -o "$bundle/MacOS/NiumaCompass"
+/usr/bin/swift -module-cache-path "$stage/swift-cache" -Xcc "-fmodules-cache-path=$stage/swift-cache" "$desktop/AppIcon.swift" "$stage/AppIcon.iconset" "$stage/Fallback.icns"
+if /usr/bin/iconutil -c icns "$stage/AppIcon.iconset" -o "$stage/AppIcon.icns" 2>/dev/null; then
+  install -m 644 "$stage/AppIcon.icns" "$bundle/Resources/AppIcon.icns"
+else
+  install -m 644 "$stage/Fallback.icns" "$bundle/Resources/AppIcon.icns"
+fi
+/usr/bin/plutil -lint "$plist"
+/usr/bin/codesign --force --sign - "$bundle/Helpers/node"
+/usr/bin/codesign --force --sign - "$app"
+/usr/bin/codesign --verify --deep --strict "$app"
+for arch in "${arches[@]}"; do
+  expected="$arch"; [[ "$arch" != x86_64 ]] || expected=x64
+  result="$(/usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/arch "-$arch" "$bundle/MacOS/NiumaCompass" --self-test)"
+  printf '%s\n' "$result"
+  [[ "$result" == *"自检通过（${expected}，内置 Node.js"* ]] || { echo "未确认 $arch 自检实际运行" >&2;exit 1; }
+done
+dest="$output/Niuma-Compass-$version-macOS-$variant.zip"
+[[ ! -e "$dest" ]] || { echo '拒绝覆盖已有发布包' >&2;exit 2; }
+/usr/bin/ditto -c -k --sequesterRsrc "$stage/distribution" "$stage/rc.zip"
+mv "$stage/rc.zip" "$dest"
+printf '%s\n' "$dest"

@@ -7,13 +7,13 @@
 | 版本 | Git 分支或标签 | 状态 |
 | --- | --- | --- |
 | v1.2.3 | `main` / `1.2.3` | 稳定基线，继续使用现有桌面工作台及数据 |
-| v1.3.0-rc.1 | `integration/workbench-sqlite` | 独立正式测试候选，尚未进入生产升级 |
+| v1.3.0-rc.2 | `integration/workbench-sqlite` | 独立正式测试候选，尚未进入生产升级 |
 
 v1.3.0 已实现事务化任务、项目和清单、来源去重、日报周报素材、复盘、持久化作业及通知回执，并提供独立 Web 工作台和 MCP 接口。正式工作区迁移、旧版界面切换及真实微信、钉钉、听记、私有同步联调仍待验收。
 
-### 正式测试候选 v1.3.0-rc.1
+### 正式测试候选 v1.3.0-rc.2
 
-按[候选版说明](preview/RC-RELEASE.md)双击 `preview/启动测试版.command`，本机独立端口 64146，测试数据连续保存于解压目录的 `data-rc1/`，原版不受影响。需要 Node.js 24+，本次是试用 ZIP 而非替换稳定版的 macOS App。
+下载 macOS Universal 桌面候选版，解压双击「牛马罗盘测试版.app」，已内置 Node.js 24。独立端口 64146，独立应用标识与数据保存在 `~/Library/Application Support/牛马罗盘测试版/workspace`，不影响原版。详细说明见 [候选版说明](preview/RC-RELEASE.md)。源码联调也可双击 `preview/启动测试版.command`，需 Node.js 24+，使用解压目录的 `data-rc1/` 数据。
 
 ### 体验 v1.3.0 Preview
 
