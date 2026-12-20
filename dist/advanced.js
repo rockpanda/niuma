@@ -505,9 +505,8 @@ function projectOverview(p,useVue=false) {
     (shown?projectMetricDetails(...shown):"")+
     '<div class="project-sections">'+summaryList("风险与待跟进",[...late,...waiting],"暂无逾期或等反馈任务","risk")+
     summaryList("交付节点",milestones,"暂无交付节点")+'</div>'+projectReviewSection(p);
-  return '<button class="workspace-back" data-view="projects">'+icon("left")+'项目总览</button>'+
-    pageHeading(esc(p.name),"",'<div class="tool-controls">'+listButton("编辑项目","board-project-edit","edit")+
-      '<button class="secondary"'+attr("data-open-board",p.id)+'>'+icon("board")+'项目看板</button>'+listButton("新建任务","project-task-add","plus",true)+'</div>')+
+  return pageHeading(esc(p.name),"",'<button class="secondary tool-button" data-view="projects">'+icon("left")+'项目总览</button>'+listButton("编辑项目","board-project-edit","edit")+
+      '<button class="secondary"'+attr("data-open-board",p.id)+'>'+icon("board")+'项目看板</button>')+
     '<section class="tool-tile project-profile"><div class="project-profile-head"><h3 class="visual-section-title">'+visualMark("folder","project")+'项目概要</h3>'+projectBadge(p)+'</div>'+
     '<dl class="project-facts"><div><dt>负责人</dt><dd>'+esc(p.owner||"未设置")+'</dd></div><div><dt>计划开始</dt><dd>'+esc(p.startDate||"未设置")+
     '</dd></div><div><dt>计划完成</dt><dd>'+esc(p.dueDate||"未设置")+'</dd></div></dl>'+
@@ -572,7 +571,7 @@ function board(lanes=boardLanes(),useVueGrid=false,useVueToolbar=false) {
     listButton("新建项目","board-project-add","plus")+
     (boardProject===""&&typeof projectAssignmentButton==="function"?projectAssignmentButton():"")+
     (project?'<button class="secondary"'+attr("data-view","project:"+project.id)+'>项目概要</button>'+listButton("编辑项目","board-project-edit"):"")+'</div>';
-  return (useVueToolbar?catalogHost:pageHeading("项目看板",boardProject==="*"?"":esc(projectName(boardProject)),listButton("新建任务","project-task-add","plus",true))+
+  return (useVueToolbar?catalogHost:pageHeading("项目看板",boardProject==="*"?"":esc(projectName(boardProject)))+
     controls+(boardProject===""&&typeof projectAiStatus==="function"?projectAiStatus():"")+'<div class="control-segment board-lanes" role="group" aria-label="任务状态">'+lanes.map(({id,label,items})=>
       '<button type="button"'+attr("data-board-lane",id)+attr("aria-pressed",String(boardLane===id))+'>'+label+' <small>'+items.length+'</small></button>').join("")+'</div>')+
     (useVueGrid?('<div class="board-grid" data-vue-board-grid></div>'):('<div class="board-grid">'+lanes.map(({id,label,items})=>{
@@ -983,7 +982,7 @@ function libraryPanel() {
   const heading=pageHeading("灵感与资料库","记录客户需求、技术案例和行业观察，可转成任务继续跟进。",
     listButton(noteLabels.categories,"note-categories","settings")+listButton(noteLabels.create,"note-add","plus",true));
   const ui=globalThis.NiumaBoardUI;
-  if(typeof ui?.renderNoteOrganizer==="function"&&typeof ui?.renderNoteResults==="function") return heading+'<div id="note-vue-organizer" style="display:contents"></div>';
+  if(typeof ui?.renderNoteOrganizer==="function"&&typeof ui?.renderNoteResults==="function") return '<div id="note-vue-organizer" style="display:contents"></div>';
   return heading+
     '<form class="quick" id="note-quick">'+icon("plus")+
     '<input id="note-quick-title" name="title" aria-label="快速记录" maxlength="120" required placeholder="输入记录标题，回车保存">'+
@@ -995,7 +994,7 @@ function libraryPanel() {
 function renderNotes() {
   const root=$("note-vue-organizer"),ui=globalThis.NiumaBoardUI;
   const useOrganizer=root&&typeof ui?.renderNoteOrganizer==="function"&&typeof ui?.renderNoteResults==="function";
-  if(useOrganizer&&!$("note-results")) ui.renderNoteOrganizer(root,{types:[["all","全部"],...Object.entries(noteCategories())],selected:noteType,query:noteQuery});
+  if(useOrganizer&&!$("note-results")) ui.renderNoteOrganizer(root,{types:[["all","全部"],...Object.entries(noteCategories())],selected:noteType,query:noteQuery,labels:noteLabels});
   if(!$("note-results")) return;
   const q=noteQuery.trim().toLocaleLowerCase();
   const types=noteCategories();
@@ -1822,6 +1821,7 @@ document.addEventListener("click",event=>{
     if(project) projectEditor(project);
   }
   if(b.id==="project-task-add") taskEditor();
+  if(b.id==="template-add") editTemplate();
   if(b.id==="week-prev"||b.id==="week-next"||b.id==="week-current") {
     weekDay=b.id==="week-current"?"":addDays(weekDay||currentDay(),b.id==="week-prev"?-7:7);
     renderPanel();

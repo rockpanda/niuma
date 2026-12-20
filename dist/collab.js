@@ -240,7 +240,7 @@ function collabPanel() {
       const target=$("advanced-panel")?.querySelector("[data-vue-owner-collab]");
       if(view==="collab"&&target) ui.renderOwnerCollaboration(target,model);
     });
-    return head+'<div data-vue-owner-collab style="display:contents"></div>';
+    return '<div data-vue-owner-collab style="display:contents"></div>';
   }
   const legacyHead=head+operationSteps("按需协作操作步骤",steps);
   if(!collaboration.overview) {

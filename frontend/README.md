@@ -66,3 +66,7 @@ bash preview/启动预览.command --ui vue
 ### 布局回归
 
 `npm run test:layout` 使用 Vue SSR 检验原界面 SQLite 报告空／非空状态、双栏结构、旧版报告控件和运行记录任务行的真实渲染；它不替代浏览器截图与交互验收。浏览器测试仍使用 `npm run test:sqlite-workbench`，需要可启动的 Chrome。
+
+### 原工作台公共标题栏
+
+各模块复用 `src/workbench/core/PageHeading.vue`：传入标题、可选说明、模块图标和色调，模块专属操作使用默认插槽。原界面的 CSS 尺寸统一在 `dist/style.css` 中维护，避免在业务组件重新定义标题字号、边距或图标块。顶栏固定「提醒中心」「新建任务」，创建任务继承当前清单、项目和日期；页面内不要重复添加同名入口。旧版兼容渲染继续使用相同 DOM 类名。新增页面需通过 `npm run test:layout` 并补充浏览器对齐断言。

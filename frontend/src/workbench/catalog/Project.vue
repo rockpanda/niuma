@@ -8,8 +8,7 @@ import ProgressBar from './ProgressBar.vue'
 defineProps<{model:ProjectModel}>()
 </script>
 <template>
-  <button class="workspace-back" data-view="projects"><Glyph name="left"/>项目总览</button>
-  <Heading :model="model.heading"><div class="tool-controls"><button class="secondary tool-button" id="board-project-edit"><Glyph name="edit"/>编辑项目</button><button class="secondary" :data-open-board="model.item.id"><Glyph name="board"/>项目看板</button><button class="primary tool-button" id="project-task-add"><Glyph name="plus"/>新建任务</button></div></Heading>
+  <Heading :model="model.heading"><button class="secondary tool-button" data-view="projects"><Glyph name="left"/>项目总览</button><button class="secondary tool-button" id="board-project-edit"><Glyph name="edit"/>编辑项目</button><button class="secondary" :data-open-board="model.item.id"><Glyph name="board"/>项目看板</button></Heading>
   <section class="tool-tile project-profile">
     <div class="project-profile-head"><h3 class="visual-section-title"><span class="visual-mark visual-mark-section" data-visual-tone="project" aria-hidden="true"><Glyph name="folder"/></span>项目概要</h3><span class="workspace-status" :data-project-status="model.item.status">{{ model.item.statusLabel }}</span></div>
     <dl class="project-facts"><div><dt>负责人</dt><dd>{{ model.item.owner||'未设置' }}</dd></div><div><dt>计划开始</dt><dd>{{ model.item.startDate||'未设置' }}</dd></div><div><dt>计划完成</dt><dd>{{ model.item.dueDate||'未设置' }}</dd></div></dl>

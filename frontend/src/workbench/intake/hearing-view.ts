@@ -84,7 +84,7 @@ function hearingDetail(m:NonNullable<HearingModel['detail']>) {
 }
 export const HearingPanel=defineComponent((props:{model:HearingModel})=>()=>{
   const m=props.model
-  return [heading(m.title,m.intro),m.needsOwner?
+  return [heading(m.title,m.intro,undefined,{icon:"note",tone:"hearing"}),m.needsOwner?
     h('section',{class:'tool-tile'},[h('form',{class:'collab-form',id:'hearing-login'},[field('所有者口令',{name:'key',type:'password',required:true,autocomplete:'current-password'},true),button('连接并查看听记',{class:'primary',type:'submit'})])]):
     [h('div',{class:'hearing-toolbar'},[h('span',{class:'hearing-counts',role:'status'},m.countText)]),
       m.notice?h('p',{class:'hearing-notice',role:'status'},m.notice):null,

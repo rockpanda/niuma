@@ -1,9 +1,15 @@
 <script setup lang="ts">
 import BoardIcon from '../BoardIcon.vue'
+import PageHeading from '../core/PageHeading.vue'
+import CoreIcon from '../core/CoreIcon.vue'
 import type { NotesModel } from './types'
 defineProps<NotesModel>()
 </script>
 <template>
+  <PageHeading title="灵感与资料库" summary="记录客户需求、技术案例和行业观察，可转成任务继续跟进。" glyph="note" tone="knowledge">
+    <button type="button" class="secondary tool-button" id="note-categories"><CoreIcon name="settings"/>{{ labels.categories }}</button>
+    <button type="button" class="primary tool-button" id="note-add"><CoreIcon name="plus"/>{{ labels.create }}</button>
+  </PageHeading>
   <form id="note-quick" class="quick"><BoardIcon name="plus" />
     <input id="note-quick-title" name="title" aria-label="快速记录" maxlength="120" required placeholder="输入记录标题，回车保存">
     <button class="secondary" type="submit">快速记录</button>

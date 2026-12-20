@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageHeading from "../core/PageHeading.vue"
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { OperationsPage, TaskStatus } from '../../api/types'
 import EmptyState from '../../components/EmptyState.vue'
@@ -26,7 +27,7 @@ watch(()=>props.tasks.length,()=>{visible.value=Math.max(8,Math.min(visible.valu
 </script>
 <template>
   <div class="operations-workspace">
-    <header class="page-heading"><div><h1>提醒与运行</h1><p>查看任务截止日期、通知回执与自动化作业</p></div><button type="button" class="secondary" :disabled="loading" @click="refresh">{{ loading?'读取中…':'刷新记录' }}</button></header>
+    <PageHeading title="提醒与运行" summary="查看任务截止日期、通知回执与自动化作业" glyph="clock" tone="planning"><button type="button" class="secondary" :disabled="loading" @click="refresh">{{ loading?'读取中…':'刷新记录' }}</button></PageHeading>
     <section class="operations-panel">
       <header class="operations-heading"><h2>待完成任务 <small>{{ tasks.length }} 项</small></h2><span class="muted">已设置截止日期</span></header>
       <EmptyState v-if="!tasks.length" title="暂无待提醒任务"/>

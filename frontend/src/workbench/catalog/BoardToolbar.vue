@@ -5,7 +5,7 @@ import Glyph from './Glyph.vue'
 defineProps<{model:BoardToolbarModel}>()
 </script>
 <template>
-  <Heading :model="model.heading"><button class="primary tool-button" id="project-task-add"><Glyph name="plus"/>新建任务</button></Heading>
+  <Heading :model="model.heading"/>
   <div class="tool-controls board-controls">
     <label class="tool-control">项目 <select id="board-project" :value="model.project"><option v-for="[id,name] in model.projects" :key="id" :value="id">{{ name }}</option></select></label>
     <label class="tool-control">清单 <select id="board-list" :value="model.list"><option v-for="[id,name] in model.lists" :key="id" :value="id">{{ name }}</option></select></label>

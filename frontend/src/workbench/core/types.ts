@@ -15,7 +15,7 @@ export type CompletedModel = {
 }
 export type CoreModel =
   | { kind: 'nav'; buttons: NavButton[] }
-  | { kind: 'hero'; title: string; summary: string; date: string; glyph: string; tone: string }
+  | { kind: 'hero'; title: string; summary: string; date: string; glyph: string; tone: string; templateAction?: boolean }
   | { kind: 'metrics'; rows: { id: string; label: string; glyph: string; color: string; count: number; active: boolean }[] }
   | { kind: 'toolbar'; filter: string; sort: string; filters: Options; sorts: Options }
   | { kind: 'tasks'; empty: string; groups: { id: string; title: string; collapsed: boolean; count: number; show: number; more: number; cards: TaskCard[] }[] }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type {PlanningModel} from './model'
 import Icon from './Icon.vue'
+import PageHeading from '../core/PageHeading.vue'
 import SmallTask from './SmallTask.vue'
 import Shell from './Shell.vue'
 import WeekTask from './WeekTask.vue'
@@ -10,12 +11,8 @@ const hourLabel=(hour:number)=>String(hour).padStart(2,'0')+':00'
 
 <template>
   <Shell :week="model.kind==='week'">
-    <header class="page-heading">
-      <div class="page-heading-identity">
-        <span class="visual-mark visual-mark-module" :data-visual-tone="model.tone" aria-hidden="true"><Icon :name="model.glyph"/></span>
-        <div class="page-heading-copy"><h1>{{ model.title }}</h1><p>{{ model.summary }}</p></div>
-      </div>
-      <div v-if="model.kind!=='matrix'" class="page-heading-actions">
+    <PageHeading :title="model.title" :summary="model.summary" :glyph="model.glyph" :tone="model.tone">
+      <template v-if="model.kind!=='matrix'" #default>
         <div v-if="model.kind==='week'" class="control-segment week-pager" role="group" aria-label="切换周次">
           <button id="week-prev" type="button" class="icon-btn" aria-label="上周" title="上周"><Icon name="left"/></button>
           <button id="week-current" type="button">本周</button>
@@ -28,8 +25,8 @@ const hourLabel=(hour:number)=>String(hour).padStart(2,'0')+':00'
           <button id="planner-next" class="secondary tool-button">下一{{ model.kind==='month'?'月':'天' }}</button>
           <input id="planner-date" type="date" aria-label="跳转日期" data-picker-align="end" required :min="model.bounds[0]" :max="model.bounds[1]" :value="model.day">
         </div>
-      </div>
-    </header>
+      </template>
+    </PageHeading>
 
     <template v-if="model.kind==='month'||model.kind==='timeline'">
       <div class="planner-controls">

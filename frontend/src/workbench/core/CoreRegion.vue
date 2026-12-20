@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import Icon from './CoreIcon.vue'
+import PageHeading from './PageHeading.vue'
 import EmptyState from '../../components/EmptyState.vue'
 import TaskCard from './CoreTaskCard.vue'
 import Completed from './CoreCompleted.vue'
@@ -13,10 +14,9 @@ defineProps<{ model: CoreModel }>()
       <small v-if="item.id === 'im'" data-im-nav-count title="待确认消息" :hidden="item.count == null">{{ item.count }}</small><small v-else-if="item.count != null">{{ item.count }}</small>
     </button>
   </template>
-  <header v-else-if="model.kind === 'hero'" class="page-heading"><div class="page-heading-identity">
-    <span v-if="model.glyph" class="visual-mark visual-mark-module" :data-visual-tone="model.tone" aria-hidden="true"><Icon :name="model.glyph" /></span>
-    <div class="page-heading-copy"><div v-if="model.date" class="hero-date"><Icon name="calendar" />{{ model.date }}</div><h1>{{ model.title }}</h1><p v-if="model.summary">{{ model.summary }}</p></div>
-  </div></header>
+  <PageHeading v-else-if="model.kind === 'hero'" :title="model.title" :summary="model.summary" :glyph="model.glyph" :tone="model.tone" :date="model.date">
+    <template v-if="model.templateAction" #default><button class="primary tool-button" id="template-add" type="button"><Icon name="plus"/>新建模板</button></template>
+  </PageHeading>
   <template v-else-if="model.kind === 'metrics'">
     <button v-for="row in model.rows" :key="row.id" class="metric" :class="{ selected: row.active }" :data-metric="row.id" :aria-pressed="row.active" :style="{ '--tone': row.color }">
       <span class="metric-icon"><Icon :name="row.glyph" /></span><span><strong>{{ row.count }}</strong><small>{{ row.label }}</small></span>

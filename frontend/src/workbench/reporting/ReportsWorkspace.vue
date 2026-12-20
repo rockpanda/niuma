@@ -4,13 +4,16 @@ import type { ReportModel } from './types'
 import ReportEntry from './ReportEntry.vue'
 import ReportingIcon from './ReportingIcon.vue'
 import EmptyState from '../../components/EmptyState.vue'
+import PageHeading from '../core/PageHeading.vue'
 const props=defineProps<{model:ReportModel}>()
 const label=computed(()=>props.model.kind==='week'?'周报':'日报')
 const kinds=[['day','日报'],['week','周报']] as const
 </script>
 <template>
   <div class="reports-workspace" :class="{'report-split-workspace':model.sqlite}">
-    <header class="page-heading"><div class="page-heading-identity"><span class="visual-mark visual-mark-module" data-visual-tone="report" aria-hidden="true"><ReportingIcon name="report"/></span><div class="page-heading-copy"><h1>日报 / 周报</h1><p v-if="model.sqlite">检查工作素材，整理报告草稿</p></div></div><button v-if="model.sqlite" class="secondary" type="button" id="report-period-current">当前周期</button></header>
+    <PageHeading title="日报 / 周报" glyph="report" tone="report" :summary="model.sqlite?'检查工作素材，整理报告草稿':''">
+      <template v-if="model.sqlite" #default><button class="secondary" type="button" id="report-period-current">当前周期</button></template>
+    </PageHeading>
     <div class="report-period-bar">
       <div class="report-period-fields">
         <label v-if="model.sqlite" class="report-filter-label"><span>报告类型</span><select id="report-type" aria-label="报告类型" :value="model.kind"><option v-for="[id,name] in kinds" :key="id" :value="id">{{ name }}</option></select></label>

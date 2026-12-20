@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 // Exercise the original Vue dialogs, not the separate demonstration routes.
 export async function checkSqliteOrganizer(evaluate,poll) {
   const invoke=expression=>evaluate(`(()=>{${expression}})()`);
-  await evaluate("navigate('templates');editTemplate()");
+  await evaluate("navigate('templates');document.querySelector('#template-add').click()");
   await invoke("const f=document.querySelector('#template-form');f.elements.templateName.value='联调模板';f.elements.steps.value='检查材料';f.elements.tags.value='模板标签';f.elements.dueAfter.value='2';f.requestSubmit()");
   const template=await poll(()=>evaluate("data.taskTemplates.find(t=>t.name==='联调模板')"),'template persisted');
   await poll(()=>evaluate(`Boolean(document.querySelector('[data-template="${template.id}"]'))`),'template card');

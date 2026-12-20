@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import type { OwnerCollaborationModel } from './entry'
+import PageHeading from '../core/PageHeading.vue'
 defineProps<{ model: OwnerCollaborationModel }>()
 </script>
 
 <template>
+  <PageHeading title="按需协作" summary="选择接收人和共享正文，处理结果后由你写回本地任务。" glyph="spark" tone="project"/>
   <details class="tool-tile operation-steps">
     <summary>按需协作操作步骤</summary>
     <ol><li v-for="step in model.steps" :key="step">{{ step }}</li></ol>

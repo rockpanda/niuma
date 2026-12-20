@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import type { DailyReviewModel } from './types'
 import ReportingIcon from './ReportingIcon.vue'
+import PageHeading from '../core/PageHeading.vue'
 import ReviewFieldSet from './ReviewFieldSet.vue'
 defineProps<{model:DailyReviewModel}>()
 </script>
 <template>
   <div class="daily-review-page">
-    <header class="page-heading"><div class="page-heading-identity"><span class="visual-mark visual-mark-module" data-visual-tone="knowledge" aria-hidden="true"><ReportingIcon name="review"/></span><div class="page-heading-copy"><h1>每日复盘</h1></div></div></header>
+    <PageHeading title="每日复盘" glyph="review" tone="knowledge"/>
     <nav class="control-segment review-pane-switch" aria-label="复盘视图">
       <button type="button" class="secondary" id="review-pane-write" data-review-pane="write" :aria-pressed="model.writing" aria-controls="review-view-write"><ReportingIcon name="edit"/>写复盘</button>
       <button type="button" class="secondary" id="review-pane-history" data-review-pane="history" :aria-pressed="!model.writing" aria-controls="review-view-history"><ReportingIcon name="review"/>复盘记录<small v-if="model.recordCount">{{ model.recordCount }}</small></button>

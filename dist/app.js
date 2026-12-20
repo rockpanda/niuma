@@ -415,20 +415,20 @@ $("sidebar-navigation").onclick=event=>{
 $("sidebar-navigation").onscroll=saveSidebarState;
 const moduleAccents={
   today:"planning",upcoming:"planning",date:"planning",week:"planning",month:"planning",timeline:"planning",
-  inbox:"neutral",all:"neutral",filters:"neutral",done:"success",hearing:"hearing",
+  inbox:"neutral",all:"neutral",filters:"neutral",done:"success",hearing:"hearing",im:"neutral",operations:"planning",
   projects:"project",board:"project",lists:"project",templates:"project",matrix:"project",collab:"project",
   notes:"knowledge",review:"knowledge",reports:"report"
 };
 function moduleKey(id) {
   return id.startsWith("list:")?"lists":id.startsWith("project:")?"projects":id;
 }
-const moduleGlyphs={projects:"folder",reports:"report",review:"review",notes:"note",date:"calendar",timeline:"calendar",lists:"layers"};
+const moduleGlyphs={hearing:"note",im:"chat",operations:"clock",projects:"folder",reports:"report",review:"review",notes:"note",date:"calendar",timeline:"calendar",lists:"layers"};
 const visualMark=(name,tint,kind="section")=>'<span class="visual-mark visual-mark-'+kind+'"'+attr("data-visual-tone",tint)+' aria-hidden="true">'+icon(name)+'</span>';
 function pageHeading(title,summary="",actions="",context="") {
   const id=moduleKey(view);
   const glyph=moduleGlyphs[id]??(views.find(([key])=>key===id)??advanced?.viewEntry(id))?.[2];
-  const marker=glyph&&id!=="hearing"&&id!=="done"?visualMark(glyph,moduleAccents[id]??"neutral","module"):"";
-  return '<header class="page-heading"><div class="page-heading-identity">'+marker+'<div class="page-heading-copy">'+context+'<h1>'+title+'</h1>'+
+  const marker=visualMark(glyph??"layers",moduleAccents[id]??"neutral","module");
+  return '<header class="page-heading workbench-page-heading"><div class="page-heading-identity">'+marker+'<div class="page-heading-copy"><h1>'+title+'</h1>'+context+
     (summary?'<p>'+summary+'</p>':"")+'</div></div>'+(actions?'<div class="page-heading-actions">'+actions+'</div>':"")+'</header>';
 }
 function renderOverview(rows) {
@@ -437,9 +437,9 @@ function renderOverview(rows) {
     ({upcoming:"查看今天起七天内到期的任务。",inbox:"查看尚未归入清单的任务，包含已完成项。",done:""})[view]??"";
   const date=view==="today"?'<div class="hero-date">'+icon("calendar")+esc(dateLabel(today))+'</div>':"";
   const key=moduleKey(view);
-  const glyph=key==="hearing"||key==="done"?"":moduleGlyphs[key]??(views.find(([id])=>id===key)??advanced?.viewEntry(key))?.[2]??"";
-  if(!mountWorkbenchCore("hero",{kind:"hero",title:header,summary:overview,date:view==="today"?dateLabel(today):"",glyph,tone:moduleAccents[key]??"neutral"}))
-    $("hero").innerHTML=pageHeading(esc(header),overview,"",date);
+  const glyph=moduleGlyphs[key]??(views.find(([id])=>id===key)??advanced?.viewEntry(key))?.[2]??"layers";
+  if(!mountWorkbenchCore("hero",{kind:"hero",title:header,summary:overview,date:view==="today"?dateLabel(today):"",glyph,tone:moduleAccents[key]??"neutral",templateAction:view==="templates"}))
+    $("hero").innerHTML=pageHeading(esc(header),overview,view==="templates"?'<button type="button" class="primary tool-button" id="template-add">'+icon("plus")+'新建模板</button>':"",date);
   const metrics=view==="today"?[
     ["scheduled","今日安排","calendar","#b6a4ff",rows.filter(t=>!t.done&&!taskIsOverdue(t)).length],
     ["overdue","待补逾期","alert","#f3a2a9",rows.filter(taskIsOverdue).length],
@@ -710,8 +710,8 @@ function render() {
   const custom=advanced?.renderPanel();
   const showSidebar=view==="today"&&data.settings.showSidebar;
   const add=$("add-task");
-  add.hidden=view==="done"||Boolean(custom)&&!["templates","month","timeline","filters","matrix"].includes(view);
-  add.innerHTML=icon("plus")+(view==="templates"?"新建模板":"新建任务");
+  add.hidden=false;
+  add.innerHTML=icon("plus")+"新建任务";
   $("hero").hidden=Boolean(custom)&&view!=="templates";
   $("work").setAttribute("aria-label",currentTitle());
   document.querySelector(".task-toolbar").hidden=Boolean(custom)||view==="done";
@@ -1553,7 +1553,7 @@ $("quick").onsubmit=event=>{
   input.value="";
   persist("已新建任务");
 };
-$("add-task").onclick=()=>view==="templates"?advanced?.editTemplate():taskEditor();
+$("add-task").onclick=()=>taskEditor();
 $("add-list").onclick=()=>{toggleNav(false);listEditor();};
 $("settings").onclick=()=>{toggleNav(false);settings();};
 $("search-open").onclick=()=>{toggleNav(false);search();};
