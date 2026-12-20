@@ -75,6 +75,11 @@ test('本地版仅接受短时一次性启动凭证；测试版仍使用手输�
   const legacy=await post(preview,'/api/session',{key});
   assert.equal(legacy.status,200);
   assert.match(legacy.headers.get('set-cookie'),/^niuma_preview=/);
+  const operations=async(app,cookie)=>(await fetch(app.origin+'/api/operations',{headers:{cookie}})).json();
+  const formal=await operations(local,cookie);
+  assert.equal(formal.kind,'notifications');
+  assert.equal(Object.hasOwn(formal,'legacyWechat'),false);
+  assert.deepEqual((await operations(preview,legacy.headers.get('set-cookie').split(';')[0])).legacyWechat,{commands:{},outbound:{}});
 });
 
 test('正式版旧备份可预览并导入，写入后拒绝覆盖且附件完整',async t=>{

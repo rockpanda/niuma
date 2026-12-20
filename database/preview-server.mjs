@@ -383,7 +383,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
           const size=8,pages=Math.max(1,Math.ceil(rows.length/size)),actual=Math.min(requested,pages);
           return send(200,{items:rows.slice((actual-1)*size,actual*size),page:actual,pages,total:rows.length});
         }
-        if(pathname==='/api/operations') return send(200,{...getPreviewOperations(db,{kind:searchParams.get('kind')??'notifications',page}),...(workbenchDirectory?{reminders:reminders.list(),schedulerMode:notificationSimulation?'simulation':liveNotifications?'local':'off',...(liveNotifications?{livePush:liveNotifications.view()}: {})}: {})});
+        if(pathname==='/api/operations') return send(200,{...getPreviewOperations(db,{kind:searchParams.get('kind')??'notifications',page,includeLegacyWechat:!localRelease}),...(workbenchDirectory?{reminders:reminders.list(),schedulerMode:notificationSimulation?'simulation':liveNotifications?'local':'off',...(liveNotifications?{livePush:liveNotifications.view()}: {})}: {})});
       }
       if(pathname==='/api/workspace'&&req.method==='GET') {
         const kind=searchParams.get('kind')??'daily';
