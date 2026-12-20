@@ -873,12 +873,6 @@ function taskEditor(existing,preset) {
   bindTaskTagChooser(form);
   advanced?.bindTaskFields(form);
   planner?.bindTaskFields(form,t);
-  if(sqlite) {
-    // These functions are not persisted by the SQLite integration yet.
-    for(const input of form.querySelectorAll('[name=repeat],#editor-reminder-add,.step-alert-time,.reminder-edit input,.reminder-edit select,.remove-editor-reminder')) {
-      input.disabled=true;input.title="本次联调未接入此项";
-    }
-  }
   form.addEventListener("submit",async event=>{
     event.preventDefault();
     const submit=form.querySelector("[type=submit]");
@@ -890,7 +884,7 @@ function taskEditor(existing,preset) {
       return toast("原听记已删除，无法创建关联任务");
     }
     const date=form.elements.date.value;
-    if(!date && (form.elements.time.value || form.elements.milestone.checked || !sqlite&&advanced?.needsDate(form))) return reportInput(form.elements.date,"设置时间、重复、提醒或交付节点时，请填写截止日期");
+    if(!date && (form.elements.time.value || form.elements.milestone.checked || advanced?.needsDate(form))) return reportInput(form.elements.date,"设置时间、重复、提醒或交付节点时，请填写截止日期");
     const next={...t,title,date,list:form.elements.list.value,priority:form.elements.priority.value,time:form.elements.time.value,
       projectId:form.elements.projectId.value,
       tags:splitTaskTags(form.elements.tags.value).join("，"),notes:form.elements.notes.value.trim(),milestone:form.elements.milestone.checked};
@@ -900,6 +894,7 @@ function taskEditor(existing,preset) {
     if(planner&&!planner.readRange(form,next)) return;
     advanced?.readTaskFields(form,t,next);
     if(sqlite) {
+      try {planner?.readReminders(form,next);} catch(error) {return toast(error.message);}
       const draft=nativeWorkbenchDraft(next);
       if(automatic)delete draft.listId;
       const path=existing?"/api/tasks/update":t.hearingRecordId?"/api/meetings/task":t.organizerSource?"/api/organizer/"+t.organizerSource.kind+"/task":"/api/tasks/create";

@@ -136,7 +136,7 @@ export function createIntakeService(db,{clock=Date.now}={}) {
         projectId:draft.projectId,listId:draft.listId});
       return tasks.create({title:draft.title,notes:draft.notes??'',...assignment,dueDate:draft.dueDate,dueTime:draft.dueTime,
         startDate:draft.startDate,startTime:draft.startTime,priority:draft.priority,status:draft.status,completedDate:draft.completedDate,
-        milestone:draft.milestone,manualProjectChoice:draft.manualProjectChoice,actor:'web',source:{kind:'hearing',scope:'preview-web',id,itemKey:'manual:'+sha(normalizeTitle(draft.title))}});
+        milestone:draft.milestone,tags:draft.tags,steps:draft.steps,repeat:draft.repeat,reminders:draft.reminders,manualProjectChoice:draft.manualProjectChoice,actor:'web',source:{kind:'hearing',scope:'preview-web',id,itemKey:'manual:'+sha(normalizeTitle(draft.title))}});
     });
   }
 

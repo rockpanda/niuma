@@ -190,4 +190,5 @@ export interface OperationRow {
   leaseUntil?:number|null
   failureCode:string|null
 }
-export type OperationsPage=Page<OperationRow>&{kind:'notifications'|'jobs';counts:Record<string,number>;legacyWechat?:{commands:Record<string,number>;outbound:Record<string,number>}}
+export type ScheduledReminder={id:string;taskId:string;number:number;title:string;kind:"task"|"step";at:number;readAt:number|null}
+export type OperationsPage=Page<OperationRow>&{reminders?:ScheduledReminder[];kind:'notifications'|'jobs';counts:Record<string,number>;legacyWechat?:{commands:Record<string,number>;outbound:Record<string,number>}}

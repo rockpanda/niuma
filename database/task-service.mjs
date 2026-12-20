@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { inTransaction } from './sqlite.mjs';
+import { editSchedule, nextTaskSchedule, taskSchedule, validMoment } from './task-schedule.mjs';
 import { checklistMetadata, taskChecklist } from './task-checklist.mjs';
 
 const open = new Set(['todo', 'doing', 'waiting']);
@@ -42,7 +43,7 @@ function asTask(row) {
   if (!row) return null;
   const {checklistSource, ...task} = row;
   const metadata=checklistMetadata(checklistSource);
-  return {...task, milestone:metadata.milestone===true,tags:typeof metadata.tags==="string"?metadata.tags:"",steps:taskChecklist(metadata)};
+  return {...task, ...taskSchedule(metadata), milestone:metadata.milestone===true,tags:typeof metadata.tags==="string"?metadata.tags:"",steps:taskChecklist(metadata)};
 }
 
 export function createTaskService(db,{clock=Date.now,id=randomUUID}={}) {
@@ -131,7 +132,8 @@ export function createTaskService(db,{clock=Date.now,id=randomUUID}={}) {
         const id=text(step.id,'checklist id',240,true);
         if(used.has(id)||typeof step.done!=='boolean') throw invalid('Invalid checklist item');
         used.add(id);
-        return {id,title:text(step.title,'checklist title',120,true),done:step.done};
+        if(step.alert!=null&&step.alert!==''&&!validMoment(step.alert))throw invalid('无效的子任务提醒时间');
+        return {id,title:text(step.title,'checklist title',120,true),done:step.done,...(step.alert?{alert:step.alert}:{})};
       });
     }
     return metadata;
@@ -160,7 +162,7 @@ export function createTaskService(db,{clock=Date.now,id=randomUUID}={}) {
       if(!Number.isSafeInteger(high)||high>=Number.MAX_SAFE_INTEGER) throw conflict('No available task number');
       reserve.run(task.id,high+1);
       insert.run(...insertColumns.map((_,i)=>i===0?task.id:task[Object.keys(fields)[i-1]]));
-      const metadata=editorMetadata(input,{});
+      const metadata=editSchedule(input,task,null,editorMetadata(input,{}),invalid);
       if(input.milestone===true)metadata.milestone=true;
       if(input.manualProjectChoice===true&&task.projectId===null)metadata.projectAssignmentManual=true;
       if(Object.keys(metadata).length)saveMetadata.run(JSON.stringify(metadata),task.id);
@@ -183,12 +185,30 @@ export function createTaskService(db,{clock=Date.now,id=randomUUID}={}) {
       if(save.run(...Object.keys(fields).map(key=>updated[key]),task.id,task.revision).changes!==1) throw conflict('Task revision changed');
       if(metadata) saveMetadata.run(JSON.stringify(metadata),task.id);
       event(task.id,kind,options,now,detail);
+      if(kind==='complete'&&task.status!=='done') repeatOnce(task,next.completedDate);
       return get(task.id);
     });
   }
+  function repeatOnce(task,completedDate) {
+    const metadata=checklistMetadata(readMetadata.get(task.id)?.legacy_json);
+    const source={kind:'legacy',scope:'task-recurrence',id:task.id,itemKey:'next'};
+    if((typeof metadata.nextId==='string'&&numberForId.get(metadata.nextId))||sourceRead.get(...scopes(source)))return;
+    const schedule=nextTaskSchedule(task,completedDate);
+    if(!schedule)return;
+    const list=task.listId?listRead.get(task.listId):null;
+    const project=task.projectId?projectRead.get(task.projectId):null;
+    const next=create({...schedule,title:task.title,notes:task.notes,tags:task.tags,priority:task.priority,milestone:task.milestone,
+      listId:list&&list.deleted_at==null&&list.archived_at==null?task.listId:null,
+      projectId:project&&project.deleted_at==null?task.projectId:null,source,actor:'repeat'});
+    if(schedule.repeat==='monthly'&&task.repeatAnchor) {
+      const nextMeta=checklistMetadata(readMetadata.get(next.id)?.legacy_json);
+      nextMeta.repeatAnchor=task.repeatAnchor;
+      saveMetadata.run(JSON.stringify(nextMeta),next.id);
+    }
+  }
   function update(taskId,patch,options={}) {
     object(patch,'task patch');
-    if(Object.keys(patch).some(k=>!writable.includes(k)&&!['milestone','tags','steps'].includes(k))) throw invalid('Unsupported task field');
+    if(Object.keys(patch).some(k=>!writable.includes(k)&&!['milestone','tags','steps','repeat','reminders'].includes(k))) throw invalid('Unsupported task field');
     if(patch.milestone!==undefined&&typeof patch.milestone!=='boolean') throw invalid('Invalid milestone flag');
     return mutate(taskId,options,task=>{
       if(task.deletedAt!==null||!open.has(task.status)) throw conflict('Task is not open');
@@ -199,8 +219,12 @@ export function createTaskService(db,{clock=Date.now,id=randomUUID}={}) {
       const milestoneChange=patch.milestone!==undefined&&patch.milestone!==task.milestone;
       const manualUnassign=task.projectId!==null&&next.projectId===null&&options.actor!=='board-rule';
       const editorChange=patch.tags!==undefined||patch.steps!==undefined;
-      if(milestoneChange||manualUnassign||editorChange){
-        const metadata=editorMetadata(patch,checklistMetadata(readMetadata.get(task.id)?.legacy_json));
+      const scheduleChange=patch.repeat!==undefined||patch.reminders!==undefined||['startDate','dueDate'].some(k=>task[k]!==next[k]);
+      if(milestoneChange||manualUnassign||editorChange||scheduleChange){
+        const metadata=editSchedule(patch,next,task,editorMetadata(patch,checklistMetadata(readMetadata.get(task.id)?.legacy_json)),invalid);
+        const schedule=taskSchedule(metadata);
+        if(schedule.repeat!==task.repeat||schedule.repeatAnchor!==task.repeatAnchor)changed.push('repeat');
+        if(JSON.stringify(schedule.reminders)!==JSON.stringify(task.reminders))changed.push('reminders');
         if(milestoneChange){metadata.milestone=patch.milestone;changed.push('milestone');}
         if(manualUnassign)metadata.projectAssignmentManual=true;
         if(patch.tags!==undefined&&patch.tags!==task.tags)changed.push('tags');

@@ -59,3 +59,45 @@ test('original intake transport uses authenticated SQLite, edits and converts wi
   assert.equal((await api('hearing/records/delete',{id:'meeting',revision:revised.revision})).deleted,true);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM tasks WHERE deleted_at IS NULL').get().n,2);
 });
+
+
+test('SQLite task editor persists reminder edits, checklist alerts and weekly repeat through authenticated HTTP', {skip:Number(process.versions.node.split('.')[0])<24}, async t=>{
+  const [{openDatabase},{createPreviewServer}]=await Promise.all([import('../database/sqlite.mjs'),import('../database/preview-server.mjs')]);
+  const db=openDatabase(':memory:');
+  const workbenchDirectory=new URL('../dist/',import.meta.url).pathname;
+  const server=createPreviewServer({db,key:'synthetic-test',workbenchDirectory,clock:()=>Date.parse('2026-12-19T10:00:00+08:00')});
+  t.after(async()=>{server.closeEventStreams();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));db.close();});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  const origin='http://127.0.0.1:'+server.address().port;
+  let cookie;
+  async function call(path,body,status=200) {
+    const res=await fetch(origin+'/api/'+path,{headers:{origin,...(cookie?{cookie}:{}),...(body?{'content-type':'application/json'}:{})},
+      ...(body?{method:'POST',body:JSON.stringify(body)}:{})});
+    const result=await res.json();assert.equal(res.status,status,JSON.stringify(result));
+    if(res.headers.has('set-cookie'))cookie=res.headers.get('set-cookie').split(';')[0];
+    return result;
+  }
+  await call('session',{key:'synthetic-test'});
+  const {task}=await call('tasks/create',{title:'例会',dueDate:'2026-12-19',repeat:'weekly',reminders:[{id:'a',kind:'due'}],
+    steps:[{id:'sub',title:'准备',done:false,alert:'2026-12-19T08:30'}]},201);
+  const {task:updated}=await call('tasks/update',{id:task.id,expectedRevision:task.revision,
+    patch:{reminders:[{id:'b',kind:'at',at:'2026-12-19T08:00'}]}});
+  assert.equal(updated.repeat,'weekly');
+  const ops=await call('operations');
+  assert.equal(ops.reminders[0].at,Date.parse('2026-12-19T08:00:00+08:00'));
+  const ack=await call('task-reminders/read',{id:ops.reminders[0].id});
+  assert.deepEqual(await call('task-reminders/read',{id:ops.reminders[0].id}),ack);
+  assert.equal((await call('workspace')).taskReminders[0].readAt,ack.readAt);
+  assert.equal((await call('operations')).reminders.length,2);
+  await call('tasks/transition',{id:task.id,expectedRevision:updated.revision,action:'complete'});
+  const {tasks:items}=await call('workspace');
+  const next=items.find(row=>row.number!==task.number);
+  assert.equal(next.dueDate,'2026-12-26');
+  assert.equal(next.reminders[0].at,'2026-12-26T08:00');
+  assert.equal(next.steps[0].alert,'2026-12-26T08:30');
+  await call('tasks/transition',{id:task.id,expectedRevision:updated.revision,action:'complete'},409);
+  assert.equal((await call('workspace')).tasks.length,2);
+  assert.equal((await call('workspace')).taskReminders.length,2);
+  const forthcoming=(await call('operations')).reminders.find(row=>row.taskId===next.id);
+  await call('task-reminders/read',{id:forthcoming.id},409);
+});

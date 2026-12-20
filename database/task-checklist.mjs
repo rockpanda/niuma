@@ -1,3 +1,5 @@
+import {validMoment} from "./task-schedule.mjs";
+
 // The original v1.2.3 fields stay intact for export/recovery. The canonical
 // checklist stores only the editable view and never allocates task numbers.
 export function checklistMetadata(raw) {
@@ -22,6 +24,6 @@ export function taskChecklist(meta) {
       while (used.has(id) || reserved.has(id)) id += ':';
     }
     used.add(id);
-    return [{id, title, done: step?.done === true || step?.done === 1}];
+    return [{id, title, done: step?.done === true || step?.done === 1, ...(validMoment(step?.alert)?{alert:step.alert}:{})}];
   });
 }

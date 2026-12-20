@@ -6,11 +6,16 @@ import EmptyState from '../../components/EmptyState.vue'
 import StatusBadge from '../../components/StatusBadge.vue'
 import {formatDateTime} from '../../composables/dates'
 type DueTask={id:string;number?:number;title:string;status:TaskStatus;date:string;time:string;late:boolean}
-const props=defineProps<{tasks:DueTask[];load:(kind:'notifications'|'jobs',page:number)=>Promise<OperationsPage>}>()
+const props=defineProps<{tasks:DueTask[];load:(kind:'notifications'|'jobs',page:number)=>Promise<OperationsPage>;mark?:(id:string)=>Promise<unknown>}>()
 const kind=ref<'notifications'|'jobs'>('notifications'), page=ref(1), result=ref<OperationsPage|null>(null), error=ref(''), loading=ref(false)
 const labels:Record<string,string>={queued:'待执行',running:'执行中',succeeded:'成功',sent:'已发送',unknown:'送达未确认',failed:'失败',cancelled:'已取消'}
 const historic:Record<string,string>={applied:'已核对',rejected:'未执行',pending:'待核对',orphan:'缺关联',superseded:'已有后续状态',conflict:'状态冲突',unsupported:'格式不支持',accepted:'微信已受理',unknown:'送达未确认',failed:'未发送成功'}
 const history=computed(()=>result.value?.legacyWechat)
+const showRead=ref(false), reminderLimit=ref(8), saving=ref(""), markError=ref("")
+const reminders=computed(()=>result.value?.reminders??[])
+const pending=computed(()=>reminders.value.filter(row=>row.readAt===null))
+const visibleReminders=computed(()=>showRead.value?reminders.value:pending.value)
+const beijing=(ms:number)=>new Intl.DateTimeFormat("zh-CN",{timeZone:"Asia/Shanghai",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(ms)
 const visible=ref(8)
 let sequence=0,timer:ReturnType<typeof setInterval>|undefined
 async function refresh(){
@@ -18,6 +23,12 @@ async function refresh(){
   try{const response=await props.load(kind.value,page.value);if(ticket===sequence)result.value=response}
   catch(cause){if(ticket===sequence)error.value=cause instanceof Error?cause.message:'读取失败'}
   finally{if(ticket===sequence)loading.value=false}
+}
+async function mark(id:string) {
+  if(saving.value||!props.mark)return;
+  saving.value=id;markError.value='';
+  try{await props.mark(id);await refresh()}catch(cause){markError.value=cause instanceof Error?cause.message:'标记已读失败'}
+  finally{saving.value=''}
 }
 function choose(next:'notifications'|'jobs'){if(next===kind.value)return;kind.value=next;page.value=1;result.value=null;void refresh()}
 function move(next:number){page.value=next;void refresh()}
@@ -27,7 +38,20 @@ watch(()=>props.tasks.length,()=>{visible.value=Math.max(8,Math.min(visible.valu
 </script>
 <template>
   <div class="operations-workspace">
-    <PageHeading title="提醒与运行" summary="查看任务截止日期、通知回执与自动化作业" glyph="clock" tone="planning"><button type="button" class="secondary" :disabled="loading" @click="refresh">{{ loading?'读取中…':'刷新记录' }}</button></PageHeading>
+    <PageHeading title="提醒与运行" summary="查看任务提醒、通知回执与自动化作业" glyph="clock" tone="planning"><button type="button" class="secondary" :disabled="loading" @click="refresh">{{ loading?'读取中…':'刷新记录' }}</button></PageHeading>
+    <section v-if="result?.reminders" class="operations-panel">
+      <header class="operations-heading"><h2>已配置提醒 <small>{{ pending.length }} 条未读</small></h2><button v-if="reminders.length>pending.length" class="secondary" type="button" @click="showRead=!showRead">{{ showRead?'只看未读':'包含已读' }}</button></header>
+      <EmptyState v-if="!visibleReminders.length" title="暂无未读提醒" detail="任务和子任务的提醒会显示在这里。联调版不向外部渠道推送。"/>
+      <p v-if="markError" class="operations-error" role="alert">{{ markError }}</p>
+      <div v-for="row in visibleReminders.slice(0,reminderLimit)" :key="row.id" class="operations-reminder-row">
+      <button class="operations-task" type="button" :data-task="row.taskId">
+        <span class="task-title"><span class="task-number">#{{ row.number }}</span><strong>{{ row.title }}</strong></span>
+        <span class="task-meta">{{ row.kind==='step'?'子任务提醒':'任务提醒' }} · {{ row.readAt!==null?'已读':row.at<=Date.now()?'已到期':'待提醒' }}<time :datetime="new Date(row.at).toISOString()">{{ beijing(row.at) }}</time></span>
+      </button>
+      <button v-if="props.mark&&row.readAt===null&&row.at<=Date.now()" type="button" class="secondary" :aria-label="'标为已读：'+row.title" :disabled="Boolean(saving)" @click="mark(row.id)">标为已读</button>
+      </div>
+      <button v-if="visibleReminders.length>reminderLimit" type="button" class="secondary operations-more" @click="reminderLimit+=8">再显示 {{ Math.min(visibleReminders.length-reminderLimit,8) }} 条</button>
+    </section>
     <section class="operations-panel">
       <header class="operations-heading"><h2>待完成任务 <small>{{ tasks.length }} 项</small></h2><span class="muted">已设置截止日期</span></header>
       <EmptyState v-if="!tasks.length" title="暂无待提醒任务"/>

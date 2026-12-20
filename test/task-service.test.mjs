@@ -102,3 +102,66 @@ test('历史已完成导入需提供实际日期；稳定 ID 只分配一次',ga
   assert.equal(s.activities(a.id)[0].occurredAt,Date.parse('2026-12-17T00:00:00+08:00'));
   assert.throws(()=>s.create({id:a.id,title:'不是同一来源'}),{code:'CONFLICT'});
 });
+
+test('重复完成沿用月末锚点，平移任务和子任务提醒，重复完成不再建单',gate,t=>{
+  const {db,service:s}=fixture(t);
+  const a=s.create({title:'月末检查',tags:'客户',startDate:'2027-01-30',startTime:'09:00',dueDate:'2027-01-31',dueTime:'16:00',repeat:'monthly',
+    reminders:[{id:'when',kind:'at',at:'2027-01-30T09:00'},{id:'due',kind:'1440'}],
+    steps:[{id:'step',title:'核对',done:true,alert:'2027-01-31T10:00'}]});
+  assert.equal(a.repeatAnchor,31);
+  assert.throws(()=>s.update(a.id,{dueDate:null,dueTime:null},expect(a)),{status:400});
+  const completed=s.transition(a.id,'complete',expect(a,{occurredOn:'2027-01-31'}));
+  const feb=s.getByNumber(2);
+  assert.equal(feb.dueDate,'2027-02-28');
+  assert.equal(feb.startDate,'2027-02-27');
+  assert.equal(feb.dueTime,'16:00');
+  assert.equal(feb.repeatAnchor,31);
+  assert.equal(feb.reminders[0].at,'2027-02-27T09:00');
+  assert.equal(feb.steps[0].alert,'2027-02-28T10:00');
+  assert.equal(feb.steps[0].done,false);
+  assert.equal(feb.tags,'客户');
+  assert.throws(()=>s.transition(a.id,'complete',expect(a)),{status:409});
+  const reopened=s.transition(a.id,'reopen',expect(completed));
+  s.transition(a.id,'complete',expect(reopened,{occurredOn:'2027-02-01'}));
+  assert.equal(s.list().length,2);
+  s.moveBoardStage(feb.id,'done',expect(feb));
+  assert.equal(s.getByNumber(3).dueDate,'2027-03-31');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM notifications").get().n,0);
+});
+
+test('提醒保留旧格式、支持清除和校验；旧重复后继不重建',gate,t=>{
+  const {db,service:s}=fixture(t);
+  const a=s.create({title:'历史任务',dueDate:'2026-12-18'});
+  const b=s.create({title:'历史后继',dueDate:'2026-12-21'});
+  db.prepare('UPDATE tasks SET legacy_json=? WHERE id=?').run(JSON.stringify(
+    {repeat:'weekdays',reminder:'due',nextId:b.id,steps:[{id:'sub',title:'整理',alert:'2026-12-18T09:00'}]}),a.id);
+  assert.deepEqual(s.get(a.id).reminders,[{id:'legacy',kind:'due',at:''}]);
+  assert.equal(s.get(a.id).steps[0].alert,'2026-12-18T09:00');
+  assert.throws(()=>s.update(a.id,{reminders:[{id:'x',kind:'at',at:'2026-02-30T09:00'}]},expect(a)),{status:400});
+  const cleared=s.update(a.id,{reminders:[]},expect(a));
+  assert.deepEqual(cleared.reminders,[]);
+  assert.equal(cleared.steps[0].alert,'2026-12-18T09:00');
+  s.transition(a.id,'complete',expect(cleared));
+  assert.equal(s.list().length,2);
+  const weekly=s.create({title:'无截止提醒也能保存',reminders:[{id:'x',kind:'at',at:'2026-12-19T10:00'}]});
+  assert.equal(weekly.dueDate,null);
+  assert.throws(()=>s.update(weekly.id,{reminders:[{id:'x',kind:'start'}]},expect(weekly)),{status:400});
+  const weekday=s.create({title:'工作日',dueDate:'2026-12-18',repeat:'weekdays'});
+  const end=s.transition(weekday.id,'close',expect(weekday));
+  assert.equal(s.getByNumber(5),null);
+  s.transition(weekday.id,'complete',expect(end));
+  assert.equal(s.getByNumber(5).dueDate,'2026-12-21');
+});
+
+test('创建后继失败时，原任务完成、动态及编号一起回滚',gate,t=>{
+  const {db,service:s}=fixture(t);
+  const task=s.create({title:'重试安全',dueDate:'2026-12-19',repeat:'daily'});
+  db.exec("CREATE TRIGGER refuse_repeat BEFORE INSERT ON task_sources WHEN new.source_scope='task-recurrence' BEGIN SELECT RAISE(ABORT,'synthetic write failure'); END");
+  assert.throws(()=>s.transition(task.id,'complete',expect(task)),/synthetic write failure/);
+  assert.equal(s.get(task.id).status,'todo');
+  assert.equal(s.activities(task.id).length,1);
+  assert.equal(s.getByNumber(2),null);
+  db.exec('DROP TRIGGER refuse_repeat');
+  s.transition(task.id,'complete',expect(task));
+  assert.equal(s.getByNumber(2).dueDate,'2026-12-20');
+});

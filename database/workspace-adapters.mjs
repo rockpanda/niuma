@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {validMoment} from './task-schedule.mjs';
 import {createTaskService} from './task-service.mjs';
 import {createCatalogService} from './catalog-service.mjs';
 import {inTransaction} from './sqlite.mjs';
@@ -103,7 +104,8 @@ export function createWorkspaceAdapters(db, options={}) {
       const task=tasks.create({title:draft.title,notes:draft.notes??body??'',projectId,listId,
         ...(draft.completedDate?{completedDate:draft.completedDate,status:'done'}:{}),
         dueDate:draft.dueDate||draft.date||null,dueTime:draft.dueTime||draft.time||null,
-        startDate:draft.startDate||null,startTime:draft.startTime||null,source:ref,actor:kind});
+        startDate:draft.startDate||null,startTime:draft.startTime||null,
+        reminders:validMoment(draft.remindAt)?[{id:'intake',kind:'at',at:draft.remindAt}]:undefined,source:ref,actor:kind});
       changeMessage.run('imported',key);
       return {state:'created',task};
     });

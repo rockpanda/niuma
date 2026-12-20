@@ -12,6 +12,7 @@ import {tmpdir} from 'node:os';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
 import {openDatabase} from './sqlite.mjs';
+import {createTaskReminderService} from './task-reminder-service.mjs';
 import {createTaskService} from './task-service.mjs';
 import {createCatalogService} from './catalog-service.mjs';
 import {createReportService} from './report-service.mjs';
@@ -42,6 +43,7 @@ function previewAssets(frontendDirectory, workbenchDirectory) {
     if(!lstatSync(page).isFile()) throw Error('无效的前端入口');
     const html=readFileSync(page,'utf8')
       .replace('<body>','<body data-workbench-sqlite="true" data-hearing-personal="true" data-niuma-desktop="true">')
+      .replace(/(<span class="sidebar-version" id="sidebar-version" title="当前版本">)[^<]+/,'$1v1.3.0 联调')
       .replace('  <script defer src="app.js"></script>', '  <script defer src="workbench-sqlite.js"></script>\n  <script defer src="app.js"></script>');
     if(!html.includes('data-workbench-sqlite')||!html.includes('workbench-sqlite.js')) throw Error('缺少原界面联调入口');
     assets.set('/',{content:html,mime:'text/html'});
@@ -94,6 +96,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
   const assetHeaders=workbenchDirectory?{...headers,'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"}:headers;
   const hearingImport=createPreviewHearingImport(db,{token:hearingImportToken,ownerKey:key,clock});
   const tasks=createTaskService(db,{clock}), catalog=createCatalogService(db,{clock}), reports=createReportService(db,{clock});
+  const reminders=createTaskReminderService(db,tasks,{clock});
   const intake=createIntakeService(db,{clock});
   const organizer=createOrganizer(db,{tasks,catalog,clock}),filtersService=createFilterService(db,{clock});
   const board=createBoardService(db,{tasks,catalog,clock});
@@ -190,7 +193,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
           const size=8,pages=Math.max(1,Math.ceil(rows.length/size)),actual=Math.min(requested,pages);
           return send(200,{items:rows.slice((actual-1)*size,actual*size),page:actual,pages,total:rows.length});
         }
-        if(pathname==='/api/operations') return send(200,getPreviewOperations(db,{kind:searchParams.get('kind')??'notifications',page}));
+        if(pathname==='/api/operations') return send(200,{...getPreviewOperations(db,{kind:searchParams.get('kind')??'notifications',page}),...(workbenchDirectory?{reminders:reminders.list()}: {})});
       }
       if(pathname==='/api/workspace'&&req.method==='GET') {
         const kind=searchParams.get('kind')??'daily';
@@ -202,15 +205,17 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
         const taskActivities=workbenchDirectory?db.prepare(
           "SELECT taskId,kind,detail,whenAt FROM (SELECT a.task_id AS taskId,a.kind,a.detail,a.occurred_at AS whenAt,ROW_NUMBER() OVER (PARTITION BY a.task_id ORDER BY a.recorded_at DESC,a.rowid DESC) AS position FROM task_activities a JOIN tasks t ON t.id=a.task_id WHERE t.deleted_at IS NULL) WHERE position<=25 ORDER BY taskId,position"
         ).all():undefined;
+        const taskReminders=workbenchDirectory?reminders.list():undefined;
         const taskAttachments=workbenchDirectory?db.prepare(`SELECT a.task_id AS taskId,a.id,a.name,a.mime AS type,a.byte_length AS size
           FROM attachments a JOIN tasks t ON t.id=a.task_id WHERE t.deleted_at IS NULL ORDER BY a.task_id,a.id`).all():undefined;
-        return send(200,{tasks:tasks.list({includeClosed:true}), projects:catalog.listProjects(),lists:catalog.listLists({includeArchived:Boolean(workbenchDirectory)}),taskOrigins,taskActivities,taskAttachments,
+        return send(200,{tasks:tasks.list({includeClosed:true}), projects:catalog.listProjects(),lists:catalog.listLists({includeArchived:Boolean(workbenchDirectory)}),taskOrigins,taskActivities,taskAttachments,taskReminders,
           attachmentFiles:Boolean(attachmentService),organizer:workbenchDirectory?organizer.list():undefined, savedFilters:workbenchDirectory?filtersService.list():undefined, legacyLayout:readLegacyLayoutPreference(db), report:{draft:reports.getReport(kind,day),materials}, reviews:reports.listReviews({from:materials.periodStart,to:materials.periodEnd}),
           kind:materials.kind,day});
       }
       if(req.method==='POST') {
         const body=await readBody(req);
         const {id,expectedRevision,patch,action,result,text}=body;
+        if(pathname==='/api/task-reminders/read'&&workbenchDirectory)return send(200,reminders.mark(body));
         if(pathname==='/api/attachments/discard') {
           if(!attachmentService)fail(501,'当前预览未启用附件文件服务');
           return send(200,attachmentService.discard(token,body.token));
@@ -228,10 +233,10 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
         if(pathname==='/api/filters/save') return send(200,{filter:filtersService.save(body)});
         if(pathname==='/api/filters/delete') return send(200,filtersService.remove(body));
         if(pathname==='/api/tasks/create') {
-          const {id:requestedId,title,notes,projectId,listId,dueDate,dueTime,startDate,startTime,priority,status,milestone,tags,steps}=body;
+          const {id:requestedId,title,notes,projectId,listId,dueDate,dueTime,startDate,startTime,priority,status,milestone,tags,steps,repeat,reminders}=body;
           if(status!==undefined&&!["todo","doing","waiting"].includes(status)) fail(400,"无效的初始任务状态");
           const assignment=catalog.matchAssignment({kind:'web',title,notes:notes??'',projectId,listId});
-          return send(201,{task:withAttachments(body,token,()=>tasks.create({...(workbenchDirectory&&requestedId?{id:requestedId}:{}),title,notes,dueDate,dueTime,startDate,startTime,priority,status,milestone,tags,steps,manualProjectChoice:projectId===null,...assignment,actor:'web'}))});
+          return send(201,{task:withAttachments(body,token,()=>tasks.create({...(workbenchDirectory&&requestedId?{id:requestedId}:{}),title,notes,dueDate,dueTime,startDate,startTime,priority,status,milestone,tags,steps,repeat,reminders,manualProjectChoice:projectId===null,...assignment,actor:'web'}))});
         }
         if(pathname==='/api/board/tasks') return send(201,{task:board.quickCreate(body)});
         if(pathname==='/api/board/stage') return send(200,{task:tasks.moveBoardStage(id,body.status,{expectedRevision,actor:'web'})});

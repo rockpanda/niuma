@@ -317,8 +317,13 @@ function taskAlerts(t) {
   return alerts.filter(a=>Number.isFinite(a.at));
 }
 let shownAlerts=new Set();
-const alertSeen=a=>Object.hasOwn(data.reminded,a.id)||(a.legacy&&Object.hasOwn(data.reminded,a.legacy));
-const allAlerts=()=>activeTasks().flatMap(taskAlerts);
+const sqliteRemindersEnabled=()=>typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite();
+const alertSeen=a=>sqliteRemindersEnabled()?a.readAt!=null:Object.hasOwn(data.reminded,a.id)||(a.legacy&&Object.hasOwn(data.reminded,a.legacy));
+const allAlerts=()=>{
+  if(!sqliteRemindersEnabled())return activeTasks().flatMap(taskAlerts);
+  const tasks=new Map(activeTasks().map(task=>[task.id,task]));
+  return (data.sqliteReminders??[]).flatMap(row=>{const task=tasks.get(row.taskId);return task?[{...row,task,context:row.kind==="step"?task.title:"任务提醒"}]:[];});
+};
 function drawAlerts() {
   const n=allAlerts().filter(a=>a.at<=Date.now()&&!alertSeen(a)).length;
   const button=$("reminder-open");
@@ -332,9 +337,10 @@ function alertCenter() {
     ui.renderReminderOrganizer(dialog.querySelector("[data-vue-reminders]"),{
       rows:items.map((a,i)=>{
         const when=new Date(a.at),status=alertSeen(a)?"已读":a.at<=Date.now()?"已到期":"待提醒";
-        return {id:a.id,taskId:a.task.id,title:a.title,sendIndex:i,readAttribute:status==="已到期"?"alert":undefined,
-          detail:a.context+" · "+shortDate(dateKey(when))+" "+when.toLocaleTimeString("zh-CN",{hour:"2-digit",minute:"2-digit",hour12:false})+" · "+status};
-      }),note:"页面打开时检查提醒。只设日期的任务默认按 09:00 计算。",empty:"暂无提醒",grouped:true
+        const time=sqliteRemindersEnabled()?when.toLocaleString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false}):shortDate(dateKey(when))+" "+when.toLocaleTimeString("zh-CN",{hour:"2-digit",minute:"2-digit",hour12:false});
+        return {id:a.id,taskId:a.task.id,title:a.title,sendIndex:sqliteRemindersEnabled()?undefined:i,readAttribute:status==="已到期"?"alert":undefined,
+          detail:a.context+" · "+time+" · "+status};
+      }),note:sqliteRemindersEnabled()?"按北京时间计算。仅在工作台显示，本联调版不发送微信或钉钉。":"页面打开时检查提醒。只设日期的任务默认按 09:00 计算。",empty:"暂无提醒",grouped:true
     });
   } else modal("提醒中心",'<p class="settings-note reminder-note">页面打开时检查提醒。只设日期的任务默认按 09:00 计算。</p>'+
     (items.map((a,i)=>{
@@ -637,7 +643,7 @@ planner={
   rangeFields,readRange,reminderFields,readStep,stepReminderField,hasReminders,record,recordSave,repeatTask,prepareSqliteAttachments,
   attachmentFields,activityFields,
   bindTaskFields:(form,t)=>{bindReminders();bindFiles(form,t);},
-  saveEditor,exportBackup,restoreAttachments,validData:validPlannerData,
+  readReminders,saveEditor,exportBackup,restoreAttachments,validData:validPlannerData,
   syncFiles:attachedFiles,syncReadFile:readFile,syncWriteFiles:writeFiles,
   needsDate:form=>[...form.querySelectorAll(".reminder-kind")].some(x=>!["at","start"].includes(x.value)),
   renderReminderButton:drawAlerts,reminderList:alertCenter,checkReminders:scanAlerts
@@ -665,6 +671,10 @@ document.addEventListener("click",event=>{
   if(b.id==="new-custom-filter") editRule();
   if(b.id==="edit-custom-filter") editRule(savedRule(filterId));
   if(a.readAlert) {
+    if(sqliteRemindersEnabled()) {
+      void runWorkbenchSqliteMutation("/api/task-reminders/read",{id:a.readAlert},"已标为已读").then(ok=>{if(ok&&dialog.open&&dialog.querySelector("[data-vue-reminders]"))alertCenter();});
+      return;
+    }
     data.reminded[a.readAlert]=Date.now();
     persist();
     alertCenter();

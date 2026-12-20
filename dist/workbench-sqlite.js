@@ -47,7 +47,7 @@ function applyWorkbenchSqlite(snapshot) {
     const label=labels[row.kind]??"任务动态";
     let detail=typeof row.detail==="string"?row.detail.trim():"";
     if(row.kind==="updated") {
-      const fields={title:"任务名称",notes:"备注",priority:"优先级",listId:"清单",projectId:"项目",status:"状态",startDate:"开始日期",startTime:"开始时间",dueDate:"截止日期",dueTime:"截止时间",milestone:"交付节点",tags:"标签",steps:"子任务"};
+      const fields={title:"任务名称",notes:"备注",priority:"优先级",listId:"清单",projectId:"项目",status:"状态",startDate:"开始日期",startTime:"开始时间",dueDate:"截止日期",dueTime:"截止时间",milestone:"交付节点",tags:"标签",steps:"子任务",repeat:"重复",reminders:"提醒"};
       const board={todo:"待处理",doing:"进行中",waiting:"等反馈",done:"已完成"};
       detail=detail.startsWith("board:")?"状态 → "+(board[detail.slice(6)]??detail.slice(6)):detail.split(",").map(field=>fields[field]??field).join("、");
     }
@@ -66,9 +66,10 @@ function applyWorkbenchSqlite(snapshot) {
       projectId:row.projectId??"",priority:Object.hasOwn(priorities,row.priority)?row.priority:"none",date:row.dueDate??"",
       time:row.dueTime??"",startDate:row.startDate??"",startTime:row.startTime??"",done:row.status==="done",stage:status(row),
       closedAt:row.status==="closed"?row.closedAt||1:undefined,completedDate:row.completedDate??"",created:row.createdAt,
-      tags:row.tags??"",milestone:Boolean(row.milestone),steps:row.steps??[],attachments:attachments.get(row.id)??[],activity:activities.get(row.id)??[],sample:false,
+      tags:row.tags??"",milestone:Boolean(row.milestone),repeat:row.repeat??"none",repeatAnchor:row.repeatAnchor,reminders:row.reminders??[],steps:row.steps??[],attachments:attachments.get(row.id)??[],activity:activities.get(row.id)??[],sample:false,
       hearingRecordId:origin?.hearingRecordId,hearingRecordTitle:origin?.hearingRecordTitle};
   });
+  if(Array.isArray(snapshot.taskReminders)) data.sqliteReminders=snapshot.taskReminders;
   if(snapshot.savedFilters) {
     data.customFilters=snapshot.savedFilters;
     if(typeof filterId!=="undefined"&&filterId.startsWith("saved:")&&!data.customFilters.some(row=>"saved:"+row.id===filterId))filterId="";
@@ -142,7 +143,8 @@ function nativeWorkbenchDraft(row) {
     projectId:row.projectId||null,listId:row.list||null,
     startDate:row.startDate||null,startTime:row.startTime||null,dueDate:row.date||null,dueTime:row.time||null,
     milestone:Boolean(row.milestone),status:["todo","doing","waiting"].includes(row.stage)?row.stage:"todo",
-    tags:row.tags??"",steps:(row.steps??[]).map(step=>({id:step.id||uid(),title:step.title,done:Boolean(step.done)})),
+    tags:row.tags??"",steps:(row.steps??[]).map(step=>({id:step.id||uid(),title:step.title,done:Boolean(step.done),alert:step.alert??""})),
+    repeat:row.repeat??"none",reminders:row.reminders??[],
   };
   return value;
 }
