@@ -50,7 +50,10 @@ test('original intake transport uses authenticated SQLite, edits and converts wi
   const restored=await api('im/restore',{id:message.id});
   assert.equal(restored.status,'review');
   inbox.items=[restored];
-  const result=await api('im/confirm',{id:'message',title:'真实 SQLite 新任务',date:'2026-12-20'});
+  await assert.rejects(api('im/confirm',{id:'message',title:'不应建成的任务',remindAt:'2026-02-30T12:00'}),{status:400});
+  const result=await api('im/confirm',{id:'message',title:'真实 SQLite 新任务',date:'2026-12-20',time:'16:30',remindAt:'2026-12-20T15:00'});
+  assert.deepEqual(result.task.reminders,[{id:'im',kind:'at',at:'2026-12-20T15:00'}]);
+  assert.equal((await api('im/task-source?id=message')).draft.time,'16:30');
   assert.equal(refreshCount,1);
   assert.equal((await api('im/inbox?group=tasks')).items[0].taskId,result.task.id);
   assert.equal((await api('im/task-source?id=message')).text,'测试任务来源原文');

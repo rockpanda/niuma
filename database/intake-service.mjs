@@ -77,7 +77,7 @@ export function createIntakeService(db,{clock=Date.now}={}) {
     return [...unique.values()];
   }
   const taskShape=task=>({id:task.id,number:task.number,title:task.title,status:task.status,
-    projectId:task.projectId,listId:task.listId,dueDate:task.dueDate,deletedAt:task.deletedAt});
+    projectId:task.projectId,listId:task.listId,dueDate:task.dueDate,dueTime:task.dueTime,deletedAt:task.deletedAt});
 
   function listMeetings({q='',month='',page=1}={}) {
     q=queryText(q);
@@ -198,7 +198,8 @@ export function createIntakeService(db,{clock=Date.now}={}) {
       const assignment=catalog.matchAssignment({kind,title:draft.title,notes:draft.notes??row.body??'',
         projectId:draft.projectId,listId:draft.listId});
       const task=tasks.create({title:draft.title,notes:draft.notes??row.body??'',...assignment,
-        startDate:draft.startDate,startTime:draft.startTime,dueDate:draft.dueDate,dueTime:draft.dueTime,actor:'web',
+        startDate:draft.startDate,startTime:draft.startTime,dueDate:draft.dueDate,dueTime:draft.dueTime,
+        reminders:draft.remindAt===undefined||draft.remindAt===''?undefined:[{id:'im',kind:'at',at:draft.remindAt}],actor:'web',
         source:{kind,scope:row.source_scope,id:row.source_id,itemKey:'original'}});
       db.prepare("UPDATE messages SET state='imported' WHERE id=?").run(id);
       return task;

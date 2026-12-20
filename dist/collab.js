@@ -19,7 +19,7 @@ function sqliteImRow(row) {
   const task=row.tasks?.find(task=>task.deletedAt===null)??row.tasks?.[0];
   const text=row.body??row.excerpt??"";
   const status=({pending:"review",task:"imported",archived:"archived",reconcile:"imported"})[row.group];
-  return {id:row.id,text,status,revision:row.revision,taskId:task?.id,
+  return {id:row.id,text,status,revision:row.revision,taskId:task?.id,linkedTasks:row.tasks??[],
     source:row.channel,created:row.receivedAt,canRestore:row.canRestore,canArchive:row.canArchive,
     archiveReason:row.group==="archived"?(task?.deletedAt!=null?"task-deleted":task?.status==="done"&&!row.canRestore?"task-completed":null):null,
     archivedFrom:task?"imported":"review",
@@ -57,8 +57,7 @@ async function sqliteIntakeApi(path,body) {
     if(!row?.revision) throw Error("请先刷新并打开消息详情");
     const payload={id:body.id,expectedRevision:row.revision};
     if(route==="im/confirm") {
-      if(body.remindAt) throw Error("SQLite 联调暂不支持消息转任务时设置提醒，请留空后再保存");
-      const result=await request("/api/messages/convert",{...payload,draft:{title:body.title,dueDate:body.date,dueTime:body.time}});
+      const result=await request("/api/messages/convert",{...payload,draft:{title:body.title,dueDate:body.date,dueTime:body.time,remindAt:body.remindAt}});
       await refreshWorkbenchSqlite();
       return result;
     }
@@ -995,7 +994,9 @@ function imInboxVueModel() {
   if(row) {
     const task=data.tasks.find(t=>t.id===(row.taskId??"im-"+row.id));
     const base={id:row.id,source:imSources[row.source],wechat:fromWechat(row.source),stamp:imDate.format(new Date(row.created)),
-      text:row.text,taskFirst:["ready","imported"].includes(row.status)};
+      text:row.text,taskFirst:["ready","imported"].includes(row.status),
+      related:(row.linkedTasks?.length??0)>1?row.linkedTasks.map(t=>({id:t.id,title:t.title,number:t.number,
+        open:t.deletedAt===null,status:t.deletedAt!==null?"已删除":({todo:"待处理",doing:"进行中",waiting:"等反馈",done:"已完成",closed:"已关闭"})[t.status]})):undefined};
     if(row.status==="review") {
       const outcomes={unconfigured:"尚未配置消息提取模型",unclear:"AI 补判后仍无法确定待办",evidence:"AI 补判结果缺少可核对的日期或行动",failed:"AI 模型调用失败"};
       const reason=row.aiPending?(row.aiOutcome==="failed"?"AI 模型调用失败，等待自动重试":"等待 AI 补判"):outcomes[row.aiOutcome];
@@ -1700,6 +1701,11 @@ document.addEventListener("click",event=>{
     if(imInbox.showDetail) $("im-back")?.focus();
     return;
   }
+  if(button.dataset.imLinkedTask&&view==="im") return void runCollabAction(button,async()=>{
+    const id=button.dataset.imLinkedTask, selected=imInbox.selected;
+    if(!data.tasks.some(task=>task.id===id)) await refreshWorkbenchSqlite();
+    if(view==="im"&&imInbox.selected===selected&&!locateWorkspaceTask(id)) toast("找不到这条关联任务");
+  });
   if(button.id==="im-next"||button.id==="im-prev") return void showImGroup(imInbox.group,imInbox.page+(button.id==="im-next"?1:-1));
   if(button.id==="im-clear-search"||button.hasAttribute("data-im-clear")) {
     Object.assign(imInbox,{search:"",searchInput:"",source:"",month:""});

@@ -7,7 +7,7 @@ interface Empty {icon:string;title:string;detail:string;action?:Action}
 interface Row {id:string;title:string;source:string;wechat:boolean;meta:string;day:string;stamp:string;match?:{label:string;text:string}}
 interface Detail {id:string;source:string;wechat:boolean;stamp:string;text:string;taskFirst:boolean;mode:'review'|'archive'|'task'
   reason?:string; draft?:{title:string;date:string;time:string;remindAt:string}; title?:string;context?:string;due?:string
-  caption?:string;statusIcon?:string;statusTone?:string; actions:Action[]}
+  caption?:string;statusIcon?:string;statusTone?:string; actions:Action[];related?:{id:string;title:string;number:number;status:string;open:boolean}[]}
 export interface ImInboxModel {
   intro?:string; loading:boolean;notice?:Empty;outbound?:boolean
   tabs:{id:string;label:string;count:number;icon:string}[]; group:string; selected:string
@@ -44,6 +44,12 @@ function detail(m:Detail) {
     [h('div',{class:'im-result'},[h('h2',m.title),h('p',{class:'im-task-context'},m.context),
       m.due?h('p',{class:'im-task-due'},[glyph('calendar'),h('span',m.due)]):null,
       h('div',{class:'im-actions im-task-footer'},[caption,h('div',{class:'im-task-buttons'},actions)])])]
+  if(m.related?.length) aside.push(h('section',{class:'im-result','aria-label':'该消息关联的任务'},[
+    h('h3','关联任务 '+m.related.length),h('ul',{class:'hearing-record-tasks'},m.related.map(t=>h('li',{class:'hearing-task-row',key:t.id},[
+      h('span',{class:'hearing-task-status'},t.status),h('span',{class:'hearing-task-label'},'#'+t.number+' '+t.title),
+      t.open?button('查看任务',{class:'hearing-task-action','data-im-linked-task':t.id},'right',true):null
+    ])))
+  ]))
   const original=h('blockquote',{class:'im-original'},m.text)
   return h('section',{class:'im-detail','aria-label':'消息详情'},[
     button('消息列表',{class:'im-back secondary',id:'im-back'},'left'),

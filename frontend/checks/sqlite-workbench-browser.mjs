@@ -57,6 +57,9 @@ try {
   const intake=createWorkspaceAdapters(db);
   intake.acceptDraft({kind:'weixin',scope:'fixture',id:'fixture-weixin',
     body:'联调消息：建议确认演示范围，是否合适？'});
+  intake.acceptDraft({kind:'dingtalk',scope:'fixture',id:'fixture-im-nov',body:'十一月合成对照消息，尚待确认。'});
+  db.prepare('UPDATE messages SET received_at=? WHERE source_id=?').run(Date.parse('2026-11-30T16:05:00Z'),'fixture-weixin');
+  db.prepare('UPDATE messages SET received_at=? WHERE source_id=?').run(Date.parse('2026-11-30T15:55:00Z'),'fixture-im-nov');
   const port=await start();
   const address='http://127.0.0.1:'+port;
   const hearingHeaders={'Content-Type':'application/json',Authorization:'Bearer '+hearingToken};
@@ -284,12 +287,41 @@ try {
   assert.equal((await hearingCall('tasks?id='+external.id)).status,410);
   for(const id of [linked.id,external.id]) assert.equal(createTaskService(db).get(id).deletedAt,null);
   await evaluate("navigate('im');showImGroup('inbox')");
-  await poll(()=>evaluate("Boolean(document.querySelector('[data-im-select]'))"),'message inbox');
-  await evaluate("document.querySelector('[data-im-select]').click()");
-  await evaluate("(()=>{const f=document.querySelector('#im-convert-form');f.elements.title.value='联调消息生成任务';f.requestSubmit()})()");
+  await poll(()=>evaluate("document.querySelector('#im-search-form select[name=month] option[value=\"2026-11\"]')"),'message month options');
+  const filterMonth=month=>evaluate("(()=>{const el=document.querySelector('#im-search-form select[name=month]');el.value="+JSON.stringify(month)+";el.dispatchEvent(new Event('change',{bubbles:true}));})()");
+  const visibleMessages=()=>evaluate("Array.from(document.querySelectorAll('.im-row')).map(el=>el.innerText)");
+  await filterMonth('2026-11');
+  await poll(async()=>{const rows=await visibleMessages();return rows.length===1&&rows[0].includes('十一月合成对照消息');},'Beijing November match only');
+  await filterMonth('2026-12');
+  await poll(async()=>{const rows=await visibleMessages();return rows.length===1&&rows[0].includes('联调消息');},'Beijing December match only');
+  await clickVisible('[data-im-select]');
+  const reminder=day+'T13:45';
+  await evaluate("(()=>{const f=document.querySelector('#im-convert-form');f.elements.title.value='联调消息生成任务';f.elements.remindAt.value="+JSON.stringify(reminder)+";f.requestSubmit()})()");
   const converted=await poll(()=>evaluate("data.tasks.find(t=>t.title==='联调消息生成任务')"),'message to task');
-  assert.ok(createTaskService(db).get(converted.id));
+  const convertedRow=createTaskService(db).get(converted.id);
+  assert.equal(convertedRow.dueDate,null);
+  assert.deepEqual(convertedRow.reminders,[{id:'im',kind:'at',at:reminder}]);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM task_sources WHERE task_id=? AND source_kind='weixin'").get(converted.id).n,1);
+  const compound={kind:'weixin',scope:'fixture',id:'fixture-multiple',body:'合成联调：检查方案；跟进交付'};
+  const first={...compound,itemKey:'part1',draft:{title:'合成复合事项：检查方案',projectName:'集成测试项目',listName:'客户项目'}};
+  const second={...compound,itemKey:'part2',draft:{title:'合成复合事项：跟进交付',projectName:'不明确'}};
+  const a=intake.acceptDraft(first).task,b=intake.acceptDraft(second).task;
+  assert.equal(a.projectId,project.id);assert.equal(a.listId,list.id);
+  assert.equal(b.projectId,null);
+  assert.equal(intake.acceptDraft(first).task.number,a.number);
+  assert.equal(intake.acceptDraft(second).task.number,b.number);
+  const compoundId=db.prepare('SELECT id FROM messages WHERE source_id=?').get(compound.id).id;
+  await evaluate("refreshWorkbenchSqlite()");
+  await evaluate("navigate('im');showImGroup('tasks')");
+  await clickVisible('[data-im-select="'+compoundId+'"]');
+  const secondTask='[data-im-linked-task="'+b.id+'"]';
+  await poll(()=>evaluate("document.querySelector('[aria-label=\"该消息关联的任务\"]')?.textContent.includes("+JSON.stringify(a.title)+")"),'both compound items listed');
+  await evaluate('data.tasks=data.tasks.filter(row=>row.id!=='+JSON.stringify(b.id)+')');
+  await clickVisible(secondTask);
+  await poll(()=>evaluate('document.activeElement?.dataset.task==='+JSON.stringify(b.id)),'linked action focuses exact second task');
+  await clickVisible('[data-task="'+b.id+'"]');
+  await poll(()=>evaluate("document.querySelector('#task-form')?.elements.title.value==="+JSON.stringify(b.title)),'open focused task editor');
+  await evaluate("document.querySelector('#dialog').close()");
   // Historical input shapes with fictional customers. Run the normal receiver
   // and SQLite handoff, not a manually inserted or form-converted task.
   const people={weixin:{bot:'demo-bot',user:'demo-owner'}};
