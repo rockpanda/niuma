@@ -80,6 +80,21 @@ if /usr/bin/iconutil -c icns "$stage/AppIcon.iconset" -o "$stage/AppIcon.icns" 2
 else
   install -m 644 "$stage/Fallback.icns" "$bundle/Resources/AppIcon.icns"
 fi
+# The Apple Silicon delivery must never use an Intel slice or an Intel-only helper.
+# Do not set the native-only flag for Universal until separately validated on Intel hardware.
+if [[ "$variant" == "AppleSilicon" ]]; then
+  /usr/libexec/PlistBuddy -c 'Add LSRequiresNativeExecution bool true' "$plist"
+  while IFS= read -r -d '' member; do
+    kind="$(/usr/bin/file -b "$member")"
+    if [[ "$kind" == *Mach-O* ]]; then
+      [[ "$(/usr/bin/lipo -archs "$member")" == arm64 ]] || { echo "Apple Silicon 包含非 ARM64 组件：$member" >&2;exit 2; }
+      if ! /usr/bin/otool -L "$member" | /usr/bin/awk '/^[[:space:]]/ && $1 !~ /^\/usr\/lib\// && $1 !~ /^\/System\/Library\// {failed=1} END{exit failed}'; then
+        echo "Apple Silicon 组件存在未核实的动态库：$member" >&2;exit 2
+      fi
+      echo "ARM64 组件：${member#"$bundle"/}"
+    fi
+  done < <(find "$bundle" -type f -print0)
+fi
 /usr/bin/plutil -lint "$plist"
 /usr/bin/codesign --force --sign - "$bundle/Helpers/node"
 /usr/bin/codesign --force --sign - "$app"

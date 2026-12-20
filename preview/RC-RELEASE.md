@@ -40,3 +40,10 @@
 在解压目录执行 `shasum -a 256 -c MANIFEST.sha256`（启动前）。使用 `node --test test/rc-launch.test.mjs` 复核持久化测试启动；使用 `node frontend/checks/rollback-runtime.mjs --api-only` 复核旧版拒绝打开较新 Schema 008、最新版恢复升级后快照及数据回执。完整浏览器验收参见 [联合验收说明](ACCEPTANCE-V1.3-V1.5.md)。
 
 当前稳定版和候选版分开运行；不要将 SQLite 新库交给旧版。备份副本迁移路径详见 [迁移文档](../docs/V1.3.0-MIGRATION.md)。
+
+
+## Apple 芯片与 macOS 28
+
+后续 Apple 芯片发行优先使用单独的 AppleSilicon ZIP，只向打包脚本传一个原生 ARM64 Node 运行时。发行检查逐个核对包内 Mach-O 源码产物与系统库依赖，AppleSilicon App 要求原生执行；单独自检只跑 ARM64。不要在用户日常工作机用 x64 或 Rosetta 运行自检来验证 Apple 芯片包。Universal 可保留给确有兼容需求者，但 Intel 机器的原生验证与 macOS 28 的实机验证仍分别记录。
+
+依据：[Apple Intel 应用兼容说明](https://support.apple.com/en-us/102527)、[Apple 原生启动配置](https://developer.apple.com/documentation/bundleresources/information-property-list/lsrequiresnativeexecution)。
