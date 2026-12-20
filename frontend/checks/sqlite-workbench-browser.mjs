@@ -25,13 +25,14 @@ async function poll(callback,label='condition') {
   const deadline=Date.now()+14000;
   while(Date.now()<deadline) {
     if(childError) throw childError;
+    if(child&&(child.exitCode!==null||child.signalCode!==null))throw Error("Chrome exited before "+label);
     try{const current=await callback();if(current)return current;}catch(error){last=error;}
     await wait(80);
   }
   throw new Error(label+' did not become ready',{cause:last});
 }
 async function start(port=0) {
-  server=createPreviewServer({db,key,workbenchDirectory:folder});
+  server=createPreviewServer({db,key,workbenchDirectory:folder,workspaceDirectory:root});
   server.listen(port,'127.0.0.1');
   await once(server,'listening');
   return server.address().port;
@@ -107,6 +108,15 @@ try {
   await evaluate("document.querySelector('[data-task=\""+task.id+"\"]').click()");
   await evaluate("(()=>{const f=document.querySelector('#task-form');f.elements.notes.value='后端编辑确认';f.elements.tags.value='甲，乙';document.querySelector('#step-add').click();f.querySelector('.step-title').value='检查进展';f.requestSubmit()})()");
   await poll(()=>evaluate("data.tasks.find(t=>t.id==='"+task.id+"')?.notes==='后端编辑确认'"),'task editor save');
+  await evaluate(`document.querySelector('[data-task="${task.id}"]').click()`);
+  await evaluate(`(()=>{const dt=new DataTransfer();dt.items.add(new File(['synthetic attachment'],'联调附件.txt',{type:'text/plain'}));const input=document.querySelector('#editor-file-add');input.files=dt.files;input.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('#task-form').requestSubmit()})()`);
+  const attachment=await poll(()=>evaluate(`data.tasks.find(t=>t.id===${JSON.stringify(task.id)})?.attachments?.[0]`),'attachment save');
+  assert.equal(attachment.name,'联调附件.txt');
+  assert.equal(await evaluate(`workbenchSqliteDownload(${JSON.stringify(attachment.id)}).then(blob=>blob.text())`),'synthetic attachment');
+  await evaluate(`document.querySelector('[data-task="${task.id}"]').click()`);
+  await evaluate(`(()=>{document.querySelector('[data-remove-file="${attachment.id}"]').click();document.querySelector('#task-form').requestSubmit()})()`);
+  await poll(()=>evaluate(`data.tasks.find(t=>t.id===${JSON.stringify(task.id)})?.attachments?.length===0`),'attachment removal');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM attachments WHERE task_id=?').get(task.id).n,0);
   const persisted=createTaskService(db).get(task.id);
   assert.equal(persisted.tags,'甲，乙');
   assert.equal(persisted.steps[0].title,'检查进展');
@@ -157,10 +167,10 @@ try {
   assert.ok(createTaskService(db).get(task.id).deletedAt);
   assert.ok(await evaluate(`data.taskTemplates.some(t=>t.id===${JSON.stringify(organizer.templateId)})`));
   assert.equal(await evaluate(`data.notes.find(n=>n.id===${JSON.stringify(organizer.ideaId)})?.taskId`),organizer.linked);
-  console.log('Original Vue workbench ↔ SQLite: auth, task creation/editor/checklist/tags, board stage, completion to report materials, stale conflict, hearing proofread/link, message conversion, template and note conversion, categories, delete and restart persistence passed.');
+  console.log('Original Vue workbench ↔ SQLite: auth, task creation/editor/checklist/tags/attachments, board stage, completion to report materials, stale conflict, hearing proofread/link, message conversion, template and note conversion, categories, delete and restart persistence passed.');
 } finally {
   socket?.close();
-  if(child?.pid&&child.exitCode===null){const exited=once(child,'exit');child.kill();await exited;}
+  if(child?.pid&&child.exitCode===null&&child.signalCode===null){const exited=once(child,'exit');child.kill();const force=setTimeout(()=>child.kill('SIGKILL'),2000);try{await exited;}finally{clearTimeout(force);}}
   await stop();
   db?.close();
   await rm(root,{recursive:true,force:true});

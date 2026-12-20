@@ -1,3 +1,4 @@
+import {createAttachmentService,ATTACHMENT_LIMIT} from './attachment-service.mjs';
 import {createBoardService} from './board-service.mjs';
 import {createFilterService} from './filter-service.mjs';
 import {createOrganizer} from './organizer-service.mjs';
@@ -76,7 +77,16 @@ async function readBody(req,limit=1024*1024) {
   return data;
 }
 
-export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,workbenchDirectory,hearingImportToken}={}) {
+async function readAttachment(req) {
+  if(req.headers['content-type']!=='application/octet-stream')fail(415,'附件需要二进制内容');
+  const length=Number(req.headers['content-length']??0);
+  if(!Number.isSafeInteger(length)||length<0||length>ATTACHMENT_LIMIT)fail(413,'单个附件不能超过 50 MB');
+  const chunks=[];let size=0;
+  for await(const chunk of req){size+=chunk.length;if(size>ATTACHMENT_LIMIT)fail(413,'单个附件不能超过 50 MB');chunks.push(chunk);}
+  return Buffer.concat(chunks,size);
+}
+
+export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,workbenchDirectory,workspaceDirectory,hearingImportToken}={}) {
   if(typeof key!=='string'||key.length<12||key.length>256) throw Error('请设置 12–256 字符的 NIUMA_PREVIEW_KEY');
   if(frontendDirectory&&workbenchDirectory) throw Error('前端模式不能叠加');
   if(workbenchDirectory&&hearingImportToken) throw Error('联调版不能启用真实听记导入');
@@ -87,6 +97,13 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
   const intake=createIntakeService(db,{clock});
   const organizer=createOrganizer(db,{tasks,catalog,clock}),filtersService=createFilterService(db,{clock});
   const board=createBoardService(db,{tasks,catalog,clock});
+  const attachmentService=workbenchDirectory&&workspaceDirectory?createAttachmentService(db,{tasks,workspaceDirectory,clock}):null;
+  let activeUploads=0;
+  const withAttachments=(body,session,writeTask,existingId)=>{
+    if(!Object.hasOwn(body,'attachments'))return writeTask();
+    if(!attachmentService)fail(501,'当前预览未启用附件文件服务');
+    return attachmentService.save({edit:body.attachments,session,existingId},writeTask);
+  };
   const sessions=new Map(), ttl=12*3600000, maxSessions=10;
   const events=createPreviewEvents(db,{clock,sessionActive:(token,now)=>(sessions.get(token)??0)>now});
   let failures=[];
@@ -132,6 +149,22 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
       const token=(req.headers.cookie??'').match(/(?:^|;\s*)niuma_preview=([\w-]{43})(?:;|$)/u)?.[1];
       if(!sessions.has(token)) fail(401,'请先解锁预览');
       if(pathname==='/api/events'&&req.method==='GET') return events.subscribe(req,res,token,headers);
+      if(pathname==='/api/attachments/stage'&&req.method==='POST') {
+        if(!attachmentService)fail(501,'当前预览未启用附件文件服务');
+        if(activeUploads>=2)fail(429,'有附件正在上传，请稍后重试');
+        activeUploads++;
+        try{return send(201,attachmentService.stage({session:token,name:searchParams.get('name')??'',mime:searchParams.get('mime')??'',bytes:await readAttachment(req)}));}
+        finally{activeUploads--;}
+      }
+      if(pathname==='/api/attachments/download'&&req.method==='GET') {
+        if(!attachmentService)fail(501,'当前预览未启用附件文件服务');
+        const {name,bytes}=attachmentService.download(searchParams.get('id'));
+        const fileName=encodeURIComponent(String(name).toWellFormed()).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());
+        res.writeHead(200,{...headers,'Content-Type':'application/octet-stream','Content-Length':bytes.length,
+          'Content-Disposition':"attachment; filename=\"attachment\"; filename*=UTF-8''"+fileName});
+        return res.end(bytes);
+      }
+
       if(req.method==='GET') {
         if(pathname==='/api/filters') return send(200,{filters:filtersService.list()});
         if(pathname==='/api/organizer') return send(200,organizer.list());
@@ -172,16 +205,20 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
         const taskAttachments=workbenchDirectory?db.prepare(`SELECT a.task_id AS taskId,a.id,a.name,a.mime AS type,a.byte_length AS size
           FROM attachments a JOIN tasks t ON t.id=a.task_id WHERE t.deleted_at IS NULL ORDER BY a.task_id,a.id`).all():undefined;
         return send(200,{tasks:tasks.list({includeClosed:true}), projects:catalog.listProjects(),lists:catalog.listLists({includeArchived:Boolean(workbenchDirectory)}),taskOrigins,taskActivities,taskAttachments,
-          organizer:workbenchDirectory?organizer.list():undefined, savedFilters:workbenchDirectory?filtersService.list():undefined, legacyLayout:readLegacyLayoutPreference(db), report:{draft:reports.getReport(kind,day),materials}, reviews:reports.listReviews({from:materials.periodStart,to:materials.periodEnd}),
+          attachmentFiles:Boolean(attachmentService),organizer:workbenchDirectory?organizer.list():undefined, savedFilters:workbenchDirectory?filtersService.list():undefined, legacyLayout:readLegacyLayoutPreference(db), report:{draft:reports.getReport(kind,day),materials}, reviews:reports.listReviews({from:materials.periodStart,to:materials.periodEnd}),
           kind:materials.kind,day});
       }
       if(req.method==='POST') {
         const body=await readBody(req);
         const {id,expectedRevision,patch,action,result,text}=body;
+        if(pathname==='/api/attachments/discard') {
+          if(!attachmentService)fail(501,'当前预览未启用附件文件服务');
+          return send(200,attachmentService.discard(token,body.token));
+        }
         const organizerMatch=pathname.match(/^\/api\/organizer\/(templates|ideas|categories)\/(save|delete|task)$/);
         if(organizerMatch) {
           const [,kind,op]=organizerMatch;
-          if(op==='task'&&kind!=='categories') return send(201,{task:organizer.fromOrganizer(kind,body)});
+          if(op==='task'&&kind!=='categories') return send(201,{task:withAttachments(body,token,()=>organizer.fromOrganizer(kind,body))});
           const handler=({templates:{save:organizer.saveTemplate,delete:organizer.deleteTemplate},
             ideas:{save:organizer.saveIdea,delete:organizer.deleteIdea},
             categories:{save:organizer.saveCategory,delete:organizer.deleteCategory}})[kind][op];
@@ -194,13 +231,13 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
           const {id:requestedId,title,notes,projectId,listId,dueDate,dueTime,startDate,startTime,priority,status,milestone,tags,steps}=body;
           if(status!==undefined&&!["todo","doing","waiting"].includes(status)) fail(400,"无效的初始任务状态");
           const assignment=catalog.matchAssignment({kind:'web',title,notes:notes??'',projectId,listId});
-          return send(201,{task:tasks.create({...(workbenchDirectory&&requestedId?{id:requestedId}:{}),title,notes,dueDate,dueTime,startDate,startTime,priority,status,milestone,tags,steps,manualProjectChoice:projectId===null,...assignment,actor:'web'})});
+          return send(201,{task:withAttachments(body,token,()=>tasks.create({...(workbenchDirectory&&requestedId?{id:requestedId}:{}),title,notes,dueDate,dueTime,startDate,startTime,priority,status,milestone,tags,steps,manualProjectChoice:projectId===null,...assignment,actor:'web'}))});
         }
         if(pathname==='/api/board/tasks') return send(201,{task:board.quickCreate(body)});
         if(pathname==='/api/board/stage') return send(200,{task:tasks.moveBoardStage(id,body.status,{expectedRevision,actor:'web'})});
         if(pathname==='/api/board/assign-unassigned') return send(200,board.assignUnassigned());
         if(pathname==='/api/board/undo-assignment') return send(200,board.undoAssignment(body.batchId));
-        if(pathname==='/api/tasks/update') return send(200,{task:tasks.update(id,patch,{expectedRevision,actor:'web'})});
+        if(pathname==='/api/tasks/update') return send(200,{task:withAttachments(body,token,()=>tasks.update(id,patch,{expectedRevision,actor:'web'}),id)});
         if(pathname==='/api/tasks/transition') return send(200,{task:tasks.transition(id,action,{expectedRevision,result,actor:'web'})});
         if(pathname==='/api/tasks/checklist') return send(200,{task:tasks.setStep(id,body.stepId,body.done,{expectedRevision,actor:'web'})});
         if(pathname==='/api/tasks/progress') return send(200,{task:tasks.recordProgress(id,text,{expectedRevision,actor:'web'})});
@@ -208,7 +245,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
         if(pathname==='/api/reviews/save') return send(200,{review:reports.saveReview(body)});
         if(pathname==='/api/meetings/update') return send(200,{meeting:intake.updateMeeting(body)});
         if(pathname==='/api/meetings/delete') return send(200,intake.deleteMeeting(body));
-        if(pathname==='/api/meetings/task') return send(201,{task:intake.createMeetingTask(body)});
+        if(pathname==='/api/meetings/task') return send(201,{task:withAttachments(body,token,()=>intake.createMeetingTask(body))});
         if(pathname==='/api/messages/convert') return send(201,{task:intake.convertMessage(body)});
         if(pathname==='/api/messages/archive') return send(200,{message:intake.archiveMessage(body)});
         if(pathname==='/api/projects/create') return send(201,{project:catalog.createProject(body)});
@@ -229,6 +266,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
   });
   server.closeEventStreams=events.close;
   server.once('close',events.close);
+  if(attachmentService)server.once('close',attachmentService.close);
   return server;
 }
 
@@ -267,7 +305,7 @@ function cli() {
       adapters.acceptDraft({kind:'weixin',scope:'demo',id:'demo-message',body:'请跟进测试环境的迁移排期。'});
       adapters.acceptDraft({kind:'dingtalk',scope:'demo',id:'demo-message-2',body:'整理测试方案',draft:{title:'整理测试方案',projectId:project.id,dueDate:date}});
     }
-    const server=createPreviewServer({db,key,frontendDirectory,workbenchDirectory,hearingImportToken:workbenchDirectory?undefined:process.env.NIUMA_PREVIEW_HEARING_TOKEN});
+    const server=createPreviewServer({db,key,frontendDirectory,workbenchDirectory,workspaceDirectory:path,hearingImportToken:workbenchDirectory?undefined:process.env.NIUMA_PREVIEW_HEARING_TOKEN});
     server.once('close',clean);
     server.once('error',error=>{clean();console.error(error.code==='EADDRINUSE'?'预览端口已占用':'预览服务无法启动');process.exitCode=1;});
     for(const signal of ['SIGINT','SIGTERM']) process.once(signal,()=>{server.closeEventStreams();server.close();server.closeIdleConnections();});

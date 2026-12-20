@@ -17,7 +17,22 @@ async function workbenchSqliteRequest(path,body) {
   if(!request.ok) throw Object.assign(Error(answer.error??"联调请求失败"),{status:request.status});
   return answer;
 }
+async function workbenchSqliteUpload(file) {
+  if(!workbenchSqliteState.attachmentFiles)throw Error("当前预览未启用附件文件服务");
+  const params=new URLSearchParams({name:file.name,mime:file.type??""});
+  const response=await fetch("/api/attachments/stage?"+params,{method:"POST",headers:{"Content-Type":"application/octet-stream"},
+    body:file.blob,credentials:"same-origin",redirect:"error",cache:"no-store"});
+  const result=await response.json().catch(()=>({error:"附件上传失败"}));
+  if(!response.ok)throw Error(result.error??"附件上传失败");
+  return result.token;
+}
+async function workbenchSqliteDownload(id) {
+  const response=await fetch("/api/attachments/download?"+new URLSearchParams({id}),{credentials:"same-origin",redirect:"error",cache:"no-store"});
+  if(!response.ok)throw Error((await response.json().catch(()=>({}))).error??"附件下载失败");
+  return response.blob();
+}
 function applyWorkbenchSqlite(snapshot) {
+  workbenchSqliteState.attachmentFiles=snapshot.attachmentFiles===true;
   const refs=new Map();
   for(const row of snapshot.taskOrigins??[]) if(!refs.has(row.taskId)) refs.set(row.taskId,row);
   const attachments=new Map();
@@ -25,7 +40,7 @@ function applyWorkbenchSqlite(snapshot) {
     const items=attachments.get(taskId)??[];items.push(file);attachments.set(taskId,items);
   }
   const activities=new Map();
-  const labels={created:"创建任务",updated:"更新任务",progress:"记录进展",checklist:"更新子任务",
+  const labels={created:"创建任务",updated:"更新任务",progress:"记录进展",checklist:"更新子任务",attachments:"附件变更",
     complete:"完成任务",reopen:"重新打开任务",close:"关闭任务",restore:"恢复任务",delete:"删除任务"};
   for(const row of snapshot.taskActivities??[]) {
     const items=activities.get(row.taskId)??[];

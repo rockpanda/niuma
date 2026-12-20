@@ -871,7 +871,7 @@ function taskEditor(existing,preset) {
   planner?.bindTaskFields(form,t);
   if(sqlite) {
     // These functions are not persisted by the SQLite integration yet.
-    for(const input of form.querySelectorAll('[name=repeat],#editor-file-add,#editor-reminder-add,.step-alert-time,.reminder-edit input,.reminder-edit select,.remove-editor-reminder')) {
+    for(const input of form.querySelectorAll('[name=repeat],#editor-reminder-add,.step-alert-time,.reminder-edit input,.reminder-edit select,.remove-editor-reminder')) {
       input.disabled=true;input.title="本次联调未接入此项";
     }
   }
@@ -902,8 +902,14 @@ function taskEditor(existing,preset) {
       const body=existing?{id:t.id,expectedRevision:t.sqliteRevision,patch:draft}:t.hearingRecordId?{id:t.hearingRecordId,draft}:t.organizerSource?
         {id:t.organizerSource.id,expectedRevision:t.organizerSource.expectedRevision,requestKey:t.id,draft}:{...draft,id:t.id};
       submit.disabled=true;
-      try {await runWorkbenchSqliteMutation(path,body,existing?"已保存任务":"已新建任务",{onSaved:()=>{if(form.isConnected)dialog.close();}});}
-      finally {submit.disabled=false;}
+      let prepared;
+      try {
+        prepared=await planner?.prepareSqliteAttachments(form);
+        if(!form.isConnected||!dialog.open)return;
+        if(prepared)body.attachments=prepared.edit;
+        await runWorkbenchSqliteMutation(path,body,existing?"已保存任务":"已新建任务",{onSaved:()=>{if(form.isConnected)dialog.close();}});
+      } catch(error) {toast(error.message||"附件保存失败");}
+      finally {await prepared?.release();submit.disabled=false;}
       return;
     }
     if(planner) {

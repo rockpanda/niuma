@@ -494,7 +494,7 @@ function attachmentFields() {
     '<div id="editor-files"></div><small>单个文件不超过 50 MB。</small></div>';
 }
 function bindFiles(form,t) {
-  const draft={kept:[...(t.attachments??[])],added:[]};
+  const draft={kept:[...(t.attachments??[])],original:[...(t.attachments??[])],added:[]};
   attachmentEditor.set(form,draft);
   const host=$("editor-files"), input=$("editor-file-add");
   const ui=globalThis.NiumaBoardUI;
@@ -527,16 +527,41 @@ function bindFiles(form,t) {
     }
     if(downloadFile) {
       const item=[...draft.kept,...draft.added].find(a=>a.id===downloadFile);
-      try {if(item) downloadBlob(item.blob??await readFile(item.id),item.name);}
+      try {if(item) downloadBlob(item.blob??(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()?await workbenchSqliteDownload(item.id):await readFile(item.id)),item.name);}
       catch(error) {toast(error.message);}
     }
   };
   draw();
   if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) {
-    for(const button of host.querySelectorAll("button")) {button.disabled=true;button.title="已有附件仅供核对，暂未接入文件读写";}
-    input.disabled=true;
-    host.parentElement.querySelector(":scope > small").textContent="已有附件信息随数据迁移；联调暂不支持附件上传、下载及移除。";
+    const hint=host.parentElement.querySelector(":scope > small");
+    if(workbenchSqliteState.attachmentFiles) {
+      if(hint)hint.textContent="单个文件不超过 50 MB，每次保存最多 20 个、200 MB。";
+    } else {
+      for(const button of host.querySelectorAll("button")) {button.disabled=true;button.title="当前预览未启用附件文件服务";}
+      input.disabled=true;
+      if(hint)hint.textContent="已有附件信息随数据迁移；当前预览未启用文件读写。";
+    }
   }
+}
+async function prepareSqliteAttachments(form) {
+  const draft=attachmentEditor.get(form);
+  if(!draft||!workbenchSqliteState.attachmentFiles||!draft.added.length&&draft.kept.length===draft.original.length)return null;
+  if(draft.added.length>20||draft.added.reduce((sum,file)=>sum+file.size,0)>200*1024*1024)throw Error("待保存附件过多，请分批保存（最多 20 个、200 MB）");
+  const add=[],keep=draft.kept.map(file=>file.id);
+  const controls=[form.querySelector("#editor-file-add"),...form.querySelectorAll("#editor-files button")].filter(Boolean);
+  const states=controls.map(control=>control.disabled);
+  controls.forEach(control=>control.disabled=true);
+  const release=async()=>{
+    for(const token of add)try{await workbenchSqliteRequest("/api/attachments/discard",{token});}catch{/* bounded server staging expires even if disconnected */}
+    controls.forEach((control,i)=>control.disabled=states[i]);
+  };
+  try{
+    for(const file of draft.added) {
+      if(!form.isConnected||!dialog.open)throw Error("任务详情已关闭，未保存附件");
+      add.push(await workbenchSqliteUpload(file));
+    }
+    return {edit:{keep,add},release};
+  }catch(error){await release();throw error;}
 }
 async function saveEditor(form,next) {
   readReminders(form,next);
@@ -609,7 +634,7 @@ planner={
   },
   scheduleLabel,
   attachmentBadge:t=>t.attachments?.length?'<span class="tag">附件 '+t.attachments.length+'</span>':"",
-  rangeFields,readRange,reminderFields,readStep,stepReminderField,hasReminders,record,recordSave,repeatTask,
+  rangeFields,readRange,reminderFields,readStep,stepReminderField,hasReminders,record,recordSave,repeatTask,prepareSqliteAttachments,
   attachmentFields,activityFields,
   bindTaskFields:(form,t)=>{bindReminders();bindFiles(form,t);},
   saveEditor,exportBackup,restoreAttachments,validData:validPlannerData,

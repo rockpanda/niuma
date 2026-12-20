@@ -272,6 +272,13 @@ export function createTaskService(db,{clock=Date.now,id=randomUUID}={}) {
       return {next:task,kind:'checklist',detail:(done?'勾选：':'取消勾选：')+step.title,metadata};
     });
   }
+  function recordAttachmentChange(taskId,{added,removed},options={}) {
+    if(![added,removed].every(value=>Number.isSafeInteger(value)&&value>=0)||added+removed===0)throw invalid('Invalid attachment change');
+    return mutate(taskId,options,task=>{
+      if(task.deletedAt!==null||!open.has(task.status))throw conflict('Task is not open');
+      return {next:task,kind:'attachments',detail:[added?'新增 '+added+' 个附件':'',removed?'移除 '+removed+' 个附件':''].filter(Boolean).join('，')};
+    });
+  }
   const activities=taskId=>activitiesRead.all(text(taskId,'task id',240,true)).map(asObject);
-  return {create,get,getByNumber,list,update,transition,moveBoardStage,recordProgress,setStep,activities};
+  return {create,get,getByNumber,list,update,transition,moveBoardStage,recordProgress,setStep,recordAttachmentChange,activities};
 }
