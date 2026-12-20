@@ -13,6 +13,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
 import {openDatabase} from './sqlite.mjs';
 import {createReportCandidateWorker} from './report-candidate-worker.mjs';
+import {createReportCandidateScheduler} from './report-candidate-scheduler.mjs';
 import {createNotificationSettings} from './notification-settings.mjs';
 import {createNotificationScheduler} from './notification-scheduler.mjs';
 import {createTaskReminderService} from './task-reminder-service.mjs';
@@ -340,7 +341,14 @@ function cli() {
     const scheduler=simulation?createNotificationScheduler(db,{binding:{channel:'simulation',ref:'demo-only'},
       readPolicy:createNotificationSettings(db).schedulerPolicy,
       send:async ({id})=>({outcome:'sent',receipt:'sim-'+id})}):null;
-    const tick=()=>{if(scheduler&&!activeTick)activeTick=scheduler.tick().catch(()=>console.error('模拟调度运行失败')).finally(()=>{activeTick=null;});};
+    const candidateScheduler=simulation?createReportCandidateScheduler({worker:createReportCandidateWorker(db)}):null;
+    const tick=()=>{
+      if(scheduler&&!activeTick)activeTick=Promise.allSettled([scheduler.tick(),candidateScheduler.tick()])
+        .then(results=>{
+          if(results[0].status==='rejected')console.error('模拟通知调度运行失败');
+          if(results[1].status==='rejected')console.error('模拟候选稿调度运行失败');
+        }).finally(()=>{activeTick=null;});
+    };
     for(const signal of ['SIGINT','SIGTERM']) process.once(signal,async()=>{
       clearInterval(timer);
       await activeTick;
@@ -349,7 +357,7 @@ function cli() {
     server.listen(port,'127.0.0.1',()=>{
       console.log('牛马罗盘 v1.3.0 隔离预览：http://127.0.0.1:'+port);
       if(generated)console.log('临时预览口令：'+key);
-      if(scheduler){console.log('后台通知模拟已启用（不访问任何外部渠道）');tick();timer=setInterval(tick,5000);}
+      if(scheduler){console.log('后台通知和候选稿模拟已启用（不访问任何外部渠道）');tick();timer=setInterval(tick,5000);}
       if(values.open&&workbenchDirectory&&process.platform==='darwin') {
         const browser=spawn('/usr/bin/open',['http://127.0.0.1:'+port+'/'],{stdio:'ignore'});
         browser.on('error',()=>{});
