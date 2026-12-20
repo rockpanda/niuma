@@ -39,6 +39,7 @@ export type WechatReminderSettingsModel = { failed: true; back: boolean } | {
   failed: false
   back: boolean
   localDesktop?: boolean
+  livePush?: {enabled:boolean; bound:boolean; ready:boolean; channel:'weixin'; state:'off'|'waiting'|'live'|'unavailable'}
   previewMode?: 'simulation' | 'off'
   backgroundIntake: boolean
   enabled: boolean

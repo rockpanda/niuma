@@ -59,7 +59,9 @@ async function selfTest(localRelease){
     assert.equal((await fetch(app.origin+'/api/workspace')).status,401);
     const request=await session(app.origin);
     assert.equal((await request('/api/workspace')).tasks.length,0);
-    assert.equal((await request('/api/operations')).schedulerMode,'off');
+    const ops=await request('/api/operations');
+    assert.equal(ops.schedulerMode,localRelease?'local':'off');
+    if(localRelease)assert.equal(ops.livePush.state,'off');
     const models='/api/settings/ai-models';
     assert.deepEqual((await request(models)).providers,[]);
     const route={providerId:'standalone-test',model:'fixture-only'};

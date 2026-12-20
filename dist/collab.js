@@ -1263,24 +1263,28 @@ function openWechatReminders(back) {
   if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) {
     const path="/api/settings/notifications";
     const localDesktop=typeof isLocalDesktopLaunch==="function"&&isLocalDesktopLaunch();
-    const message=mode=>mode==="simulation"?"后台仅写模拟回执。":localDesktop?
-      "本版不自动发送提醒、日报或周报。此设置不影响消息接收。":"调度未开启，规则只保存在联调库。";
-    function renderPreview({settings,mode,reports,reportDeliveryMode},notice="") {
+    const message=(mode,live)=>mode==="simulation"?"后台仅写模拟回执。":localDesktop?
+      ({live:"已开启本人微信定时推送。",waiting:"已授权推送，等待本人微信连接就绪。",unavailable:"微信绑定已变更，请重新确认推送。"}[live?.state]??"微信定时推送未开启。"):"调度未开启，规则只保存在联调库。";
+    function renderPreview({settings,mode,reports,reportDeliveryMode,livePush},notice="") {
       if(!active())return;
-      mount({failed:false,back:Boolean(back),...settings,previewMode:mode,localDesktop,backgroundIntake:false,
-        weeklyDay:reports.weeklyDay,reports:["daily","weekly"].map(kind=>({kind,label:kind==="daily"?"日报":"周报",enabled:reports[kind],clock:reports[kind+"Clock"],template:reports[kind+"Template"],status:reportDeliveryMode==="simulation"?"仅模拟发送":"已保存规则，本实例不自动发送"})),status:notice+message(mode)});
+      mount({failed:false,back:Boolean(back),...settings,previewMode:mode,localDesktop,livePush,backgroundIntake:false,
+        weeklyDay:reports.weeklyDay,reports:["daily","weekly"].map(kind=>({kind,label:kind==="daily"?"日报":"周报",enabled:reports[kind],clock:reports[kind+"Clock"],template:reports[kind+"Template"],status:reportDeliveryMode==="simulation"?"仅模拟发送":"已保存规则，本实例不自动发送"})),status:notice+message(mode,livePush)});
       if(back) $("wechat-notification-back").onclick=back;
       const form=$("wechat-reminders-form"), status=$("wechat-reminders-status");
       form.onsubmit=async event=>{
         event.preventDefault();
         const button=form.querySelector('button[type="submit"]'), f=form.elements;
         if(button.disabled)return;
+        const wants=Boolean(f.livePush?.checked);
+        const changeLive=localDesktop&&livePush&&(wants!==livePush.enabled||wants&&livePush.state==="unavailable");
+        if(changeLive&&wants&&!window.confirm("开启后，罗盘运行时会把任务提醒和每日任务简报发送到已绑定的本人微信。是否开启？"))return;
         button.disabled=true;
         try {
           const result=await workbenchSqliteRequest(path,{
             expectedRevision:settings.revision,enabled:f.enabled.checked,deadline:f.deadline.checked,
             first:Number(f.first.value),second:Number(f.second.value),brief:f.brief.checked,clock:f.clock.value,
             reports:{expectedRevision:reports.revision,daily:f.daily.checked,dailyClock:f.dailyClock.value,dailyTemplate:f.dailyTemplate.value,weekly:f.weekly.checked,weeklyClock:f.weeklyClock.value,weeklyDay:Number(f.weeklyDay.value),weeklyTemplate:f.weeklyTemplate.value}});
+          if(changeLive)result.livePush=await workbenchSqliteRequest("/api/settings/wechat-live-push",{enabled:wants,confirmed:true});
           if(active())renderPreview(result,"已保存。");
         } catch(error) {
           if(active())status.textContent=error.status===409?"设置已在别处修改。请重新打开本页后保存；本次未覆盖。":error.message;

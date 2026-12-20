@@ -169,6 +169,7 @@ try {
   await evaluate("document.querySelector('#dialog').close()");
   await clickVisible('#reminder-open');
   await poll(()=>evaluate("document.querySelector('.operations-workspace')?.innerText.includes('暂无通知回执')"),'operations navigation and receipts');
+  assert.equal(await evaluate("document.querySelector('.operations-workspace')?.innerText.includes('待完成任务')"),false);
   await clickVisible('#view-run-records');
   assert.equal(await evaluate('document.activeElement?.id'),'operation-run-records');
   await evaluate("Array.from(document.querySelectorAll('.operations-workspace button')).find(b=>b.textContent==='自动化作业').click()");
@@ -257,8 +258,23 @@ try {
   await poll(()=>evaluate("!data.tasks.some(t=>t.id==='"+task.id+"')"),'task delete');
   assert.ok(createTaskService(db).get(task.id).deletedAt);
   assert.equal(await evaluate("localStorage.getItem('presales-compass-v1')"),null);
+  // One SQLite task must retain its identity across every task/date projection.
+  const cross=await evaluate(`workbenchSqliteRequest('/api/tasks/create',${JSON.stringify({
+    title:'跨页面联动验收',startDate:day,startTime:'08:00',dueDate:day,dueTime:'10:00',priority:'high'
+  })}).then(r=>r.task)`);
+  await evaluate("refreshWorkbenchSqlite()");
+  for(const route of ['today','upcoming','inbox','all','date','week','month','timeline','board','matrix']){
+    await evaluate(`navigate(${JSON.stringify(route)});selectedDate=${JSON.stringify(day)};plannerDay=selectedDate;weekDay=selectedDate;render()`);
+    await poll(()=>evaluate(`Boolean(document.querySelector('main [data-task="${cross.id}"]'))`),route+' same database task');
+  }
+  await evaluate(`workbenchSqliteRequest('/api/tasks/transition',${JSON.stringify({id:cross.id,expectedRevision:cross.revision,action:'complete'})})`);
+  await evaluate("refreshWorkbenchSqlite()");
+  await evaluate("navigate('done')");
+  await poll(()=>evaluate(`Boolean(document.querySelector('main [data-task="${cross.id}"]'))`),'completed task projection');
+  assert.equal(createTaskService(db).get(cross.id).number,cross.number);
   const materials=await evaluate("workbenchSqliteRequest('/api/workspace?kind=daily&day="+day+"')");
   assert.ok(materials.report.materials.items.some(row=>JSON.stringify(row).includes(done.id)));
+  assert.ok(materials.report.materials.items.some(row=>JSON.stringify(row).includes(cross.id)));
 
   await checkSqliteCatalog(evaluate,poll,{clickVisible,setWidth:width=>cdp('Emulation.setDeviceMetricsOverride',{width,height:850,deviceScaleFactor:1,mobile:false}),
     fixtureTasks:projectId=>[createTaskService(db).create({title:'合成统计目标任务',projectId,dueDate:'2026-01-01'}),

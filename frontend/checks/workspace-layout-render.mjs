@@ -52,8 +52,8 @@ try {
   const legacy=await render(reports,{model:{...base,sqlite:false}})
   assert.match(legacy,/id="report-week-generate"/);assert.match(legacy,/id="report-review-step"/);assert.doesNotMatch(legacy,/id="report-save-draft"/)
   const operations=await load('workbench/operations/OperationsWorkspace.vue')
-  const ops=await render(operations,{tasks:[{id:'t',number:6,title:'合成任务',status:'waiting',date:'2027-01-29',time:'',late:false}],load:async()=>{throw Error('SSR must not fetch')}})
+  const ops=await render(operations,{load:async()=>{throw Error('SSR must not fetch')}})
   assertHeader(ops,"提醒与运行","planning")
-  assert.match(ops,/提醒与运行/);assert.match(ops,/#6/);assert.match(ops,/status-waiting/);assert.match(ops,/通知回执/);assert.match(ops,/自动化作业/);assert.doesNotMatch(ops,/暂无通知回执/)
+  assert.match(ops,/提醒与运行/);assert.doesNotMatch(ops,/待完成任务/);assert.match(ops,/通知回执/);assert.match(ops,/自动化作业/);assert.doesNotMatch(ops,/暂无通知回执/)
   console.log('Workspace layout render: shared headers, module actions, reports and operations passed.')
 } finally {await vite.close()}

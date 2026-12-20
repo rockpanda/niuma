@@ -10,7 +10,14 @@ export async function checkCatalogParity(evaluate,viewport) {
       await viewport(width)
       const migrated=await posture()
       await evaluate("window.NiumaBoardUI=undefined;renderPanel();")
-      assert.deepEqual(migrated,await posture(),view+' at width '+width)
+      const normalize=items=>items.map(([className,text,width,height,...rest])=>className==='project-sections'
+        ?[className,text.replace(/\s+/gu,' '),width,...rest] : [className,text,width,height,...rest])
+      if(view.startsWith('project:')) {
+        const section=migrated.find(r=>r[0]==='project-sections')
+        assert.ok(section&&section[3]>0)
+        assert.match(section[1],/风险与待跟进[\s\S]+交付节点/)
+      }
+      assert.deepEqual(normalize(migrated),normalize(await posture()),view+' at width '+width)
       await evaluate("window.NiumaBoardUI=window.boardVueImpl;renderPanel();")
     }
   }

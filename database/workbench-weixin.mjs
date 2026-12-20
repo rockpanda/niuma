@@ -2,7 +2,7 @@
 // receiver. Only the provider transport can supply inbound envelopes.
 import {lstatSync,readFileSync,mkdirSync,writeFileSync,renameSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {createWeixin} from '../weixin.mjs';
 import {createIntakeAutomation} from './intake-automation.mjs';
 import {createTrustedChannelIntake} from './trusted-channel-intake.mjs';
@@ -57,6 +57,12 @@ export function createWorkbenchWeixin(db,{workspace,clock=Date.now,fetcher=fetch
     return {added,context};
   }});
   const status=()=>activeFrom?provider.status():current.weixin?{state:'paused',outbound:'unbound'}:{state:'unbound',outbound:'unbound'};
+  function deliveryBinding(){
+    const account=current.weixin;
+    if(!account||typeof account.user!=='string'||typeof account.bot!=='string')return null;
+    const ref=createHash('sha256').update(JSON.stringify([account.bot,account.user])).digest('hex');
+    return {ref,ready:Boolean(activeFrom&&current.receiveEnabled===true&&status().outbound==='ready')};
+  }
   const confirm=body=>{
     if(body?.handoffConfirmed!==true||Object.keys(body).some(key=>key!=='handoffConfirmed'))fail(409,'请先确认连接操作');
   };
@@ -73,7 +79,12 @@ export function createWorkbenchWeixin(db,{workspace,clock=Date.now,fetcher=fetch
     return status();
   }
   return {
-    status,pause,boot,stop,
+    status,pause,boot,stop,deliveryBinding,
+    sendScheduled(body,expected){
+      const target=deliveryBinding();
+      if(target?.ref!==expected||!target?.ready)fail(409,'微信推送连接未就绪');
+      return provider.sendToSelf(body);
+    },
     async begin(body){
       confirm(body);
       if(current.weixin)fail(409,'已有绑定，请继续接收或先在本工作台断开');

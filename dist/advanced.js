@@ -1537,8 +1537,7 @@ function renderPanel() {
   $("metrics").hidden=true;
   if(view==="operations"&&typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) {
     node.replaceChildren();
-    const tasks=data.tasks.filter(t=>!t.done&&!t.closedAt&&t.date).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time)).map(t=>({id:t.id,number:t.number,title:t.title,status:stage(t),date:t.date,time:t.time||"",late:t.date<today}));
-    globalThis.NiumaBoardUI?.renderOperations?.(node,{tasks,load:(kind,page)=>workbenchSqliteRequest("/api/operations?"+new URLSearchParams({kind,page:String(page)})),mark:async id=>{await workbenchSqliteRequest("/api/task-reminders/read",{id});void refreshWorkbenchSqlite();}});
+    globalThis.NiumaBoardUI?.renderOperations?.(node,{load:(kind,page)=>workbenchSqliteRequest("/api/operations?"+new URLSearchParams({kind,page:String(page)})),mark:async id=>{await workbenchSqliteRequest("/api/task-reminders/read",{id});void refreshWorkbenchSqlite();}});
     mountedOperations=node;return true;
   }
   if(view==="board"&&boardList&&boardList!=="*"&&(!listFor(boardList)||listState(listFor(boardList))!=="active")) boardList="*";

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {localDesktopRelease} from '../database/desktop-local-release.mjs';
 import {startDesktopCandidate} from '../database/rc-desktop-entry.mjs';
 import {spawnSync} from 'node:child_process';
+import {request as httpRequest} from 'node:http';
 import {mkdtempSync,rmSync,symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -143,4 +144,46 @@ test('新版工作区 JSON 可原样恢复编号、来源和附件，但不恢�
   assert.deepEqual(saved.blobs,backup.blobs);
   assert.equal((await (await b('/api/channels/weixin/status')).json()).state,'unbound');
   assert.equal((await b('/api/legacy-import/check',{backup})).status,409);
+});
+
+test('正式听记接收独立授权、会话隔离、幂等回读并支持撤销',async t=>{
+  const root=mkdtempSync(join(tmpdir(),'niuma-hearing-local-'));
+  const key='local-hearing-separate-owner';
+  const app=await startDesktopCandidate({workspace:join(root,'workspace'),key,port:0,localRelease:true});
+  t.after(async()=>{await app.close();rmSync(root,{recursive:true,force:true});});
+  const {origin}=app;
+  const send=(path,body,headers)=>fetch(origin+path,{method:'POST',headers:{'content-type':'application/json',...headers},body:JSON.stringify(body)});
+  const login=await send('/api/desktop-session',{ticket:app.issueDesktopLaunch()},{origin});
+  const owner={origin,cookie:login.headers.get('set-cookie').split(';')[0]};
+  const settings='/api/settings/hearing-receiver',rootApi='/api/collab/hearing/';
+  // A trusted machine client does not emit browser Sec-Fetch headers.
+  const inbound=(path,headers={},body)=>new Promise((resolve,reject)=>{
+    const req=httpRequest(origin+path,{method:body?'POST':'GET',headers:{...headers,...(body?{'Content-Type':'application/json'}:{})}},res=>{
+      const chunks=[];res.on('data',chunk=>chunks.push(chunk));
+      res.on('end',()=>resolve({status:res.statusCode,json:async()=>JSON.parse(Buffer.concat(chunks))}));
+    });
+    req.on('error',reject);req.end(body?JSON.stringify(body):undefined);
+  });
+  assert.equal((await inbound(rootApi+'receiver')).status,401);
+  assert.equal((await send(settings,{action:'issue',confirmed:true},{origin})).status,401);
+  const issue=async()=>await (await send(settings,{action:'issue',confirmed:true},owner)).json();
+  let grant=await issue();
+  assert.match(grant.token,/^hearing_/);
+  const header={authorization:'Bearer '+grant.token};
+  assert.equal((await inbound(rootApi+'receiver',header)).status,200);
+  assert.equal((await inbound(rootApi+'receiver',{...header,...owner})).status,403);
+  const record={idempotencyKey:'record:fixture-meeting',title:'隔离听记示例',summary:'核对样例交付范围',recordedAt:'2026-12-20T22:00:00+08:00'};
+  const first=await inbound(rootApi+'records',header,record);assert.equal(first.status,201);
+  const id=(await first.json()).id;
+  assert.deepEqual(await (await inbound(rootApi+'records',header,record)).json(),{id});
+  const task=await inbound(rootApi+'tasks',header,{recordId:id,idempotencyKey:'task:fixture-meeting-1',title:'核对样例交付范围',confirmed:true});
+  assert.equal(task.status,201);
+  const taskId=(await task.json()).id;
+  assert.equal((await (await inbound(rootApi+'tasks?id='+taskId,header)).json()).status,'imported');
+  grant=await issue();
+  assert.equal((await inbound(rootApi+'receiver',header)).status,401);
+  const next={authorization:'Bearer '+grant.token};
+  assert.equal((await inbound(rootApi+'receiver',next)).status,200);
+  assert.equal((await send(settings,{action:'revoke',confirmed:true},owner)).status,200);
+  assert.equal((await inbound(rootApi+'receiver',next)).status,401);
 });

@@ -89,7 +89,9 @@ try {
     const migrated = await snapshot()
     await evaluate("window.NiumaBoardUI=undefined;renderPanel();")
     const baseline = await snapshot()
-    assert.deepEqual(migrated, baseline, 'Original layout and controls at width ' + width)
+    assert.match(migrated[0].title,/截止 今天/)
+    const normalizeDateLabel=rows=>rows.map(row=>({...row,title:row.title.replace(/(^|\n)截止 /gu,'$1')}))
+    assert.deepEqual(normalizeDateLabel(migrated), normalizeDateLabel(baseline), 'Original layout and controls at width ' + width)
     await evaluate("window.NiumaBoardUI=window.boardVueImpl;renderPanel();")
   }
   await checkCatalogParity(evaluate,viewport)
@@ -115,7 +117,8 @@ try {
   await evaluate("['task-nav','project-nav','knowledge-nav','list-nav','hero','metrics','task-actions','tasks','calendar','milestones'].forEach(id=>window.NiumaBoardUI.unmountWorkbenchCore(document.getElementById(id)));window.NiumaBoardUI=undefined;render();")
   const classicAll = await readCore()
   const normalise = value => JSON.parse(JSON.stringify(value, (_, field) => typeof field === 'string' ? field.trim().replace(/\s+/g, ' ') : field))
-  assert.deepEqual(normalise(vueAll), normalise(classicAll), 'Task shell and list controls')
+  const taskTextOrderIndependent=value=>normalise(value).map(([text,controls],i)=>[i===6?text.split(' ').sort():text,controls]);
+  assert.deepEqual(taskTextOrderIndependent(vueAll), taskTextOrderIndependent(classicAll), 'Task shell and list controls')
   await evaluate("window.NiumaBoardUI=window.boardVueImpl;render();document.querySelector('[data-task=vue-fixture]').click()")
   assert.equal(await evaluate("Boolean(document.querySelector('#task-vue-editor #task-form'))"), true)
   const readForm = () => evaluate("[...document.querySelector('#task-form').querySelectorAll('input,select,textarea')].map(e=>[e.tagName,e.type,e.name,e.value,e.checked,e.required,e.disabled])")

@@ -11,6 +11,7 @@ const weekdays = ['周日','周一','周二','周三','周四','周五','周六'
     <p v-if="model.previewMode === 'simulation'" class="settings-note">北京时间。当前仅模拟调度，不会发送微信或钉钉。</p>
     <p v-else-if="model.previewMode === 'off'" class="settings-note">{{ model.localDesktop ? '规则按北京时间保存。消息接收在「消息接入」单独管理。' : '北京时间。这里保存联调规则，当前实例未运行调度，不会发送微信或钉钉。' }}</p>
     <p v-else class="settings-note">按北京时间发给已绑定的本人微信。{{ model.backgroundIntake ? 'Mac 服务运行时，新听记和明确的消息待办会自动入库。' : 'Mac 服务在线时可用已同步的素材发送。' }}</p>
+    <label v-if="model.localDesktop && model.livePush" class="toggle-field"><input type="checkbox" name="livePush" :checked="model.livePush.enabled && model.livePush.state !== 'unavailable'">向本人微信实际推送任务提醒和每日简报</label>
     <label class="toggle-field"><input type="checkbox" name="enabled" :checked="model.enabled">{{ model.previewMode ? '启用通知规则' : '开启微信自动通知' }}</label>
     <section v-for="report in model.reports" :key="report.kind" class="wechat-weekly-settings">
       <label class="toggle-field"><input type="checkbox" :name="report.kind" :checked="report.enabled">{{ report.kind === 'daily' ? '每天发送 AI 日报' : '每周发送 AI 周报' }}</label>
@@ -28,7 +29,7 @@ const weekdays = ['周日','周一','周二','周三','周四','周五','周六'
     </section>
     <section class="wechat-weekly-settings"><label class="toggle-field"><input type="checkbox" name="brief" :checked="model.brief">每日任务简报</label>
       <div class="fields"><label class="field"><span>发送时间</span><input name="clock" type="time" required :value="model.clock"></label></div>
-      <p class="settings-note">汇总今日完成、待办与明日安排。启用 AI 日报时，自动发送实例不重复发送简报。</p>
+      <p class="settings-note">汇总今日完成、待办与明日安排。{{ model.localDesktop ? "" : "启用 AI 日报时，自动发送实例不重复发送简报。" }}</p>
     </section>
     <p role="status" id="wechat-reminders-status" class="settings-note">{{ model.status }}</p>
     <div class="modal-foot"><button v-if="model.back" type="button" class="secondary" id="wechat-notification-back">返回</button><button class="primary" type="submit">保存通知设置</button></div>

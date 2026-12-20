@@ -40,6 +40,7 @@ import {createPreviewHearingImport,hearingImportRoutes} from './preview-hearing-
 import {assertEmptyLegacyImport,importLegacyIntoEmptyWorkspace,migrateLegacy} from './legacy-import.mjs';
 import {exportWorkspaceBackup,previewWorkspaceBackup,restoreWorkspaceBackup,workspaceBackupFormat,workspaceBackupLimit} from './workbench-json-backup.mjs';
 import {createWorkbenchHearingReceiver} from './workbench-hearing-receiver.mjs';
+import {createWorkbenchLiveNotifications} from './workbench-live-notifications.mjs';
 import {localDesktopRelease} from './desktop-local-release.mjs';
 
 const fail=(status,t)=>{throw Object.assign(Error(t),{status});};
@@ -143,6 +144,8 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
   const personalWechat=localRelease?createWorkbenchWeixin(db,{workspace:workspaceDirectory,clock}):null;
   const personalDingtalk=localRelease?createWorkbenchDingtalk(db,{workspace:workspaceDirectory,clock}):null;
   const notificationSettings=workbenchDirectory?createNotificationSettings(db,{clock}):null;
+  const liveNotifications=personalWechat?createWorkbenchLiveNotifications(db,{workspace:workspaceDirectory,wechat:personalWechat,clock,
+    readPolicy:notificationSettings.schedulerPolicy}):null;
   const reportSettings=workbenchDirectory?(reportDeliverySettings??createReportDeliverySettings(db,{clock,templates:reportFixturePolish?.templates})):null;
   const reportCandidates=workbenchDirectory&&notificationSimulation?createReportCandidateWorker(db,{clock,polish:reportFixturePolish,templateFor:reportSettings.templateFor}):null;
   let activeUploads=0;
@@ -258,6 +261,10 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
         try{return send(201,importSummary(nativeBackup?restoreWorkspaceBackup(db,workspaceDirectory,backup):importLegacyIntoEmptyWorkspace({db,browser:backup,workspace:workspaceDirectory})));}
         catch(error){if(error.status)throw error;fail(422,'无法完整保存备份，本次没有导入数据。');}
       }
+      if(liveNotifications&&pathname==='/api/settings/wechat-live-push'){
+        if(searchParams.size)fail(400,'微信推送设置不接受查询参数');
+        return send(200,req.method==='GET'?liveNotifications.view():liveNotifications.save(await readBody(req,512)));
+      }
       if(pathname.startsWith('/api/channels/dingtalk/')&&personalDingtalk) {
         const action=pathname.slice('/api/channels/dingtalk/'.length);
         if(searchParams.size)fail(400,'渠道操作不接受查询参数');
@@ -305,7 +312,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
             if(reports!==undefined)reportSettings.save(reports);
           });
         }
-        return send(200,{settings:notificationSettings.read(),reports:reportSettings.read(),reportDeliveryMode:reportDeliverySimulation?'simulation':'off',mode:notificationSimulation?'simulation':'off'});
+        return send(200,{settings:notificationSettings.read(),reports:reportSettings.read(),reportDeliveryMode:reportDeliverySimulation?'simulation':'off',mode:notificationSimulation?'simulation':'off',...(liveNotifications?{livePush:liveNotifications.view()}:{})});
       }
       if(pathname==='/api/reports/candidate'&&reportCandidates) {
         if(req.method==='GET')return send(200,reportCandidates.inspect({kind:searchParams.get('kind'),day:searchParams.get('day')??undefined}));
@@ -357,7 +364,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
           const size=8,pages=Math.max(1,Math.ceil(rows.length/size)),actual=Math.min(requested,pages);
           return send(200,{items:rows.slice((actual-1)*size,actual*size),page:actual,pages,total:rows.length});
         }
-        if(pathname==='/api/operations') return send(200,{...getPreviewOperations(db,{kind:searchParams.get('kind')??'notifications',page}),...(workbenchDirectory?{reminders:reminders.list(),schedulerMode:notificationSimulation?'simulation':'off'}: {})});
+        if(pathname==='/api/operations') return send(200,{...getPreviewOperations(db,{kind:searchParams.get('kind')??'notifications',page}),...(workbenchDirectory?{reminders:reminders.list(),schedulerMode:notificationSimulation?'simulation':liveNotifications?'local':'off',...(liveNotifications?{livePush:liveNotifications.view()}: {})}: {})});
       }
       if(pathname==='/api/workspace'&&req.method==='GET') {
         const kind=searchParams.get('kind')??'daily';
@@ -453,6 +460,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
     server.once('close',personalWechat.stop);
   }
   if(personalDingtalk)server.once('close',personalDingtalk.pause);
+  if(liveNotifications){server.once('listening',liveNotifications.start);server.once('close',liveNotifications.stop);}
   server.tickIntakeAutomation=()=>imAutomation?.tick();
   return server;
 }
