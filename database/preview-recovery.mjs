@@ -1,6 +1,6 @@
 import { backup } from 'node:sqlite';
 import { createHash } from 'node:crypto';
-import { chmodSync, fstatSync, lstatSync, mkdirSync, openSync, closeSync, readFileSync, rmSync, writeFileSync, constants } from 'node:fs';
+import { chmodSync, fstatSync, lstatSync, mkdirSync, openSync, closeSync, readFileSync, realpathSync, rmSync, writeFileSync, constants } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -73,14 +73,57 @@ const addDigest=(data,attachmentBlobs)=>({...data,attachmentBlobs});
 const isManifest=(m,actual)=>m?.format==='niuma-preview-recovery-v1'&&JSON.stringify(m.snapshot)===JSON.stringify(actual);
 function verifySource(path) {return readJson(join(path,recoveryName));}
 
-export function verifyPreviewRecovery(path) {
+function withVerifiedSnapshot(path,read) {
   checkWorkspacePath(path);
   const db=openPreviewWorkspace(path,{allowOlder:true});
   try{
+    db.exec('BEGIN');
     const actual=addDigest(summary(db),attachments(db,path));
     requireValue(isManifest(verifySource(path),actual),'Recovery manifest does not match the database and attachments');
-    return actual;
+    return read(db,actual);
   } finally {db.close();}
+}
+export function verifyPreviewRecovery(path) {
+  return withVerifiedSnapshot(path,(_,actual)=>actual);
+}
+
+function loadRowFingerprints(db,manifest) {
+  return new Map(Object.keys(manifest.counts).map(table=>{
+    const keys=db.prepare('PRAGMA table_info('+table+')').all().filter(col=>col.pk>0).sort((a,b)=>a.pk-b.pk).map(col=>col.name);
+    requireValue(keys.length,'Recovery table requires a primary key');
+    const rows=new Map();
+    for(const row of db.prepare('SELECT * FROM '+table).iterate()) {
+      rows.set(JSON.stringify(keys.map(key=>row[key])),hash(JSON.stringify(row)));
+    }
+    return [table,rows];
+  }));
+}
+
+// Count changes by primary key without printing row IDs, text, or checksums.
+// An unknown/mixed generation must never be reported as safe to roll back.
+export function comparePreviewRecovery(baseline,latest) {
+  checkWorkspacePath(baseline);
+  checkWorkspacePath(latest);
+  requireValue(realpathSync(baseline)!==realpathSync(latest),'Choose two different recovery snapshots');
+  return withVerifiedSnapshot(baseline,(beforeDb,before)=>withVerifiedSnapshot(latest,(afterDb,after)=>{
+    const a=loadRowFingerprints(beforeDb,before), b=loadRowFingerprints(afterDb,after);
+    const tables={};
+    for(const name of new Set([...a.keys(),...b.keys()])) {
+      const oldRows=a.get(name)??new Map(), newRows=b.get(name)??new Map();
+      let added=0,changed=0,removed=0;
+      for(const [k,value] of newRows) {
+        if(!oldRows.has(k))added++;
+        else if(oldRows.get(k)!==value)changed++;
+      }
+      for(const k of oldRows.keys())if(!newRows.has(k))removed++;
+      if(added||changed||removed)tables[name]={added,changed,removed};
+    }
+    const sameSchema=before.schemaVersion===after.schemaVersion;
+    return {status:!sameSchema?'schema-diff-review-required':Object.keys(tables).length?'changes-require-reconciliation':'no-row-changes',
+      baselineSchema:before.schemaVersion, latestSchema:after.schemaVersion,
+      highWater:{baseline:before.highWater,latest:after.highWater},
+      attachmentBlobs:{baseline:before.attachmentBlobs,latest:after.attachmentBlobs},tables};
+  }));
 }
 
 async function copyWorkspace(source,destination,{restore=false}={}) {
@@ -121,9 +164,18 @@ export const snapshotPreviewWorkspace=(source,destination)=>copyWorkspace(source
 export const restorePreviewWorkspace=(snapshot,destination)=>copyWorkspace(snapshot,destination,{restore:true});
 
 async function cli(){
-  const {values,positionals}=parseArgs({allowPositionals:true,options:{source:{type:'string'},destination:{type:'string'},help:{type:'boolean'}}});
-  if(values.help){console.log('Usage: node database/preview-recovery.mjs snapshot|restore|verify --source <absolute-dir> [--destination <fresh-absolute-dir>]');return;}
+  const {values,positionals}=parseArgs({allowPositionals:true,options:{source:{type:'string'},destination:{type:'string'},latest:{type:'string'},help:{type:'boolean'}}});
+  if(values.help){console.log('Usage: node database/preview-recovery.mjs snapshot|restore|verify --source <absolute-dir> [--destination <fresh-absolute-dir>]\n       node database/preview-recovery.mjs compare --source <baseline-snapshot> --latest <current-snapshot>');return;}
   const [mode]=positionals;
+  if(mode==='compare') {
+    requireValue(positionals.length===1&&values.source&&values.latest&&values.destination===undefined,
+      'Compare requires --source and --latest recovery snapshots, not --destination');
+    const result=comparePreviewRecovery(values.source,values.latest);
+    console.log(JSON.stringify(result));
+    if(result.status!=='no-row-changes')process.exitCode=2;
+    return;
+  }
+  requireValue(values.latest===undefined,'Only compare accepts --latest');
   requireValue(positionals.length===1&&['snapshot','restore','verify'].includes(mode)&&values.source,'Select snapshot, restore or verify and supply --source');
   if(mode==='verify')requireValue(values.destination===undefined,'verify does not accept --destination');
   const result=mode==='verify'?verifyPreviewRecovery(values.source):await copyWorkspace(values.source,values.destination,{restore:mode==='restore'});
