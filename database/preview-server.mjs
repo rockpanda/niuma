@@ -55,7 +55,7 @@ function previewAssets(frontendDirectory, workbenchDirectory) {
     if(!lstatSync(page).isFile()) throw Error('无效的前端入口');
     const html=readFileSync(page,'utf8')
       .replace('<body>','<body data-workbench-sqlite="true" data-hearing-personal="true" data-niuma-desktop="true">')
-      .replace(/(<span class="sidebar-version" id="sidebar-version" title="当前版本">)[^<]+/,'$1v1.3.0-rc.4')
+      .replace(/(<span class="sidebar-version" id="sidebar-version" title="当前版本">)[^<]+/,'$1v1.3.0-rc.5')
       .replace('  <script defer src="app.js"></script>', '  <script defer src="workbench-sqlite.js"></script>\n  <script defer src="app.js"></script>');
     if(!html.includes('data-workbench-sqlite')||!html.includes('workbench-sqlite.js')) throw Error('缺少原界面联调入口');
     assets.set('/',{content:html,mime:'text/html'});
@@ -442,7 +442,7 @@ function cli() {
       server.closeEventStreams();server.close();server.closeIdleConnections();
     });
     server.listen(port,'127.0.0.1',()=>{
-      console.log('牛马罗盘 v1.3.0-rc.4 隔离预览：http://127.0.0.1:'+port);
+      console.log('牛马罗盘 v1.3.0-rc.5 隔离预览：http://127.0.0.1:'+port);
       if(generated)console.log('临时预览口令：'+key);
       if(scheduler){console.log('后台通知和候选稿模拟已启用（不访问任何外部渠道）');if(reportDelivery)console.log('报告送达模拟已启用，按已保存的北京时间计划运行');tick();timer=setInterval(tick,5000);}
       if(values.open&&workbenchDirectory&&process.platform==='darwin') {

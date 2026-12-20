@@ -175,6 +175,15 @@ try {
       return rows.every(r=>r.width>0&&r.height>0&&r.top>=side.top&&r.bottom<=Math.min(side.bottom,innerHeight)+1&&r.right<=Math.min(side.right,innerWidth)+1)
         && rows[0].bottom<=rows[1].top&&rows[1].bottom<=rows[2].top;
     })()`),'compact sidebar footer at '+width+'px');
+    assert.ok(await evaluate(`(()=>{
+      const settings=document.querySelector('#settings'), ops=document.querySelector('#sidebar-operations');
+      const r=selector=>document.querySelector(selector).getBoundingClientRect();
+      return r('#settings').height===r('#sidebar-operations').height &&
+        r('#settings .settings-icon').left===r('#sidebar-operations svg').left &&
+        r('#settings .profile-meta small').left===r('#sidebar-operations .nav-title').left &&
+        getComputedStyle(settings.querySelector('.avatar')).display==='none' &&
+        getComputedStyle(ops).backgroundImage==='none';
+    })()`),'utility rows align at '+width+'px');
     if(width===390)await evaluate("toggleNav(false)");
   }
   await cdp('Emulation.setDeviceMetricsOverride',{width:1360,height:850,deviceScaleFactor:1,mobile:false});
