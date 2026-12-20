@@ -9,7 +9,13 @@ export async function checkSqliteOrganizer(evaluate,poll) {
   await poll(()=>evaluate(`Boolean(document.querySelector('[data-template="${template.id}"]'))`),'template card');
   await evaluate(`document.querySelector('[data-template="${template.id}"]').click()`);
   await invoke("const f=document.querySelector('#task-form');f.elements.title.value='套用后修改标题';f.elements.notes.value='调整后的备注';f.elements.tags.value='调整标签';f.requestSubmit()");
-  const task=await poll(()=>evaluate("data.tasks.find(t=>t.title==='套用后修改标题')"),'template task');
+  const task=await poll(()=>evaluate("data.tasks.find(t=>t.title==='套用后修改标题')"),'template task').catch(async error=>{
+    const diagnostic=await evaluate(`(()=>{const form=document.querySelector('#task-form');return {
+      toast:document.querySelector('#toast')?.textContent,invalid:[...(form?.querySelectorAll(':invalid')??[])].map(x=>[x.name,x.validationMessage]),
+      matching:data.tasks.filter(t=>/联调模板|套用后/.test(t.title)).map(t=>t.title)
+    }})()`);
+    throw new Error('模板套用未创建任务: '+JSON.stringify(diagnostic),{cause:error});
+  });
   assert.equal(task.steps[0].title,'检查材料');assert.equal(task.tags,'调整标签');
   await evaluate("navigate('notes');document.querySelector('#note-categories').click()");
   await invoke("const f=document.querySelector('#note-category-add');f.elements.categoryName.value='联调灵感分类';f.requestSubmit()");

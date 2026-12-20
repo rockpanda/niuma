@@ -10,6 +10,7 @@ import {createPreviewServer} from '../../database/preview-server.mjs';
 import {createTaskService} from '../../database/task-service.mjs';
 import {createCatalogService} from '../../database/catalog-service.mjs';
 import {createWorkspaceAdapters} from '../../database/workspace-adapters.mjs';
+import {createImIntake} from '../../im-intake.mjs';
 import {checkSqliteOrganizer} from './sqlite-organizer-parity.mjs';
 import {checkSqliteCatalog} from './sqlite-catalog-parity.mjs';
 
@@ -192,6 +193,32 @@ try {
   const converted=await poll(()=>evaluate("data.tasks.find(t=>t.title==='联调消息生成任务')"),'message to task');
   assert.ok(createTaskService(db).get(converted.id));
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM task_sources WHERE task_id=? AND source_kind='weixin'").get(converted.id).n,1);
+  // Historical input shapes with fictional customers. Run the normal receiver
+  // and SQLite handoff, not a manually inserted or form-converted task.
+  const people={weixin:{bot:'demo-bot',user:'demo-owner'}};
+  const receiver=createImIntake({store:{read:()=>people,write:fn=>fn(people)},env:{}});
+  const scope='workbench-synthetic-receiver';
+  const client=catalog.createProject({name:'海岚平台',aliases:['海岚研究中心']});
+  const education=catalog.createProject({name:'远岚学院ITP项目'});
+  const samples=['海岚研究中心 准备平台交流材料 多准备些场景案例','远岚学院ITP项目对接问题沟通',
+    '远岚学院ITP项目','远岚学院ITP项目对接问题沟通了吗','远岚学院ITP项目已完成接口沟通'];
+  const batch=samples.map((text,i)=>({message_type:1,from_user_id:'demo-owner',to_user_id:'demo-bot',message_id:'historical-shape-'+i,
+    create_time_ms:Date.now(),item_list:[{type:1,text_item:{text}}]}));
+  assert.equal(receiver.receiveWeixin(people,batch),samples.length);
+  assert.equal(receiver.receiveWeixin(people,batch),0);
+  const intakeResults=intake.acceptLegacyState(people,{scope});
+  assert.deepEqual(intakeResults.map(row=>row.state),['created','created','review','review','review']);
+  const generated=intakeResults.slice(0,2).map(row=>row.task);
+  assert.deepEqual(generated.map(t=>[t.title,t.projectId,t.dueDate,t.dueTime]),[
+    ['海岚研究中心：准备平台交流材料',client.id,null,null],
+    ['远岚学院ITP项目对接问题沟通',education.id,null,null]
+  ]);
+  assert.match(generated[0].notes,/多准备些场景案例/);
+  assert.deepEqual(intake.acceptLegacyState(people,{scope}).map(row=>row.state),['duplicate','duplicate','review','review','review']);
+  const progress=intake.applyWechatCommand({scope,id:'historical-update',body:'更新 #'+generated[0].number+'：已联系客户',receivedAt:new Date().toISOString()});
+  assert.match(progress.text,/进行中/);
+  assert.match(intake.applyWechatCommand({scope,id:'historical-query',body:'查询 #'+generated[0].number}).text,/进行中.*未设截止/);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM task_sources WHERE source_kind='weixin' AND source_scope=?").get(scope).n,2);
   await stop();
   db.close();
   db=openDatabase(dbPath);
@@ -203,7 +230,17 @@ try {
   assert.ok(createTaskService(db).get(task.id).deletedAt);
   assert.ok(await evaluate(`data.taskTemplates.some(t=>t.id===${JSON.stringify(organizer.templateId)})`));
   assert.equal(await evaluate(`data.notes.find(n=>n.id===${JSON.stringify(organizer.ideaId)})?.taskId`),organizer.linked);
-  console.log('Original Vue workbench ↔ SQLite: auth, task creation/editor/checklist/tags/attachments, board stage, completion to report materials, stale conflict, hearing proofread/link, message conversion, template and note conversion, categories, delete and restart persistence passed.');
+  await evaluate("navigate('all')");
+  for(const original of generated){
+    const taskAfterRestart=createTaskService(db).get(original.id);
+    assert.equal(taskAfterRestart.number,original.number);assert.equal(taskAfterRestart.dueDate,null);
+    const card=await poll(()=>evaluate(`document.querySelector('[data-task="${original.id}"]')?.closest('.task-row')?.textContent||
+      document.querySelector('[data-task="${original.id}"]')?.textContent`),'visible received task');
+    assert.match(card,new RegExp(original.title));
+  }
+  assert.deepEqual(createWorkspaceAdapters(db).acceptLegacyState(people,{scope}).slice(0,2).map(row=>row.task.number),generated.map(t=>t.number));
+
+  console.log('Original Vue workbench ↔ SQLite: auth, task creation/editor/checklist/tags/attachments, board stage, completion to report materials, stale conflict, hearing proofread/link, message conversion, template and note conversion, categories, synthetic WeChat receiver-to-UI with replay and no guessed deadlines, delete and restart persistence passed.');
 } finally {
   socket?.close();
   if(child?.pid&&child.exitCode===null&&child.signalCode===null){const exited=once(child,'exit');child.kill();const force=setTimeout(()=>child.kill('SIGKILL'),2000);try{await exited;}finally{clearTimeout(force);}}

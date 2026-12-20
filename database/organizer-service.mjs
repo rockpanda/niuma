@@ -143,7 +143,7 @@ export function createOrganizer(db,{tasks,catalog,clock=Date.now}={}) {
       // Accept only task fields; provenance and request key are server-owned.
       let draft=defaults;
       if(b.draft!==undefined){
-        const allowed=['title','notes','tags','listId','projectId','priority','dueDate','dueTime','startDate','startTime','status','milestone','steps'];
+        const allowed=['title','notes','tags','listId','projectId','priority','dueDate','dueTime','startDate','startTime','status','milestone','steps','repeat','reminders'];
         if(!b.draft||typeof b.draft!=='object'||Array.isArray(b.draft)||Object.keys(b.draft).some(k=>!allowed.includes(k)))fail(400,'任务表单无效');
         // In an explicit editor submission, an omitted list means automatic classification.
         draft={...defaults,...b.draft,listId:b.draft.listId,projectId:b.draft.projectId};

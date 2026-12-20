@@ -72,11 +72,13 @@ test('原界面套用模板、转灵感保留编辑字段和来源，旧关联�
  const template=organizer.saveTemplate({name:'原模板',steps:['原步骤'],tags:'标签',priority:'high',dueAfter:3});
  const request={id:template.id,expectedRevision:1,requestKey:'editor-id',draft:{title:'调整后的模板任务',notes:'人工补充',
   priority:'low',tags:'改标签',listId:null,projectId:null,dueDate:'2026-12-24',dueTime:'16:00',startDate:'2026-12-23',
-  startTime:'09:00',status:'doing',milestone:true,steps:[{id:'mine',title:'实际检查项',done:true}]}};
+  startTime:'09:00',status:'doing',milestone:true,repeat:'weekly',reminders:[{id:'due-alert',kind:'due',at:''}],steps:[{id:'mine',title:'实际检查项',done:true}]}};
  const task=organizer.fromOrganizer('templates',request);
  assert.equal(task.title,request.draft.title);assert.equal(task.notes,'人工补充');assert.equal(task.tags,'改标签');
  assert.deepEqual(task.steps,request.draft.steps);assert.equal(task.status,'doing');assert.equal(task.milestone,true);
  assert.equal(task.dueTime,'16:00');assert.equal(task.startDate,'2026-12-23');
+ assert.equal(task.repeat,'weekly');assert.deepEqual(task.reminders,request.draft.reminders);
+ assert.throws(()=>organizer.fromOrganizer('templates',{...request,requestKey:'invalid-reminder',draft:{...request.draft,reminders:[{id:'invalid',kind:'unknown'}]}}),/无效的任务提醒/);
  assert.equal(organizer.fromOrganizer('templates',request).number,task.number);
  assert.throws(()=>organizer.fromOrganizer('templates',{...request,requestKey:'bad',draft:{...request.draft,source:{kind:'web'}}}),/任务表单无效/);
  const updated=organizer.saveTemplate({...template,name:'新模板',expectedRevision:1});
@@ -87,7 +89,7 @@ test('原界面套用模板、转灵感保留编辑字段和来源，旧关联�
  const legacy=tasks.create({title:'历史关联'});
  db.prepare('INSERT INTO audit_logs VALUES(?,?,?,?,?,?)').run('migration:browser-extras','import','workspace','legacy-browser',0,JSON.stringify({notes:[{id:idea.id,taskId:legacy.id}]}));
  assert.equal(organizer.list().ideas[0].taskId,legacy.id);
- const conversion={id:idea.id,expectedRevision:1,requestKey:'new-idea-editor',draft:{title:'转化任务',priority:'none',notes:'人工补充',tags:'标签'}};
+ const conversion={id:idea.id,expectedRevision:1,requestKey:'new-idea-editor',draft:{title:'转化任务',priority:'none',notes:'人工补充',tags:'标签',repeat:'none',reminders:[]}};
  assert.throws(()=>organizer.fromOrganizer('ideas',conversion),/已关联任务/);
  tasks.transition(legacy.id,'delete',{expectedRevision:legacy.revision});
  assert.equal(organizer.list().ideas[0].taskId,null);
