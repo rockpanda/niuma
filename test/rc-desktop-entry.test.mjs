@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {localDesktopRelease} from '../database/desktop-local-release.mjs';
 import {startDesktopCandidate} from '../database/rc-desktop-entry.mjs';
 import {spawnSync} from 'node:child_process';
 import {mkdtempSync,rmSync,symlinkSync} from 'node:fs';
@@ -24,6 +25,10 @@ test('本地正式版的启动器实际执行隔离数据回读和正式版本�
   });
   assert.equal(run.status,0,run.stderr);
   assert.match(run.stdout,/牛马罗盘本地版自检通过/);
+});
+
+test('本地正式版保持用户指定的固定本机端口',()=>{
+  assert.equal(localDesktopRelease.port,65432);
 });
 
 test('本地版仅接受短时一次性启动凭证；测试版仍使用手输口令',async t=>{

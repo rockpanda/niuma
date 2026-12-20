@@ -1,4 +1,5 @@
 // Native candidate runtime. Never discover, read, import, or modify the stable workspace.
+import {localDesktopRelease} from './desktop-local-release.mjs';
 import {createPreviewServer} from './preview-server.mjs';
 import {openPreviewWorkspace} from './preview-mcp.mjs';
 import {migrateLegacy} from './legacy-import.mjs';
@@ -10,7 +11,7 @@ import {createInterface} from 'node:readline';
 import {randomBytes} from 'node:crypto';
 import assert from 'node:assert/strict';
 
-export async function startDesktopCandidate({workspace,key,localRelease=false,port=localRelease?64149:64146,clock}={}){
+export async function startDesktopCandidate({workspace,key,localRelease=false,port=localRelease?localDesktopRelease.port:64146,clock}={}){
   if(typeof workspace!=='string'||!isAbsolute(workspace)||typeof key!=='string'||key.length<12||key.length>256)
     throw Error('测试工作区或口令无效');
   if(!Number.isInteger(port)||port<0||port>65535||[4177,64034,64035].includes(port))throw Error('不能使用旧版工作台端口');
@@ -54,7 +55,7 @@ async function selfTest(localRelease){
       };
     }
     const html=await (await fetch(app.origin)).text();
-    assert.equal(html.match(/id="sidebar-version" title="当前版本">([^<]+)/)?.[1],localRelease?'v1.3.1':'v1.3.0-rc.6');
+    assert.equal(html.match(/id="sidebar-version" title="当前版本">([^<]+)/)?.[1],localRelease?'v'+localDesktopRelease.version:'v1.3.0-rc.6');
     assert.equal((await fetch(app.origin+'/api/workspace')).status,401);
     const request=await session(app.origin);
     assert.equal((await request('/api/workspace')).tasks.length,0);
@@ -92,5 +93,5 @@ async function main(){
 let executed=false;
 try{executed=Boolean(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1])).href);}catch{}
 if(executed){
-  main().catch(error=>{console.error(error.code==='EADDRINUSE'?'端口已被占用：'+(process.env.NIUMA_DESKTOP_LOCAL_RELEASE==='1'?64149:64146):error.message);process.exitCode=1;});
+  main().catch(error=>{console.error(error.code==='EADDRINUSE'?'端口已被占用：'+(process.env.NIUMA_DESKTOP_LOCAL_RELEASE==='1'?localDesktopRelease.port:64146):error.message);process.exitCode=1;});
 }

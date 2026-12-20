@@ -3,10 +3,10 @@
 #import <sys/stat.h>
 
 #if defined(NIUMA_LOCAL_RELEASE)
-static NSString * const Address = @"http://127.0.0.1:64149/";
+static NSString * const Address = @"http://127.0.0.1:" NIUMA_LOCAL_PORT_TEXT "/";
 static NSString * const AppLabel = @"牛马罗盘本地版";
 static NSString * const MenuLabel = @"牛马罗盘";
-static NSString * const ListenPort = @"64149";
+static NSString * const ListenPort = @NIUMA_LOCAL_PORT_TEXT;
 #else
 static NSString * const Address = @"http://127.0.0.1:64146/";
 static NSString * const AppLabel = @"牛马罗盘测试版";

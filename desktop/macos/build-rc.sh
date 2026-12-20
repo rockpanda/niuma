@@ -20,9 +20,14 @@ bundle_id="com.niuma.compass.desktop.rc"
 binary_build="1300$candidate"
 prefix="Niuma-Compass"
 guide="测试版使用说明.txt"
+local_port=""
 if [[ "${NIUMA_LOCAL_RELEASE:-0}" == "1" ]]; then
-  version="1.3.1"; baseversion="$version"; app_name="牛马罗盘本地版"; bundle_id="com.niuma.compass.desktop.local"
-  binary_build="13010"; prefix="Niuma-Compass-Local"; guide="本地版使用说明.txt"
+  local_node="$(cd "$1" && pwd)/bin/node"
+  metadata="$(cd "$project"; "$local_node" --input-type=module -e 'import {localDesktopRelease as m} from "./database/desktop-local-release.mjs"; console.log(m.version,m.build,m.port)' </dev/null)"
+  read -r version binary_build local_port <<< "$metadata"
+  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$binary_build" =~ ^[0-9]+$ && "$local_port" =~ ^[0-9]+$ && "$local_port" -le 65535 && "$local_port" -gt 0 ]] || { echo '本地版发布配置无效' >&2;exit 2; }
+  baseversion="$version"; app_name="牛马罗盘本地版"; bundle_id="com.niuma.compass.desktop.local"
+  prefix="Niuma-Compass-Local"; guide="本地版使用说明.txt"
 fi
 app="$stage/distribution/$app_name.app"
 bundle="$app/Contents"
@@ -55,7 +60,7 @@ case "${#arches[@]}:${arches[0]}" in
   *) echo '不支持的架构' >&2;exit 2;;
 esac
 flags=();for arch in "${arches[@]}"; do flags+=(-arch "$arch");done
-if [[ "${NIUMA_LOCAL_RELEASE:-0}" == "1" ]]; then flags+=(-DNIUMA_LOCAL_RELEASE=1);fi
+if [[ "${NIUMA_LOCAL_RELEASE:-0}" == "1" ]]; then flags+=(-DNIUMA_LOCAL_RELEASE=1 "-DNIUMA_LOCAL_PORT_TEXT=\"$local_port\"");fi
 install -m 644 "$1/LICENSE" "$bundle/Resources/Node-LICENSE.txt"
 install -m 644 "$desktop/Info.plist" "$bundle/Info.plist"
 plist="$bundle/Info.plist"

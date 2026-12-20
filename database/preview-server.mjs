@@ -37,6 +37,8 @@ import {getPreviewOperations} from './preview-operations.mjs';
 import {createWorkspaceAdapters} from './workspace-adapters.mjs';
 import {createPreviewHearingImport,hearingImportRoutes} from './preview-hearing-import.mjs';
 
+import {localDesktopRelease} from './desktop-local-release.mjs';
+
 const fail=(status,t)=>{throw Object.assign(Error(t),{status});};
 const sha=s=>createHash('sha256').update(s).digest();
 const same=(a,b)=>timingSafeEqual(sha(a),sha(b));
@@ -57,7 +59,7 @@ function previewAssets(frontendDirectory, workbenchDirectory, localRelease=false
     if(!lstatSync(page).isFile()) throw Error('无效的前端入口');
     const html=readFileSync(page,'utf8')
       .replace('<body>','<body data-workbench-sqlite="true" data-hearing-personal="true" data-niuma-desktop="true"'+(localRelease?' data-niuma-local-launch="true"':'')+'>')
-      .replace(/(<span class="sidebar-version" id="sidebar-version" title="当前版本">)[^<]+/,localRelease?'$1v1.3.1':'$1v1.3.0-rc.6')
+      .replace(/(<span class="sidebar-version" id="sidebar-version" title="当前版本">)[^<]+/,(_,label)=>label+(localRelease?'v'+localDesktopRelease.version:'v1.3.0-rc.6'))
       .replace('  <script defer src="app.js"></script>', '  <script defer src="workbench-sqlite.js"></script>\n  <script defer src="app.js"></script>');
     if(!html.includes('data-workbench-sqlite')||!html.includes('workbench-sqlite.js')) throw Error('缺少原界面联调入口');
     assets.set('/',{content:html,mime:'text/html'});
