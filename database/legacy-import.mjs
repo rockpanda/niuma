@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, chmodSync, readFileSync, rmSync, writeFileSync, lstatSync, openSync, closeSync, fsyncSync } from 'node:fs';
 import { join } from 'node:path';
 import { openDatabase, inTransaction } from './sqlite.mjs';
 import { importFilterRows } from './filter-service.mjs';
@@ -189,6 +189,23 @@ function makePlan(browser, server={}) {
   return {rows,blobs,watermark,result:{counts,highWater:watermark,warnings,attachmentBlobs:blobs.size}};
 }
 
+function applyPlan(db,p,browser,server){
+  db.exec('DELETE FROM idea_categories'); // replace bundled defaults with the exact imported set
+  for (const [table,list] of Object.entries(p.rows)) {
+    if(!list.length) continue;
+    const insert=db.prepare('INSERT INTO '+table+' VALUES('+list[0].map(()=>'?').join(',')+')');
+    for (const row of list) insert.run(...row);
+    req(db.prepare('SELECT count(*) AS count FROM '+table).get().count===list.length,'Count mismatch: '+table);
+  }
+  db.prepare('UPDATE task_number_sequence SET high_water=?').run(p.watermark);
+  p.result.legacyWechat=applyLegacyWechatHistory(db,{browser,server});
+  p.result.notificationPreferences=importLegacyNotificationPreferences(db,server?.wechatReminder);
+  addLegacyLayoutPreference(db,legacyLayoutPreference(browser.settings));
+  p.result.counts.audit_logs=db.prepare('SELECT COUNT(*) AS n FROM audit_logs').get().n;
+  req(!db.prepare('PRAGMA foreign_key_check').get(),'Invalid migrated foreign keys');
+  req(db.prepare('PRAGMA integrity_check').get().integrity_check==='ok','SQLite integrity verification failed');
+}
+
 export function migrateLegacy({browser,server,output}={}) {
   const p=makePlan(browser,server);
   let made=false,db;
@@ -200,22 +217,7 @@ export function migrateLegacy({browser,server,output}={}) {
     }
     db=openDatabase(output?join(output,'workspace.sqlite'):':memory:');
     if(output) chmodSync(join(output,'workspace.sqlite'),0o600);
-    inTransaction(db,()=>{
-      db.exec('DELETE FROM idea_categories'); // replace bundled defaults with the exact imported set
-      for (const [table,list] of Object.entries(p.rows)) {
-        if(!list.length) continue;
-        const insert=db.prepare('INSERT INTO '+table+' VALUES('+list[0].map(()=>'?').join(',')+')');
-        for (const row of list) insert.run(...row);
-        req(db.prepare('SELECT count(*) AS count FROM '+table).get().count===list.length,'Count mismatch: '+table);
-      }
-      db.prepare('UPDATE task_number_sequence SET high_water=?').run(p.watermark);
-      p.result.legacyWechat=applyLegacyWechatHistory(db,{browser,server});
-      p.result.notificationPreferences=importLegacyNotificationPreferences(db,server?.wechatReminder);
-      addLegacyLayoutPreference(db,legacyLayoutPreference(browser.settings));
-      p.result.counts.audit_logs=db.prepare('SELECT COUNT(*) AS n FROM audit_logs').get().n;
-      req(!db.prepare('PRAGMA foreign_key_check').get(),'Invalid migrated foreign keys');
-      req(db.prepare('PRAGMA integrity_check').get().integrity_check==='ok','SQLite integrity verification failed');
-    });
+    inTransaction(db,()=>applyPlan(db,p,browser,server));
     db.close();db=undefined;
     if (output) {
       for (const [digest,bytes] of p.blobs) {
@@ -230,6 +232,45 @@ export function migrateLegacy({browser,server,output}={}) {
   } catch (error) {
     if (db) db.close();
     if (made) rmSync(output,{recursive:true,force:true});
+    throw error;
+  }
+}
+
+const initialCategories=[['case','技术案例',1],['idea','方案灵感',1],['memo','备忘',1],['need','客户需求',1],['trend','行业观察',1]];
+const occupied=(db)=>['tasks','task_numbers','projects','lists','messages','meetings','reports','reviews','attachments',
+  'automation_jobs','ai_runs','notifications','ideas','task_templates','saved_filters','report_candidates'].some(table=>
+    db.prepare('SELECT 1 FROM '+table+' LIMIT 1').get())||
+  Boolean(db.prepare("SELECT 1 FROM audit_logs WHERE id!='migration:browser-extras' OR detail_json!='{}' LIMIT 1").get())||
+  json(db.prepare('SELECT id,name,revision FROM idea_categories ORDER BY id').all().map(r=>[r.id,r.name,r.revision]))!==json(initialCategories);
+
+export function assertEmptyLegacyImport(db){
+  if(occupied(db))throw Object.assign(Error('当前工作区已有数据，不能导入旧版备份，以免覆盖。'),{status:409});
+}
+
+export function importLegacyIntoEmptyWorkspace({db,browser,workspace}){
+  const plan=makePlan(browser);
+  const files=[];
+  try{
+    return inTransaction(db,()=>{
+      assertEmptyLegacyImport(db);
+      const dir=join(workspace,'blobs');
+      const stat=lstatSync(dir);
+      if(!stat.isDirectory()||(stat.mode&0o022)!==0||(process.getuid&&process.getuid()!==stat.uid))
+        throw Error('Unsafe attachment directory');
+      for(const [digest,bytes] of plan.blobs){
+        const target=join(dir,digest),fd=openSync(target,'wx',0o600);
+        files.push(target);
+        try{writeFileSync(fd,bytes);fsyncSync(fd);}finally{closeSync(fd);}
+        req(hash(readFileSync(target))===digest,'Attachment verification failed');
+      }
+      if(files.length){const fd=openSync(dir,'r');try{fsyncSync(fd);}finally{closeSync(fd);}}
+      // The existing bootstrap marker represents only an empty workspace.
+      db.prepare("DELETE FROM audit_logs WHERE id='migration:browser-extras' AND detail_json='{}'").run();
+      applyPlan(db,plan,browser,undefined);
+      return plan.result;
+    });
+  }catch(error){
+    for(const path of files){try{rmSync(path,{force:true});}catch{/* committed DB is never changed on failure */}}
     throw error;
   }
 }

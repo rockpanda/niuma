@@ -186,6 +186,40 @@ async function runWorkbenchSqliteMutation(path,body,message,{onSaved}={}) {
 function workbenchSqliteTaskTransition(task,action,message,options={}) {
   return runWorkbenchSqliteMutation("/api/tasks/transition",{id:task.id,expectedRevision:task.sqliteRevision,action},message,options);
 }
+async function importLegacyDesktopBackup(file) {
+  if(workbenchSqliteState.busy)return;
+  workbenchSqliteState.busy=true;
+  let backup,check;
+  try {
+    if(file.size>70*1024*1024)throw Error("备份文件超过 70 MB。当前未导入，请保留原文件。");
+    try {backup=JSON.parse(await file.text());} catch {throw Error("请选择旧版罗盘导出的有效 JSON 备份。");}
+    check=await workbenchSqliteRequest("/api/legacy-import/check",{backup});
+  }catch(error){toast(error.message);return;}
+  finally{workbenchSqliteState.busy=false;}
+  const stats=[["tasks","任务"],["projects","项目"],["lists","清单"],["reports","日报和周报"],
+    ["reviews","复盘"],["attachments","附件"],["ideas","灵感"],["task_templates","模板"]]
+    .map(([k,label])=>label+" "+Number(check.counts[k]??0)+" 条").join(" · ");
+  modal("导入旧版备份",'<p class="settings-note">'+esc(stats)+'</p>'+
+    '<p class="settings-note">仅导入到当前空工作区，不会覆盖数据。旧版、本地文件与账号授权不变。</p>'+
+    (check.warnings.includes("NUMBER_ASSIGNED")?'<p class="settings-note">备份中没有编号的任务会由新版分配编号。</p>':'')+
+    (check.warnings.includes("LEGACY_FILTERS_REQUIRE_REVIEW")?'<p class="settings-note">部分旧筛选器无法还原。</p>':'')+
+    (check.warnings.includes("UNSAFE_IDEA_URL_NOT_IMPORTED")?'<p class="settings-note">不受支持的灵感链接不会导入。</p>':'')+
+    '<div class="modal-foot"><button class="secondary" id="legacy-import-cancel">取消</button>'+
+    '<button class="primary" id="legacy-import-confirm">确认导入</button></div>');
+  $("legacy-import-cancel").onclick=()=>settings(data.settings,"backup");
+  $("legacy-import-confirm").onclick=async event=>{
+    if(workbenchSqliteState.busy)return;
+    const button=event.currentTarget;
+    button.disabled=true;workbenchSqliteState.busy=true;
+    try{
+      const result=await workbenchSqliteRequest("/api/legacy-import/apply",{backup,previewId:check.previewId});
+      if($("legacy-import-confirm")===button)dialog.close();
+      await refreshWorkbenchSqlite();
+      toast("已导入旧版备份："+Number(result.counts.tasks)+" 条任务");
+    }catch(error){toast(error.message);}
+    finally{workbenchSqliteState.busy=false;button.disabled=false;}
+  };
+}
 function isLocalDesktopLaunch() {return document.body?.dataset?.niumaLocalLaunch==="true";}
 function openWorkbenchSqliteLogin() {
   if(isLocalDesktopLaunch()){

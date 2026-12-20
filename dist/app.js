@@ -1322,6 +1322,7 @@ function manageTaskTags(back,edit="",remove=false,prefs={query:"",page:1}) {
 function settings(draft=data.settings,section="workspace") {
   const s=data.settings;
   const sqlite=typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite();
+  const localDesktop=typeof isLocalDesktopLaunch==="function"&&isLocalDesktopLaunch();
   const unavailable=(title,text)=>()=>settingsSubpage(title,'<p class="settings-note" role="status">'+esc(text)+'</p>');
   const tabs=[["workspace","工作区","panels"],["notify","消息与通知","bell"],["ai","AI 模型","spark"],["backup","数据与同步","archive"]];
   const routes={
@@ -1330,8 +1331,8 @@ function settings(draft=data.settings,section="workspace") {
     notify:[["personal-im-connections","消息接入",openImConnections],
       ["personal-wechat-reminders","提醒计划",openWechatReminders]],
     ai:[["personal-model-settings","AI 模型设置",openReportModelSettings]],
-    backup:[["local-backup","本地备份"],["open-private-sync","私有同步",sqlite?unavailable("私有同步","当前测试版未启用私有同步，不会连接旧工作区。"):openPrivateSettings],
-      ...(typeof harnessAvailable==="function"&&harnessAvailable()?[["personal-harness","高级接入",sqlite?unavailable("高级接入 · DeepSeek Harness","当前测试版未启用真实 Harness 接入，不会读取或复用旧授权。"):openHarnessSettings]]:[])]
+    backup:[["local-backup","本地备份"],["open-private-sync","私有同步",sqlite?unavailable("私有同步",localDesktop?"此版本未提供私有同步，不会连接旧工作区。":"当前测试版未启用私有同步，不会连接旧工作区。"):openPrivateSettings],
+      ...(typeof harnessAvailable==="function"&&harnessAvailable()?[["personal-harness","高级接入",sqlite?unavailable("高级接入 · DeepSeek Harness",localDesktop?"此版本未提供 DeepSeek Harness 接入，不会读取或复用旧授权。":"当前测试版未启用真实 Harness 接入，不会读取或复用旧授权。"):openHarnessSettings]]:[])]
   };
   if(!Object.hasOwn(routes,section)) section="workspace";
   const selected=Object.fromEntries(Object.entries(routes).map(([id,rows])=>[id,rows[0][0]]));
@@ -1464,6 +1465,7 @@ function settings(draft=data.settings,section="workspace") {
     setTimeout(()=>URL.revokeObjectURL(url),1000);
     toast("已导出备份");
   };
+  if(localDesktop&&$("import").lastChild?.nodeType===Node.TEXT_NODE)$("import").lastChild.textContent="导入旧版 JSON";
   $("import").onclick=()=>$("import-file").click();
 }
 function locateWorkspaceTask(id) {
@@ -1554,7 +1556,10 @@ $("import-file").onchange=async event=>{
   const file=event.currentTarget.files[0];
   event.currentTarget.value="";
   if(!file) return;
-  if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) return toast("请通过迁移工具制作独立验收副本；此处未导入任何数据");
+  if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) {
+    if(typeof isLocalDesktopLaunch==="function"&&isLocalDesktopLaunch())return importLegacyDesktopBackup(file);
+    return toast("请通过迁移工具制作独立验收副本；此处未导入任何数据");
+  }
   try {
     const next=JSON.parse(await file.text());
     if(!validBackup(next) || (advanced && !advanced.validData(next))) throw new Error("Invalid backup");

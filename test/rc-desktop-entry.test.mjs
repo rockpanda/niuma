@@ -75,3 +75,37 @@ test('本地版仅接受短时一次性启动凭证；测试版仍使用手输�
   assert.equal(legacy.status,200);
   assert.match(legacy.headers.get('set-cookie'),/^niuma_preview=/);
 });
+
+test('正式版旧备份可预览并导入，写入后拒绝覆盖且附件完整',async t=>{
+  const root=mkdtempSync(join(tmpdir(),'niuma-old-backup-local-'));
+  const workspace=join(root,'workspace');
+  const key='local-backup-test-owner';
+  let app=await startDesktopCandidate({workspace,key,port:0,localRelease:true});
+  t.after(async()=>{await app.close();rmSync(root,{recursive:true,force:true});});
+  const post=(path,body,cookie)=>fetch(app.origin+path,{method:'POST',headers:{origin:app.origin,'content-type':'application/json',...(cookie?{cookie}:{})},body:JSON.stringify(body)});
+  const signIn=async()=> (await post('/api/desktop-session',{ticket:app.issueDesktopLaunch()})).headers.get('set-cookie').split(';')[0];
+  const cookie=await signIn();
+  const backup={lists:[{id:'list1',name:'导入清单'}],tasks:[
+    {id:'task1',title:'导入对照任务',done:false,created:1,list:'list1',attachments:[{id:'a1',name:'示例.txt',type:'text/plain',size:3}]}
+  ],attachmentFiles:[{id:'a1',body:'YWJj'}],settings:{apiKey:'never-import-me'}};
+  const check='/api/legacy-import/check',apply='/api/legacy-import/apply';
+  const snapshot=async cookie=>(await (await fetch(app.origin+'/api/workspace',{headers:{cookie}})).json()).tasks;
+  assert.equal((await post(check,{backup})).status,401);
+  assert.equal((await post(check,{backup:{...backup,attachmentFiles:[]} },cookie)).status,422);
+  assert.deepEqual(await snapshot(cookie),[]);
+  const checked=await post(check,{backup},cookie);
+  assert.equal(checked.status,200);
+  const {previewId,counts}=await checked.json();
+  assert.equal(counts.tasks,1);
+  assert.equal(counts.attachments,1);
+  assert.deepEqual(await snapshot(cookie),[]);
+  const swapped=structuredClone(backup);swapped.tasks[0].title='不能对换';
+  assert.equal((await post(apply,{backup:swapped,previewId},cookie)).status,409);
+  assert.equal((await post(apply,{backup,previewId},cookie)).status,201);
+  assert.equal((await post(apply,{backup,previewId},cookie)).status,409);
+  assert.deepEqual((await snapshot(cookie)).map(r=>r.title),['导入对照任务']);
+  await app.close();app=await startDesktopCandidate({workspace,key,port:0,localRelease:true});
+  const reopened=await signIn();
+  assert.equal((await post(check,{backup},reopened)).status,409);
+  assert.equal(await (await fetch(app.origin+'/api/attachments/download?id=a1',{headers:{cookie:reopened}})).text(),'abc');
+});
