@@ -5,7 +5,6 @@
 #if defined(NIUMA_LOCAL_RELEASE)
 static NSString * const Address = @"http://127.0.0.1:" NIUMA_LOCAL_PORT_TEXT "/";
 static NSString * const AppLabel = @"牛马罗盘本地版";
-static NSString * const MenuLabel = @"牛马罗盘";
 static NSString * const ListenPort = @NIUMA_LOCAL_PORT_TEXT;
 #else
 static NSString * const Address = @"http://127.0.0.1:64146/";
@@ -33,6 +32,17 @@ static NSString *makeKey(void) {
     for(NSUInteger i=0;i<sizeof(bytes);i++)[key appendFormat:@"%02x",bytes[i]];
     return key;
 }
+
+#if defined(NIUMA_LOCAL_RELEASE)
+static NSImage *menuCompass(void) {
+    NSURL *url=[NSBundle.mainBundle URLForResource:@"MenuCompass" withExtension:@"png"];
+    NSImage *mark=url?[[NSImage alloc] initWithContentsOfURL:url]:nil;
+    if(!mark) mark=[NSImage imageWithSystemSymbolName:@"location.north.line" accessibilityDescription:@"牛马罗盘菜单"];
+    mark.size=NSMakeSize(18,18);
+    mark.template=YES;
+    return mark;
+}
+#endif
 
 @interface RCLauncher : NSObject <NSApplicationDelegate>
 @property(nonatomic,strong) NSURL *support;
@@ -64,8 +74,17 @@ static NSString *makeKey(void) {
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     NSMenu *main=[NSMenu new];NSMenuItem *item=[[NSMenuItem alloc] initWithTitle:AppLabel action:nil keyEquivalent:@""];
     item.submenu=[self actions];[main addItem:item];NSApp.mainMenu=main;
+#if defined(NIUMA_LOCAL_RELEASE)
+    self.status=[NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
+    self.status.button.image=menuCompass();
+    self.status.button.imagePosition=NSImageOnly;
+    self.status.button.toolTip=@"牛马罗盘";
+    [self.status.button setAccessibilityLabel:@"牛马罗盘菜单"];
+#else
     self.status=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
-    self.status.button.title=MenuLabel;self.status.menu=[self actions];
+    self.status.button.title=MenuLabel;
+#endif
+    self.status.menu=[self actions];
     NSURL *appSupport=[[NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask] firstObject];
     self.support=[appSupport URLByAppendingPathComponent:AppLabel isDirectory:YES];
     NSError *error;
@@ -184,6 +203,14 @@ int main(int argc,const char *argv[]){
     @autoreleasepool {
         umask(0077);
         if(argc==2&&strcmp(argv[1],"--self-test")==0){
+#if defined(NIUMA_LOCAL_RELEASE)
+            NSURL *resource=[NSBundle.mainBundle URLForResource:@"MenuCompass" withExtension:@"png"];
+            NSImage *source=resource?[[NSImage alloc] initWithContentsOfURL:resource]:nil;
+            NSImage *glyph=menuCompass();
+            if(!source||!glyph.isTemplate||glyph.size.width!=18||glyph.size.height!=18){
+                fprintf(stderr,"Missing or invalid menu bar icon\n");return 1;
+            }
+#endif
             NSTask *task=createTask(@[@"--self-test"]);NSError *error;
             if(![task launchAndReturnError:&error]){fprintf(stderr,"%s\n",error.localizedDescription.UTF8String);return 1;}
             [task waitUntilExit];return task.terminationStatus;
