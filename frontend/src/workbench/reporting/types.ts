@@ -1,5 +1,5 @@
 export interface ReportItem {
-  id: string; title: string; original: string; taskId?: string; source: string[]; tone: string
+  id: string; title: string; original: string; taskId?: string; number?:number; dueDate?:string; source: string[]; tone: string
   status: string; date?: string; dateLabel?: string; merged: ReportItem[]
 }
 export interface ReportCategory {id: string; glyph: string; title: string; count: number}
@@ -10,7 +10,7 @@ export interface ReportModel {
   kind: 'day'|'week'; day: string; start: string; end: string; min: string; isCurrent: boolean
   hearingNotice: string; updateNotice: string; writing: boolean; text: string; bodyNotice: string
   hasText: boolean; generationLabel: string; generating: boolean; canUndo: boolean; updating: boolean
-  sqlite?:boolean; bodyReadOnly?:boolean; saveStatus?:string; integrationNote?:string
+  sqlite?:boolean; bodyReadOnly?:boolean; saveStatus?:string; saveDisabled?:boolean; integrationNote?:string
   canSaveSupplement: boolean; included: number; tasks: number; done: number; excluded: number
   categories: ReportCategory[]; group: ReportGroup|null
 }

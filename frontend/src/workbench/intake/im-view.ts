@@ -1,3 +1,4 @@
+import EmptyState from "../../components/EmptyState.vue"
 import {h,defineComponent} from 'vue'
 import {button,field,glyph,heading,optionNodes} from './shared'
 
@@ -18,8 +19,7 @@ function action(a:Action,row?:Detail) {
   return button(a.label,{class:a.style||'secondary',id:a.id,'data-im-group':a.group,'data-im-task-action':a.kind,'data-im-row':a.kind?row?.id:undefined},a.icon,a.kind==='locate'&&row?.mode==='archive')
 }
 function empty(m:Empty) {
-  return h('section',{class:'im-first'},[h('span',{class:'im-empty-icon','aria-hidden':'true'},[glyph(m.icon)]),
-    h('div',{class:'im-empty-copy',role:'status'},[h('h2',m.title),m.detail?h('p',m.detail):null]),m.action?h('div',{class:'im-empty-action'},[action(m.action)]):null])
+  return h('section',{class:'im-first'},[h(EmptyState,{title:m.title,detail:m.detail}),m.action?h('div',{class:'im-empty-action'},[action(m.action)]):null])
 }
 function search(m:NonNullable<ImInboxModel['search']>) {
   return [h('form',{class:'im-search',id:'im-search-form',role:'search','aria-label':'搜索消息'},[

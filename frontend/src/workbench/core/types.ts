@@ -2,7 +2,7 @@ export type Options = [string, string][]
 export type NavButton = { id: string; label: string; glyph?: string; count?: number; color?: string; current: boolean }
 export type Badge = { icon?: string; text?: string; title?: string; chip?: boolean }
 export type TaskCard = {
-  id: string; title: string; done: boolean; closed: boolean; priority: string; color: string
+  id: string; title: string; number?: number; status?: "todo"|"doing"|"waiting"|"done"|"closed"; done: boolean; closed: boolean; priority: string; color: string
   list: string; listColor: string; tags: string[]; badges: Badge[]
   schedule: { label: string; late: boolean; times: { value: string; label: string }[] } | null
 }

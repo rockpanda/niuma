@@ -4,7 +4,7 @@ defineProps<{ title: string; detail?: string }>()
 
 <template>
   <div class="empty-state">
-    <span class="empty-mark" aria-hidden="true">○</span>
+    <span class="empty-mark" aria-hidden="true"></span>
     <strong>{{ title }}</strong>
     <p v-if="detail">{{ detail }}</p>
     <slot />

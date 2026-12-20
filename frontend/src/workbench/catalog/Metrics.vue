@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmptyState from "../../components/EmptyState.vue"
 import type { Metric,MetricDetail } from './types'
 import Glyph from './Glyph.vue'
 import TaskCard from '../core/CoreTaskCard.vue'
@@ -19,7 +20,7 @@ defineProps<{items:Metric[];detail?:MetricDetail}>()
         <button v-if="row.projectId" type="button" class="project-metric-project" :data-view="'project:'+row.projectId"><Glyph name="folder"/>{{ row.projectName }}</button>
       </li>
     </ul>
-    <p v-else class="tool-empty">{{ detail.empty }}</p>
+    <EmptyState v-else :title="detail.empty"/>
     <footer v-if="detail.pages>1" class="project-metric-pagination">
       <span id="project-metric-range" role="status" tabindex="-1">第 {{ detail.first }}–{{ detail.end }} 项，共 {{ detail.total }} 项 · 第 {{ detail.page }}/{{ detail.pages }} 页</span>
       <div><button type="button" class="secondary" :data-project-metric-page="detail.page-1" :disabled="detail.page===1"><Glyph name="left"/>上一页</button><button type="button" class="secondary" :data-project-metric-page="detail.page+1" :disabled="detail.page===detail.pages"><Glyph name="right"/>下一页</button></div>

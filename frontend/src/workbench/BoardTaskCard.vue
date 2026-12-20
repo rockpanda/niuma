@@ -8,7 +8,7 @@ defineProps<{ card: BoardCardModel; lane: BoardStage; laneLabel: string; glyph: 
   <article class="board-card board-task-card" draggable="true" :data-board-task="card.id">
     <div class="board-card-head">
       <button type="button" class="tile-open board-task-title" :data-task="card.id" :title="card.title" :aria-label="card.title">
-        <strong><span v-if="card.followUp" class="board-follow-up" aria-hidden="true">跟进</span>{{ card.shortTitle }}</strong>
+        <strong><span v-if="card.number" class="task-number">#{{ card.number }} </span><span v-if="card.followUp" class="board-follow-up" aria-hidden="true">跟进</span>{{ card.shortTitle }}</strong>
       </button>
       <span class="board-stage-pill" :data-stage-tone="lane" :title="'更改状态： ' + laneLabel">
         <select :aria-label="card.title + '的状态'" :data-task-stage="card.id" :data-control-icon="glyph" :value="lane">

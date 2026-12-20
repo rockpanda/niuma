@@ -3,6 +3,7 @@ export type BoardGlyph = 'inbox' | 'clock' | 'note' | 'checkcircle' | 'plus' | '
 
 export interface BoardCardModel {
   id: string
+  number?: number
   title: string
   shortTitle: string
   followUp: boolean

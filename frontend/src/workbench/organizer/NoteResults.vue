@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmptyState from "../../components/EmptyState.vue"
 import type { NoteResultsModel } from './types'
 defineProps<NoteResultsModel>()
 const paths={tag:'m4 3 8 0 9 9-9 9-9-9v-8zm5 5h.01',external:'M13 5h6v6m0-6-8 8m7 1v5H5V6h5',edit:'m14 6 4 4M4 20l4.7-1 11-11a2.8 2.8 0 0 0-4-4l-11 11L4 20z'}
@@ -14,5 +15,5 @@ const paths={tag:'m4 3 8 0 9 9-9 9-9-9v-8zm5 5h.01',external:'M13 5h6v6m0-6-8 8m
       <button v-else class="secondary" :data-note-task="note.id">转为任务</button>
     </div>
   </article>
-  <p v-if="!notes.length" class="empty">{{ empty }}</p>
+  <EmptyState v-if="!notes.length" :title="empty" class="workbench-empty-panel"/>
 </template>

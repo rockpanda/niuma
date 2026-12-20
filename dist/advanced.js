@@ -73,7 +73,7 @@ const addDays=(key,days)=>{
   return dateKey(d);
 };
 const stage=t=>t.done?"done":t.stage??"todo";
-const isTool=()=>Boolean(currentProject())||view==="lists"||toolsNav.some(([id])=>view===id);
+const isTool=()=>view==="operations"&&typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()||Boolean(currentProject())||view==="lists"||toolsNav.some(([id])=>view===id);
 function nextOccurrence(t,from) {
   let next=t.date;
   const advance=key=>{
@@ -550,9 +550,9 @@ function boardCardModel(t) {
   const prefix=/^【跟进引导】\s*/;
   const followUp=prefix.test(t.title);
   return {
-    id:t.id,title:t.title,shortTitle:(followUp?t.title.replace(prefix,""):t.title)||t.title,followUp,
+    id:t.id,number:t.number,title:t.title,shortTitle:(followUp?t.title.replace(prefix,""):t.title)||t.title,followUp,
     project,list:list===project?"":list,listColor:listColor(t.list),due,
-    dueLabel:due?(due===currentDay()?"今天":shortDate(due)):"",
+    dueLabel:due?(t.date?"截止 ":"开始 ")+(due===currentDay()?"今天":shortDate(due)):"",
     dueTitle:due?(t.date?"截止 ":"开始 ")+due:"",
     overdue:Boolean(due&&overdue(t))
   };
@@ -1513,11 +1513,12 @@ dialog.addEventListener?.("close",()=>{
   // A delayed close event must not unmount an editor reopened in the same turn.
   if(!dialog.open||!reportingEditorMount?.target.isConnected) unmountReportingEditor();
 });
-let mountedBoardGrid,mountedPlanningPanel;
+let mountedBoardGrid,mountedPlanningPanel,mountedOperations;
 function renderPanel() {
   endBoardDrag();
   const node=$("advanced-panel");
   unmountReportingPanel();
+  if(mountedOperations) {globalThis.NiumaBoardUI?.unmountOperations?.(mountedOperations);mountedOperations=undefined;}
   if(mountedBoardGrid) {
     mountedBoardGrid.ui.unmountBoardGrid(mountedBoardGrid.target);
     mountedBoardGrid=undefined;
@@ -1535,6 +1536,12 @@ function renderPanel() {
   node.hidden=!isTool();
   if(node.hidden) {node.innerHTML="";return false;}
   $("metrics").hidden=true;
+  if(view==="operations"&&typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) {
+    node.replaceChildren();
+    const tasks=data.tasks.filter(t=>!t.done&&!t.closedAt&&t.date).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time)).map(t=>({id:t.id,number:t.number,title:t.title,status:stage(t),date:t.date,time:t.time||"",late:t.date<today}));
+    globalThis.NiumaBoardUI?.renderOperations?.(node,{tasks,load:(kind,page)=>workbenchSqliteRequest("/api/operations?"+new URLSearchParams({kind,page:String(page)}))});
+    mountedOperations=node;return true;
+  }
   if(view==="board"&&boardList&&boardList!=="*"&&(!listFor(boardList)||listState(listFor(boardList))!=="active")) boardList="*";
   if(view==="board"&&boardProject&&boardProject!=="*"&&!projectFor(boardProject)) boardProject="*";
   if(typeof mountIntakePanel==="function"&&mountIntakePanel(view,node)) {
@@ -1641,8 +1648,8 @@ function hydrate() {
   reviewDrafts.clear();
 }
 advanced={
-  viewTitle:()=>view==="lists"?"清单管理":toolsNav.find(([id])=>id===view)?.[1],
-  viewEntry:id=>toolsNav.find(([key])=>key===id),
+  viewTitle:()=>view==="operations"?"提醒与运行":view==="lists"?"清单管理":toolsNav.find(([id])=>id===view)?.[1],
+  viewEntry:id=>id==="operations"&&typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()?["operations","提醒与运行","clock"]:toolsNav.find(([key])=>key===id),
   renderPanel,taskBadges,taskStatusFields,taskStepFields,bindTaskFields,readTaskFields,editTemplate,
   taskReminderFields:t=>planner?.reminderFields(t)??selectField("提醒","reminder",reminderOptions,t.reminder??"none"),
   boardDefaults:()=>({projectId:projectFor(boardProject)?.id??"",list:listFor(boardList)?.id??""}),
@@ -1657,7 +1664,7 @@ advanced={
   }
 };
 hydrate();
-$("reminder-open").onclick=reminderList;
+$("reminder-open").onclick=()=>typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()?navigate("operations"):reminderList();
 document.addEventListener("change",event=>{
   const node=event.target;
   if(node.id==="board-project") {setBoardFilters(node.value);renderPanel();$("board-project").focus();}

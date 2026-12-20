@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmptyState from "../../components/EmptyState.vue"
 import type { ListsModel,ListRow } from './types'
 import Heading from './Heading.vue'
 import Glyph from './Glyph.vue'
@@ -28,6 +29,6 @@ const itemTag=(row:ListRow)=>row.deleted?'div':'button'
       </component>
       <details class="list-row-actions"><summary :aria-label="'操作清单：'+row.name" title="清单操作"><Glyph name="more"/></summary><div class="list-row-menu"><button v-for="[id,label] in row.controls" :key="id" type="button" class="list-menu-action" :class="{'list-menu-destructive':id==='remove'}" :data-list-action="id" :data-list-id="row.id"><Glyph :name="id==='remove'?'trash':id"/><span>{{ label }}</span></button></div></details>
     </article>
-    <p v-if="!model.rows.length" class="empty">{{ model.activeTab==='active'?'暂无使用中的清单':'暂无已归档清单' }}</p>
+    <EmptyState v-if="!model.rows.length" :title="model.activeTab==='active'?'暂无使用中的清单':'暂无已归档清单'" class="workbench-empty-panel"/>
   </div>
 </template>

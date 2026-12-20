@@ -93,7 +93,7 @@ function sqliteReportRows(state) {
   const entry=sqliteReportEntry(state.type,state.day);
   const statuses={todo:"待处理",doing:"进行中",waiting:"等反馈",done:"已完成",closed:"已关闭"};
   const rows=(entry.materials?.items??[]).map(item=>({
-    id:item.itemKey,taskId:item.taskId,text:item.title,original:item.title,status:statuses[item.status]??"",
+    id:item.itemKey,taskId:item.taskId,number:item.number,text:item.title,original:item.title,status:statuses[item.status]??"",
     category:classifyReportLine(item.title+" "+item.notes),project:item.projectName??"",date:item.occurredOn,dateLabel:"依据日期",
     source:item.sources?.some(source=>source.kind==="hearing")?"听记任务":"任务",dueDate:item.dueDate
   }));
@@ -707,7 +707,7 @@ function renderReportWriting(review) {
 }
 const reportDateText=date=>'<time datetime="'+esc(date)+'">'+esc(date.replaceAll("-","/"))+'</time>';
 function reportItemModel(row) {
-  return {id:row.id,title:row.text.replace(/^\s*【跟进引导】\s*/,"")||row.text,original:row.text,taskId:row.taskId,
+  return {id:row.id,title:sqliteReporting()?row.text:row.text.replace(/^\s*【跟进引导】\s*/,"")||row.text,original:row.text,taskId:row.taskId,number:row.number,dueDate:row.dueDate,
     source:[row.source,row.project].filter(Boolean),tone:row.risk?"risk":({"已完成":"done","进行中":"doing","等反馈":"waiting"})[row.status]??"todo",
     status:[row.risk,row.status].filter(Boolean).join(" · "),date:row.date,dateLabel:row.dateLabel,merged:(row.merged??[]).map(reportItemModel)};
 }
@@ -729,8 +729,8 @@ function reportWorkspaceModel() {
     hearingNotice:reportHearingSyncNotice,updateNotice:weeklyUpdateNotice,writing:reportState.phase==="write",text:reportState.text,
     bodyNotice:reportBodyNoticeText(review),hasText,generating:Boolean(reportBodyJob),
     generationLabel:reportBodyJob?.id===reportBodyKey()?"正在更新…":hasText?"更新正文":"生成"+reportNames[type],
-    sqlite:Boolean(entry),bodyReadOnly:entry?!entry.loaded:false,saveStatus:entry?sqliteReportStatus(entry):"",
-    integrationNote:entry?(entry.error||"SQLite 联调：正文自动保存，素材只读；未接入 AI 生成和微信发送。"):"",
+    sqlite:Boolean(entry),bodyReadOnly:entry?!entry.loaded:false,saveStatus:entry?sqliteReportStatus(entry):"",saveDisabled:entry?entry.saving||entry.conflict||entry.text===entry.stored:false,
+    integrationNote:entry?(entry.error||"素材自动汇总；AI 生成与微信发送待正式联调。"):"",
     canUndo:reportCanUndo(),updating:weeklyUpdating,canSaveSupplement:type==="day"&&Boolean(reportState.extras.length),
     included:included.length,tasks:tasks.length,done:tasks.filter(row=>row.status==="已完成").length,excluded:omitted.length,categories,group};
 }
@@ -911,12 +911,13 @@ function checkReportAi() {
   return reportAiStatusRequest;
 }
 function refreshReportWriting(saved=true) {
-  if(view!=="reports"||reportState.phase!=="write") return;
+  if(view!=="reports"||(!sqliteReporting()&&reportState.phase!=="write")) return;
   if(sqliteReporting()) {
     const entry=sqliteReportEntry(), status=$("weekly-save-status");
     if(status) status.textContent=sqliteReportStatus(entry);
     const copy=$("copy-report");
-    if(copy) copy.hidden=!reportState.text.trim();
+    if(copy) {copy.hidden=false;copy.disabled=!reportState.text.trim();}
+    const save=$("report-save-draft");if(save)save.disabled=!entry.loaded||entry.saving||entry.conflict||entry.text===entry.stored;
     return;
   }
   const hasText=Boolean(reportState.text.trim());
@@ -1341,6 +1342,7 @@ document.addEventListener("change",event=>{
     if(entry.timer) clearTimeout(entry.timer);
     void saveSqliteReport(entry);
   }
+  if(view==="reports"&&event.target.id==="report-type"&&["day","week"].includes(event.target.value)) selectReportPeriod(event.target.value,reportState.day,"report-type");
   if(view==="reports"&&event.target.id==="report-day") selectReportPeriod(reportState.type,event.target.value,"report-day");
 });
 document.addEventListener("input",event=>{
@@ -1355,6 +1357,7 @@ document.addEventListener("click",async event=>{
   const button=event.target.closest("button");
   if(button?.id==="weekly-update") return updateReportData();
   if(view!=="reports"||!button) return;
+  if(sqliteReporting()&&button.id==="report-save-draft") {const entry=sqliteReportEntry();clearTimeout(entry.timer);return void saveSqliteReport(entry);}
   if(sqliteReporting()&&(button.dataset.reportEdit||button.dataset.reportAi||
     ["report-body-undo","report-week-generate","report-week-send","report-add","report-confirm","report-ai-connect","report-ai-recheck","report-ai-review"].includes(button.id))) return;
   if(button.dataset.reportType&&button.dataset.reportType!==reportState.type) return selectReportPeriod(button.dataset.reportType,currentDay(),button.id);

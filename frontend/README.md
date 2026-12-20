@@ -62,3 +62,7 @@ bash preview/启动预览.command --ui vue
 - 第三轮回归为 189 项；使用隔离 Mac Chrome 检查八个新入口、今日新建和收集箱联动、优先级与四象限、看板按列新建及长列展开收起、周计划定位、模板/灵感转任务，以及 390 像素下的布局。
 
 接续开发：对齐剩余历史交互，续接 AI 模型、周报自动润色、真实接入和调度配置。正式切换需完成 [数据对账](../docs/V1.3.0-MIGRATION.md) 和 [工程路线](../docs/ENGINEERING-ROADMAP.md) 中的真实通道、备份、升级和回滚验收。
+
+### 布局回归
+
+`npm run test:layout` 使用 Vue SSR 检验原界面 SQLite 报告空／非空状态、双栏结构、旧版报告控件和运行记录任务行的真实渲染；它不替代浏览器截图与交互验收。浏览器测试仍使用 `npm run test:sqlite-workbench`，需要可启动的 Chrome。

@@ -285,12 +285,13 @@ async function reopen(task: Task) {
               <article v-for="task in group.tasks.slice(0,limits[group.key]??pageSize)" :key="task.id" class="legacy-task-row" :data-task-number="task.number" :class="{ 'legacy-task-done':task.status==='done' }">
                 <button type="button" class="legacy-task-complete" :data-priority="task.priority" :aria-label="task.status==='done'?'重新打开任务':task.status==='closed'?'重新打开已关闭任务':'完成任务'" :disabled="store.editing || store.busy" @click="isOpen(task)?edit('complete',task):reopen(task)"><span>{{ task.status==='done'?'✓':task.status==='closed'?'−':'' }}</span></button>
                 <div class="legacy-task-main">
-                  <button class="legacy-task-open" type="button" :disabled="store.editing || store.busy" @click="edit('edit',task)"><strong>#{{ task.number }} {{ task.title }}</strong>
+                  <button class="legacy-task-open" type="button" :disabled="store.editing || store.busy" @click="edit('edit',task)"><span class="task-title"><span class="task-number">#{{ task.number }}</span><strong>{{ task.title }}</strong></span>
                     <span class="legacy-task-meta">
+                      <StatusBadge :status="task.status" />
                       <span>{{ lookup('lists',task.listId) || (task.listId?'已归档清单':'收集箱') }}</span>
                       <span v-if="task.projectId">{{ lookup('projects',task.projectId) || '已归档项目' }}</span>
                       <span v-if="task.dueDate || task.startDate" class="legacy-task-date" :class="{ late:overdue(task) }">{{ taskSchedule(task) }}</span>
-                      <StatusBadge v-if="['doing','waiting','closed'].includes(task.status)" :status="task.status" />
+
                     </span>
                   </button>
                   <TaskChecklist :task="task" :disabled="store.editing || store.busy" @toggle="(id,done)=>setStep(task,id,done)" />
@@ -342,7 +343,7 @@ async function reopen(task: Task) {
 .legacy-task-complete{width:26px;height:32px;padding:0;margin:10px 0 0 6px;display:grid;place-items:center;border:0;background:none}.legacy-task-complete span{width:16px;height:16px;line-height:15px;border:1px solid #777386;border-radius:4px;font-size:12px;color:#cbbfff}.legacy-task-complete[data-priority=high] span{border-color:#f48da3}.legacy-task-complete[data-priority=medium] span{border-color:#efbd80}.legacy-task-complete[data-priority=low] span{border-color:#9db2ff}
 .legacy-task-main{min-width:0;padding-bottom:5px}.legacy-task-main :deep(.checklist){font-size:11px;margin-top:0;padding-bottom:3px}
 .legacy-task-open{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0;padding:7px 8px 2px 0;font-size:13px;text-align:left;width:100%;background:none;border:0;color:inherit;overflow-wrap:anywhere}.legacy-task-done .legacy-task-open strong{color:var(--muted,#9b99ad);text-decoration:line-through}
-.legacy-task-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;color:var(--muted,#9b99ad);font-size:11px}.legacy-task-date{background:#2b253a;color:#e3d6fa;border-radius:5px;padding:1px 6px}.legacy-task-date.late{color:#ffc0cb;background:#49303c}
+.legacy-task-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;color:var(--muted,#9b99ad);font-size:11px}.legacy-task-date{color:var(--muted);padding:1px 0;font-variant-numeric:tabular-nums}.legacy-task-date.late{color:#ffc0cb;background:#49303c}
 .legacy-task-more{padding:7px 7px 0 0}.legacy-task-more summary{list-style:none;cursor:pointer;padding:3px 5px;font-size:16px}.legacy-task-more div{display:flex;flex-wrap:wrap;gap:4px}.legacy-task-more :deep(button){min-height:26px;font-size:11px;padding:3px 6px}
 .legacy-show-more{margin-top:5px}
 @media(max-width:640px){.legacy-task-metrics{gap:5px;margin:9px 0 17px}.legacy-task-metric{padding:6px;gap:4px}.legacy-metric-icon{width:24px;height:27px}.legacy-task-metric strong{font-size:16px}.legacy-task-metric small{font-size:10px}.legacy-task-more[open]{grid-column:2/4;padding-bottom:6px}}

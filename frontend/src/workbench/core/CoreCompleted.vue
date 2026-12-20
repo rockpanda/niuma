@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmptyState from "../../components/EmptyState.vue"
 import Icon from './CoreIcon.vue'
 import type { CompletedModel } from './types'
 defineProps<{ result: CompletedModel }>()
@@ -31,7 +32,7 @@ defineProps<{ result: CompletedModel }>()
           <span class="completed-task-icon"><Icon name="check" /></span><span class="completed-task-content"><strong>{{ row.title }}</strong><small>{{ row.context }}</small></span><span class="completed-task-chevron"><Icon name="right" /></span>
         </button></li></ul>
       </section>
-      <p v-if="!result.days.length" class="completed-empty">这个时间范围内还没有已完成的任务。</p>
+      <EmptyState v-if="!result.days.length" title="这个时间范围内还没有已完成的任务"/>
       <footer v-if="result.pages > 1" class="completed-pagination">
         <button id="completed-prev" class="secondary" type="button" :data-completed-page="result.page - 1" :disabled="result.page === 1"><Icon name="left" />上一页</button>
         <span id="completed-page-label" tabindex="-1" aria-live="polite">第 {{ result.page }} / {{ result.pages }} 页</span>

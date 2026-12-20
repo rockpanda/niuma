@@ -397,6 +397,10 @@ function renderNav() {
     if(viewChanged) keepCurrentNavInView(scrollArea);
   }
   lastNavView=view;
+  if($("sidebar-operations")) {
+    const enabled=typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite(),button=$("sidebar-operations");
+    button.hidden=!enabled;if(view==="operations")button.setAttribute("aria-current","page");else button.removeAttribute?.("aria-current");
+  }
   $("profile-name").textContent=data.settings.name;
   $("avatar").textContent=data.settings.name===defaults.name?"工":[...data.settings.name][0];
   $("crumb-current").textContent=currentTitle();
@@ -495,7 +499,7 @@ function workbenchTaskCard(t) {
   if(advanced) {
     if(t.repeat&&t.repeat!=="none") badges.push({icon:"repeat",title:repeatOptions[t.repeat],chip:true});
     if(!t.closedAt&&(planner?.hasReminders(t)??(t.reminder&&t.reminder!=="none"))) badges.push({icon:"bell",title:"任务或子任务提醒",chip:true});
-    if(!t.closedAt&&!t.done&&stage(t)!=="todo") badges.push({text:stages[stage(t)]});
+
     if(steps.length) badges.push({title:"子任务",text:steps.filter(step=>step.done).length+"/"+steps.length});
     if(planner&&t.attachments?.length) badges.push({text:"附件 "+t.attachments.length});
   }
@@ -511,7 +515,7 @@ function workbenchTaskCard(t) {
   const schedule=end?{label:range?"日程":t.date?"截止":"开始",late:!t.done&&t.date<today,
     times:range?[timeRecord(t.startDate,t.startTime,at(t.startDate,t.startTime)),timeRecord(t.date,t.time,t.startDate===t.date?t.time:at(t.date,t.time))]
       :[timeRecord(end,hour,at(end,hour))]}:null;
-  return {id:t.id,title:t.title,done:Boolean(t.done),closed:Boolean(t.closedAt),priority,color,list:listName(t.list),
+  return {id:t.id,title:t.title,number:t.number,status:t.closedAt?"closed":t.done?"done":(["doing","waiting"].includes(t.stage)?t.stage:"todo"),done:Boolean(t.done),closed:Boolean(t.closedAt),priority,color,list:listName(t.list),
     listColor:listColor(t.list),tags:t.tags.split(/[，,]/).map(s=>s.trim()).filter(Boolean),badges,schedule};
 }
 function taskHtml(t) {

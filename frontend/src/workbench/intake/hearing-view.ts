@@ -1,3 +1,4 @@
+import EmptyState from "../../components/EmptyState.vue"
 import {h, defineComponent, type VNodeChild} from 'vue'
 import {button,field,glyph,heading,optionNodes} from './shared'
 
@@ -57,7 +58,7 @@ function hearingDetail(m:NonNullable<HearingModel['detail']>) {
       h('span',{class:'hearing-task-status','data-tone':t.tone},t.status),h('div',{class:'hearing-task-label'},[h('strong',t.title),t.meta?h('small',t.meta):null]),
       t.local?button('查看任务',{class:'hearing-task-action','data-hearing-task':t.local,title:'查看任务'},'right',true):
         t.create?button(t.create,{class:'hearing-task-action','data-hearing-create':t.id},'plus',true):null]))):
-      h('p',{class:'tool-empty'},'暂无会议待办')])
+      h(EmptyState,{title:'暂无关联任务'})])
   const assistant=h('section',{class:'hearing-assistant','aria-labelledby':'hearing-assistant-title'},[
     h('div',{class:'hearing-assistant-head'},[h('h3',{id:'hearing-assistant-title'},'提炼与问询'),button('收起结果',{class:'hearing-dismiss',id:'hearing-dismiss',hidden:!m.answer,'aria-controls':'hearing-answer'})]),
     h('div',{class:'hearing-assistant-shortcuts'},m.presets.map(p=>button(p.label,{'data-hearing-assist':p.mode,'data-question':p.question||undefined,'aria-pressed':String(p.active),'aria-controls':'hearing-answer'}))),

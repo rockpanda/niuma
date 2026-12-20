@@ -159,8 +159,10 @@ async function connect(){if(await store.login(key.value))key.value=''}
       </nav>
       <div class="classic-side-foot">
         <RouterLink class="classic-profile" :to="{name:'settings'}" aria-label="个人设置">
-          <span class="classic-avatar">{{ preferences.settings.workspaceName==='我的工作空间'?'工':Array.from(preferences.settings.workspaceName)[0] }}</span><span><strong>{{ preferences.settings.workspaceName }}</strong><small>个人设置 <span class="classic-version" :title="connected?'实时同步':store.online?'轮询同步':'连接中断'">v1.3.0</span></small></span><WorkspaceIcon name="settings"/>
+          <span class="classic-avatar">{{ preferences.settings.workspaceName==='我的工作空间'?'工':Array.from(preferences.settings.workspaceName)[0] }}</span><span><strong>{{ preferences.settings.workspaceName }}</strong><small>个人设置</small></span><WorkspaceIcon name="settings"/>
         </RouterLink>
+        <RouterLink class="classic-nav-link operations-link" :to="{name:'operations'}" :aria-current="navId==='operations'?'page':undefined"><WorkspaceIcon name="bell"/><span>提醒与运行</span></RouterLink>
+        <div class="classic-connection" role="status"><span class="connection-dot" :class="{offline:!store.online&&!connected}"/><span>{{ connected ? '实时同步' : store.online ? '轮询同步' : '连接中断' }}</span><span class="version-label">v1.3.0</span></div>
       </div>
     </aside>
     <main class="classic-main">

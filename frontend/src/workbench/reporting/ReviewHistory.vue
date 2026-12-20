@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import EmptyState from "../../components/EmptyState.vue"
 import type { ReviewHistoryModel } from './types'
 defineProps<{model:ReviewHistoryModel}>()
 </script>
 <template>
-  <p v-if="!model.rows.length" class="tool-empty">暂无符合条件的复盘。</p>
+  <EmptyState v-if="!model.rows.length" title="暂无符合条件的复盘"/>
   <details v-for="record in model.rows" :key="record.id" class="review-history-row">
     <summary v-if="model.projectId"><span class="review-record-heading"><time :datetime="record.day">{{ record.day }}</time><small v-if="record.preview" class="review-record-preview">{{ record.preview }}</small></span></summary>
     <summary v-else>

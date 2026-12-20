@@ -22,7 +22,7 @@ defineProps<{ version: string }>()
         <span id="avatar" class="avatar">工</span>
         <span class="profile-text"><strong id="profile-name">我的工作空间</strong><span class="profile-meta"><small>个人设置</small><span class="sidebar-version" id="sidebar-version" title="当前版本">{{ version }}</span></span></span>
         <span data-icon="settings" class="settings-icon"></span>
-      </button></div>
+      </button><button id="sidebar-operations" class="nav-btn" data-view="operations" hidden><span data-icon="clock"></span><span class="nav-title">提醒与运行</span></button><div id="sidebar-connection" class="workbench-connection" hidden role="status"><span class="connection-dot"></span><span id="sidebar-connection-text">正在连接</span></div></div>
     </aside>
     <main class="main">
       <header class="topbar"><div class="crumb">

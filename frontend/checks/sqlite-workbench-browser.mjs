@@ -95,6 +95,13 @@ try {
   await signIn();
   assert.equal(await evaluate("document.body.dataset.vueWorkbench"),'true');
   assert.equal(await evaluate("data.tasks[0].id"),created.id);
+  await evaluate("document.querySelector('#sidebar-operations').click()");
+  await poll(()=>evaluate("document.querySelector('.operations-workspace')?.innerText.includes('暂无通知回执')"),'operations navigation and receipts');
+  await evaluate("Array.from(document.querySelectorAll('.operations-workspace button')).find(b=>b.textContent==='自动化作业').click()");
+  await poll(()=>evaluate("document.querySelector('.operations-workspace')?.innerText.includes('暂无自动化作业')"),'operations jobs');
+  assert.equal(await evaluate("document.querySelector('#sidebar-connection-text').innerText"),'本机已连接');
+  await evaluate("navigate('all')");
+  assert.ok(await evaluate(`document.querySelector('[data-task="${created.id}"] .task-number')?.textContent.includes('#${created.number}')`));
   await evaluate("document.querySelector('#quick-title').value='联调新增任务';document.querySelector('#quick').requestSubmit()");
   const task=await poll(()=>evaluate("data.tasks.find(t=>t.title==='联调新增任务')"),'quick create');
   assert.equal(createTaskService(db).get(task.id).number,task.number);

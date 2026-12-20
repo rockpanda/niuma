@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmptyState from "../../components/EmptyState.vue"
 import type { ProjectsModel } from './types'
 import Heading from './Heading.vue'
 import Metrics from './Metrics.vue'
@@ -16,7 +17,7 @@ defineProps<{model:ProjectsModel}>()
       <ProgressBar :model="item.progress"/>
       <div class="project-card-meta"><span :class="{'workspace-late':item.late}">逾期 {{ item.late }} 项</span><span v-if="item.nextDate">下个节点 <time :datetime="item.nextDate">{{ item.nextLabel }}</time></span></div>
     </button>
-    <p v-if="!model.items.length" class="empty">{{ model.hasProjects?'当前状态暂无项目':'暂无项目，创建后可将任务分配到项目中。' }}</p>
+    <EmptyState v-if="!model.items.length" :title="model.hasProjects?'当前状态暂无项目':'暂无项目'" :detail="model.hasProjects?undefined:'创建项目后可将任务分配到项目中。'" class="workbench-empty-panel"/>
   </div>
   <button v-if="model.unassigned" class="secondary workspace-unassigned" data-open-board="">查看 {{ model.unassigned }} 项未分配项目的任务</button>
 </template>

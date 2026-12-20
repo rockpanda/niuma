@@ -86,6 +86,17 @@ function applyWorkbenchSqlite(snapshot) {
     for(const task of data.tasks) workspaceTaskNumbers.set(task.id,task.number);
   }
 }
+function setWorkbenchConnection(state) {
+  const host=globalThis.document?.getElementById?.("sidebar-connection"),label=globalThis.document?.getElementById?.("sidebar-connection-text");if(!host||!label)return;
+  host.hidden=false;host.dataset.state=state;const version=document.getElementById("sidebar-version");if(version&&version.parentElement!==host)host.append(version);label.textContent=state==="connected"?"本机已连接":state==="connecting"?"正在连接":"连接中断";
+}
+let workbenchConnectionStream;
+function observeWorkbenchConnection() {
+  if(workbenchConnectionStream||typeof EventSource==="undefined")return;
+  const stream=new EventSource("/api/events");workbenchConnectionStream=stream;
+  stream.addEventListener("ready",()=>setWorkbenchConnection("connected"));
+  stream.onerror=()=>setWorkbenchConnection("offline");
+}
 async function refreshWorkbenchSqlite() {
   if(!isWorkbenchSqlite()) return false;
   if(workbenchSqliteState.request) {
@@ -99,11 +110,14 @@ async function refreshWorkbenchSqlite() {
     const first=!workbenchSqliteState.authenticated;
     applyWorkbenchSqlite(snapshot);
     workbenchSqliteState.authenticated=true;
+    setWorkbenchConnection("connected");observeWorkbenchConnection();
     render();
     if(first&&view==="reports"&&typeof openReportWorkspace==="function") openReportWorkspace();
     return true;
   } catch(error) {
+    setWorkbenchConnection("offline");
     if(error.status===401) {
+      workbenchConnectionStream?.close();workbenchConnectionStream=undefined;
       workbenchSqliteState.authenticated=false;
       if(!dialog.open||!$("workbench-sqlite-unlock")) openWorkbenchSqliteLogin();
     }
@@ -175,6 +189,7 @@ function openWorkbenchSqliteLogin() {
 }
 document.addEventListener("DOMContentLoaded",()=>{
   if(!isWorkbenchSqlite()) return;
+  setWorkbenchConnection("connecting");
   void refreshWorkbenchSqlite().then(ok=>{if(!ok&&!$("workbench-sqlite-unlock"))openWorkbenchSqliteLogin();});
   globalThis.addEventListener("focus",()=>{
     if(!dialog.open&&!workbenchSqliteState.busy&&workbenchSqliteState.authenticated) void refreshWorkbenchSqlite();

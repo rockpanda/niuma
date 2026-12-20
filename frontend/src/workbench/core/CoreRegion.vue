@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import Icon from './CoreIcon.vue'
+import EmptyState from '../../components/EmptyState.vue'
 import TaskCard from './CoreTaskCard.vue'
 import Completed from './CoreCompleted.vue'
 import type { CoreModel } from './types'
@@ -35,7 +36,7 @@ defineProps<{ model: CoreModel }>()
         </div>
       </template></div>
     </section>
-    <p v-if="!model.groups.length" class="empty">{{ model.empty }}</p>
+    <EmptyState v-if="!model.groups.length" :title="model.empty" class="workbench-empty-panel"/>
   </template>
   <Completed v-else-if="model.kind === 'completed'" :result="model.result" />
   <template v-else-if="model.kind === 'calendar'">

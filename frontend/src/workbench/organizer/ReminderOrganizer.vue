@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmptyState from "../../components/EmptyState.vue"
 import type { RemindersModel } from './types'
 defineProps<RemindersModel>()
 </script>
@@ -12,5 +13,5 @@ defineProps<RemindersModel>()
     </div>
     <button v-else-if="row.readAttribute==='reminder'" class="secondary" :data-read-reminder="row.id">标为已读</button>
   </div>
-  <p v-if="!rows.length" class="empty">{{ empty }}</p>
+  <EmptyState v-if="!rows.length" :title="empty"/>
 </template>
