@@ -11,13 +11,14 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
-import {openDatabase} from './sqlite.mjs';
+import {openDatabase,inTransaction} from './sqlite.mjs';
 import {createReportCandidateWorker} from './report-candidate-worker.mjs';
 import {createHearingSummaryService} from './hearing-summary-service.mjs';
 import {createIntakeAutomation} from './intake-automation.mjs';
 import {createFixtureReportPolisher,createFixtureReportRouter,createFixtureImAssistant,createFixtureProjectAssistant,createFixtureHearingAssistant} from './report-model-fixture.mjs';
 import {createReportDeliveryScheduler} from './report-delivery-scheduler.mjs';
 import {createReportCandidateScheduler} from './report-candidate-scheduler.mjs';
+import {createReportDeliverySettings} from './report-delivery-settings.mjs';
 import {createNotificationSettings} from './notification-settings.mjs';
 import {createNotificationScheduler} from './notification-scheduler.mjs';
 import {createTaskReminderService} from './task-reminder-service.mjs';
@@ -97,10 +98,11 @@ async function readAttachment(req) {
   return Buffer.concat(chunks,size);
 }
 
-export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,workbenchDirectory,workspaceDirectory,hearingImportToken,hearingFixture=false,notificationSimulation=false,reportFixturePolish,imFixture=false,imFixtureAssist,projectFixtureAssist,hearingFixtureAssist}={}) {
+export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,workbenchDirectory,workspaceDirectory,hearingImportToken,hearingFixture=false,notificationSimulation=false,reportFixturePolish,reportDeliverySettings,reportDeliverySimulation=false,imFixture=false,imFixtureAssist,projectFixtureAssist,hearingFixtureAssist}={}) {
   if(typeof key!=='string'||key.length<12||key.length>256) throw Error('请设置 12–256 字符的 NIUMA_PREVIEW_KEY');
   if(frontendDirectory&&workbenchDirectory) throw Error('前端模式不能叠加');
   if(reportFixturePolish!==undefined&&(!workbenchDirectory||!notificationSimulation||typeof reportFixturePolish!=='function')) throw Error('模型联调仅允许在原界面模拟工作区使用');
+  if(reportDeliverySimulation&&(!notificationSimulation||!reportFixturePolish||!workbenchDirectory))throw Error('报告送达仅允许在明确启用模型的合成工作区运行');
   if([projectFixtureAssist,hearingFixtureAssist].some(assist=>assist!==undefined&&(!workbenchDirectory||!notificationSimulation||typeof assist!=='function')))throw Error('模型联调仅允许在合成工作区使用');
   if((imFixture||imFixtureAssist!==undefined)&&(!workbenchDirectory||!notificationSimulation||!imFixture))throw Error('消息接收模拟仅允许在合成工作区使用');
   if(hearingFixture&&(!workbenchDirectory||hearingImportToken===undefined)||workbenchDirectory&&!hearingFixture&&hearingImportToken!==undefined) throw Error('原界面听记测试需要显式启用并设置独立凭据');
@@ -118,7 +120,8 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
   const board=createBoardService(db,{tasks,catalog,clock});
   const attachmentService=workbenchDirectory&&workspaceDirectory?createAttachmentService(db,{tasks,workspaceDirectory,clock}):null;
   const notificationSettings=workbenchDirectory?createNotificationSettings(db,{clock}):null;
-  const reportCandidates=workbenchDirectory&&notificationSimulation?createReportCandidateWorker(db,{clock,polish:reportFixturePolish}):null;
+  const reportSettings=workbenchDirectory?(reportDeliverySettings??createReportDeliverySettings(db,{clock,templates:reportFixturePolish?.templates})):null;
+  const reportCandidates=workbenchDirectory&&notificationSimulation?createReportCandidateWorker(db,{clock,polish:reportFixturePolish,templateFor:reportSettings.templateFor}):null;
   let activeUploads=0;
   const withAttachments=(body,session,writeTask,existingId)=>{
     if(!Object.hasOwn(body,'attachments'))return writeTask();
@@ -178,8 +181,14 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
       }
       if(pathname==='/api/settings/notifications'&&notificationSettings) {
         if(searchParams.size)fail(400,'通知设置不接受查询参数');
-        const settings=req.method==='GET'?notificationSettings.read():notificationSettings.save(await readBody(req,2048));
-        return send(200,{settings,mode:notificationSimulation?'simulation':'off'});
+        if(req.method==='POST'){
+          const {reports,...settings}=await readBody(req,64000);
+          inTransaction(db,()=>{
+            notificationSettings.save(settings);
+            if(reports!==undefined)reportSettings.save(reports);
+          });
+        }
+        return send(200,{settings:notificationSettings.read(),reports:reportSettings.read(),reportDeliveryMode:reportDeliverySimulation?'simulation':'off',mode:notificationSimulation?'simulation':'off'});
       }
       if(pathname==='/api/reports/candidate'&&reportCandidates) {
         if(req.method==='GET')return send(200,reportCandidates.inspect({kind:searchParams.get('kind'),day:searchParams.get('day')??undefined}));
@@ -385,18 +394,19 @@ function cli() {
       adapters.acceptDraft({kind:'weixin',scope:'demo',id:'demo-message',body:'请跟进测试环境的迁移排期。'});
       adapters.acceptDraft({kind:'dingtalk',scope:'demo',id:'demo-message-2',body:'整理测试方案',draft:{title:'整理测试方案',projectId:project.id,dueDate:date}});
     }
-    const server=createPreviewServer({db,key,frontendDirectory,workbenchDirectory,workspaceDirectory:path,notificationSimulation:simulation,reportFixturePolish,imFixture,imFixtureAssist,projectFixtureAssist,hearingFixtureAssist,hearingFixture,hearingImportToken});
+    const reportSettings=createReportDeliverySettings(db,{templates:reportFixturePolish?.templates,initial:reportDelivery?{weekly:true,daily:dailyDelivery}:{}});
+    const server=createPreviewServer({db,key,frontendDirectory,workbenchDirectory,workspaceDirectory:path,notificationSimulation:simulation,reportFixturePolish,reportDeliverySettings:reportSettings,reportDeliverySimulation:reportDelivery,imFixture,imFixtureAssist,projectFixtureAssist,hearingFixtureAssist,hearingFixture,hearingImportToken});
     server.once('close',clean);
     server.once('error',error=>{clean();console.error(error.code==='EADDRINUSE'?'预览端口已占用':'预览服务无法启动');process.exitCode=1;});
     const send=async ({id})=>({outcome:'sent',receipt:'sim-'+id});
     const binding={channel:'simulation',ref:'demo-only'};
     const readSettings=createNotificationSettings(db).schedulerPolicy;
     const scheduler=simulation?createNotificationScheduler(db,{binding,
-      readPolicy:()=>{const policy=readSettings();return {...policy,...(dailyDelivery?{dailyBriefTime:null}:{})};},send}):null;
-    const worker=simulation?createReportCandidateWorker(db,{polish:reportFixturePolish}):null;
-    const candidateScheduler=simulation?createReportCandidateScheduler({worker,dailyTime:dailyDelivery?null:'22:00',weeklyTime:reportDelivery?null:'22:00'}):null;
+      readPolicy:()=>{const policy=readSettings();return {...policy,...(reportDelivery&&reportSettings.read().daily?{dailyBriefTime:null}:{})};},send}):null;
+    const worker=simulation?createReportCandidateWorker(db,{polish:reportFixturePolish,templateFor:reportSettings.templateFor}):null;
+    const candidateScheduler=simulation?createReportCandidateScheduler({worker,readPolicy:()=>{const p=reportSettings.read();return {dailyTime:reportDelivery&&p.daily?null:'22:00',weeklyTime:reportDelivery&&p.weekly?null:'22:00'};}}):null;
     const deliveryScheduler=reportDelivery?createReportDeliveryScheduler(db,{worker,binding,send,
-      readPolicy:()=>{const {enabled,enabledSince}=readSettings();return {enabled,enabledSince,weeklyTime:'22:00',dailyTime:dailyDelivery?'22:00':null};}}):null;
+      readPolicy:()=>{const {enabled,enabledSince}=readSettings();return {enabled,enabledSince,...reportSettings.schedulerPolicy()};}}):null;
     const tick=()=>{
       if(scheduler&&!activeTick)activeTick=Promise.allSettled([scheduler.tick(),candidateScheduler.tick(),...(deliveryScheduler?[deliveryScheduler.tick()]:[Promise.resolve()]),server.tickIntakeAutomation()])
         .then(results=>{
@@ -414,7 +424,7 @@ function cli() {
     server.listen(port,'127.0.0.1',()=>{
       console.log('牛马罗盘 v1.3.0 隔离预览：http://127.0.0.1:'+port);
       if(generated)console.log('临时预览口令：'+key);
-      if(scheduler){console.log('后台通知和候选稿模拟已启用（不访问任何外部渠道）');if(reportDelivery)console.log('报告送达模拟已启用，周日 22:00'+(dailyDelivery?'；每日 22:00':'')+'（北京时间）');tick();timer=setInterval(tick,5000);}
+      if(scheduler){console.log('后台通知和候选稿模拟已启用（不访问任何外部渠道）');if(reportDelivery)console.log('报告送达模拟已启用，按已保存的北京时间计划运行');tick();timer=setInterval(tick,5000);}
       if(values.open&&workbenchDirectory&&process.platform==='darwin') {
         const browser=spawn('/usr/bin/open',['http://127.0.0.1:'+port+'/'],{stdio:'ignore'});
         browser.on('error',()=>{});

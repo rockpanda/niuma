@@ -8,6 +8,7 @@ import {fileURLToPath} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';
 import {openDatabase,applyMigrations,migrations} from '../database/sqlite.mjs';
 import {createPreviewServer} from '../database/preview-server.mjs';
+import {reportDeliveryDefaults} from '../database/report-delivery-settings.mjs';
 import {createNotificationSettings,notificationDefaults} from '../database/notification-settings.mjs';
 import {openPreviewWorkspace} from '../database/preview-mcp.mjs';
 import {snapshotPreviewWorkspace,restorePreviewWorkspace,verifyPreviewRecovery} from '../database/preview-recovery.mjs';
@@ -25,7 +26,7 @@ test('原工作台通过授权 HTTP 持久化通知配置，拒绝无效填值�
   const post=(body,origin=base)=>fetch(url,{method:'POST',headers:{cookie,origin,'content-type':'application/json'},body:JSON.stringify(body)});
   const get=async()=>await (await fetch(url,{headers:{cookie}})).json();
   const first=await get();
-  assert.deepEqual(first,{mode:'off',settings:{...notificationDefaults,revision:0}});
+  assert.deepEqual(first,{mode:'off',reportDeliveryMode:'off',reports:{...reportDeliveryDefaults,revision:0},settings:{...notificationDefaults,revision:0}});
   const patch={...notificationDefaults,clock:'21:45',first:18,second:3,expectedRevision:0};
   assert.equal((await post(patch,'https://example.invalid')).status,403);
   assert.equal((await post({...patch,clock:'24:00'})).status,400);
@@ -37,6 +38,14 @@ test('原工作台通过授权 HTTP 持久化通知配置，拒绝无效填值�
   const next=await get();
   assert.equal(next.mode,'off');assert.equal(next.settings.revision,1);assert.equal(next.settings.clock,'21:45');
   assert.equal(next.settings.first,18);assert.equal(next.settings.second,3);
+  const reports={...reportDeliveryDefaults,weekly:true,weeklyClock:'22:30',expectedRevision:0};
+  assert.equal((await post({...patch,expectedRevision:1,clock:'19:45',reports:{...reports,weeklyDay:9}})).status,400);
+  assert.equal((await get()).settings.clock,'21:45'); // atomic rollback
+  assert.equal((await post({...patch,expectedRevision:1,clock:'19:45',reports})).status,200);
+  const saved=await get();assert.equal(saved.reports.weeklyClock,'22:30');assert.equal(saved.reports.revision,1);
+  assert.equal(saved.settings.revision,2);
+  assert.equal((await post({...patch,expectedRevision:2,clock:'18:00',reports})).status,409);
+  assert.equal((await get()).settings.clock,'19:45');
   for(const table of ['automation_jobs','notifications']) {
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM '+table).get().count,0);
   }
@@ -60,7 +69,7 @@ test('旧 Schema 004 快照保持可读，升级不会启用通道，设置随�
   }finally{db.close();}
   assert.deepEqual(verifyPreviewRecovery(previous),prior);
   const manifest=await snapshotPreviewWorkspace(source,saved);
-  assert.equal(manifest.schemaVersion,7);assert.equal(manifest.counts.notification_settings,1);
+  assert.equal(manifest.schemaVersion,8);assert.equal(manifest.counts.notification_settings,1);
   await restorePreviewWorkspace(saved,restored);
   const copy=openPreviewWorkspace(restored);
   try{assert.deepEqual(createNotificationSettings(copy).read(),{...notificationDefaults,enabled:false,clock:'21:56',revision:1});}finally{copy.close();}

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import {spawn,execFileSync} from 'node:child_process';
+import {spawn,execFileSync,spawnSync} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdtemp,mkdir,readFile,rm,access} from 'node:fs/promises';
+import {mkdtemp,mkdir,readFile,rm,access,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -15,6 +15,7 @@ import {createJobService} from '../../database/job-service.mjs';
 
 const root=await mkdtemp(join(tmpdir(),'niuma-rollback-rehearsal-'));
 const repo=fileURLToPath(new URL('../../',import.meta.url));
+const apiOnly=process.argv.includes('--api-only');
 const fallback='615ba3a0df8085e460882663b81225a7c7cd707c', legacy='1.2.3';
 const key='synthetic-rollback-key-only-for-test';
 const isolated={PATH:process.env.PATH||'/usr/bin:/bin',HOME:root,TMPDIR:root};
@@ -26,7 +27,7 @@ const backup={lists:[],tasks:[
   {id:'old-close',title:'待关闭合成任务',done:false,created:Date.now()},
   {id:'old-delete',title:'待删除合成任务',done:false,created:Date.now()}
 ],attachmentFiles:[{id:'old-file',body:'aGVsbG8='}]};
-const paths=Object.fromEntries(['workspace','baseline','latest','restored','afterBoot','fallbackApp','legacyApp','legacyData'].map(name=>[name,join(root,name)]));
+const paths=Object.fromEntries(['workspace','baseline','latest','restored','afterBoot','fallbackApp','legacyApp','legacyData','oldWorkspace','oldSnapshot','oldRestored'].map(name=>[name,join(root,name)]));
 
 async function archived(ref,directory){
   await mkdir(directory);
@@ -121,7 +122,18 @@ try {
     await archived(fallback,paths.fallbackApp);
     await archived(legacy,paths.legacyApp);
   }
-  migrateLegacy({browser:backup,output:paths.workspace});
+  // Preserve a genuine pre-upgrade Schema 007 snapshot with the older binary.
+  const legacyInput=join(root,'synthetic-old.json');await writeFile(legacyInput,JSON.stringify(backup));
+  execFileSync(process.execPath,['database/niuma-migrate.mjs','--browser',legacyInput,'--apply-to',paths.oldWorkspace],{cwd:paths.fallbackApp,env:isolated});
+  const previous=await snapshotPreviewWorkspace(paths.oldWorkspace,paths.oldSnapshot);
+  assert.equal(previous.schemaVersion,7);
+  await restorePreviewWorkspace(paths.oldSnapshot,paths.oldRestored);
+  const previousApp=await boot(paths.fallbackApp,paths.oldRestored);
+  assert.ok((await (await connect(previousApp.origin)).json('/api/workspace')).tasks.some(task=>task.id==='old-keep'));
+  await stop(previousApp.program);
+  // Upgrade a restorable copy, not the retained pre-upgrade snapshot.
+  await restorePreviewWorkspace(paths.oldSnapshot,paths.workspace);
+  openPreviewWorkspace(paths.workspace,{writable:true}).close();
   await snapshotPreviewWorkspace(paths.workspace,paths.baseline);
   const newApp=await boot(repo,paths.workspace), client=await connect(newApp.origin);
   const write=client.json;
@@ -160,7 +172,13 @@ try {
   for(const table of ['tasks','attachments','meetings','reports','report_body_history','notifications'])assert.ok(difference.tables[table],table);
   assert.deepEqual(difference.attachmentBlobs,{baseline:1,latest:1});
   await restorePreviewWorkspace(paths.latest,paths.restored);
-  const oldApp=await boot(paths.fallbackApp,paths.restored);
+  // A Schema 007 executable must refuse Schema 008. Latest writes can only
+  // be recovered with a compatible build; never downgrade the latest database.
+  const refusal=spawnSync(process.execPath,['--input-type=module','-e',
+    "import {openPreviewWorkspace} from './database/preview-mcp.mjs';openPreviewWorkspace(process.argv[1],{writable:true}).close();",paths.restored],
+    {cwd:paths.fallbackApp,env:isolated,encoding:'utf8',timeout:10000});
+  assert.notEqual(refusal.status,0);assert.match(refusal.stderr,/Invalid or incompatible migrated workspace|Invalid database schema|schema is newer/i);
+  const oldApp=await boot(repo,paths.restored);
   const recovered=await connect(oldApp.origin);
   const workspace=await recovered.json('/api/workspace?'+new URLSearchParams(args));
   assert.equal(workspace.tasks.find(task=>task.id===updated.id).number,original.number);
@@ -180,6 +198,7 @@ try {
   assert.equal(operations.schedulerMode,'off');
   assert.deepEqual(operations.items.map(row=>[row.state,row.attempt]).sort(),[['sent',1],['unknown',1]]);
 
+  if(!apiOnly){
   tab=await browser();
   await tab.navigate(oldApp.origin);
   await poll(()=>tab.evaluate("Boolean(document.querySelector('#workbench-sqlite-unlock'))"),tab.program,'回退工作台授权页未出现');
@@ -187,6 +206,7 @@ try {
   await poll(()=>tab.evaluate("workbenchSqliteState.authenticated&&!document.querySelector('#dialog').open"),tab.program,'回退工作台登录失败');
   await tab.evaluate("navigate('all')");
   await poll(()=>tab.evaluate(`document.querySelector('[data-task="${third.id}"]')?.textContent.includes('合成迁移后新增')`),tab.program,'回退页面未显示新任务');
+  }
   await stop(oldApp.program);
   await snapshotPreviewWorkspace(paths.restored,paths.afterBoot);
   assert.equal(comparePreviewRecovery(paths.latest,paths.afterBoot).status,'no-row-changes');
@@ -196,6 +216,7 @@ try {
 
   // Separate legacy boot and its actual browser backup importer. Never point
   // v1.2.3 at a SQLite workspace or assert reverse conversion.
+  if(!apiOnly){
   const stable=await boot(paths.legacyApp);
   await tab.navigate(stable.origin);
   await poll(()=>tab.evaluate("document.querySelector('#sidebar-version')?.textContent==='v1.2.3'&&typeof navigate==='function'"),tab.program,'稳定版未启动');
@@ -209,7 +230,8 @@ try {
   assert.equal(await tab.evaluate("data.tasks.some(task=>task.title==='合成迁移后新增')"),false);
   assert.equal(await tab.evaluate("data.tasks.find(task=>task.id==='old-keep').attachments[0].id"),'old-file');
   assert.equal(await tab.evaluate("planner.syncReadFile('old-file').then(blob=>blob.text())"),'hello');
-  console.log('PASS: same-schema fallback CLI and Chrome retain post-cutover state, attachment bytes and receipts; v1.2.3 opens legacy backup only.');
+  }
+  console.log('PASS: Schema 007 fallback opens only the pre-upgrade snapshot and refuses 008; current build restores latest state and receipts.'+(apiOnly?' API only; browser and v1.2.3 UI import not tested.':' Browser and v1.2.3 legacy backup import verified.'));
 } finally {
   tab?.close();
   for(const program of programs.reverse())await stop(program);

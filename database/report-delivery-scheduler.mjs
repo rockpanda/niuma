@@ -12,12 +12,12 @@ const codes={discarded:'CANDIDATE_DISCARDED','model-unverified':'MODEL_UNVERIFIE
   'draft-changed':'DRAFT_CHANGED','invalid-body':'OUTPUT_INVALID'};
 const resultCodes={failed:'GENERATION_FAILED',cancelled:'GENERATION_CANCELLED','too-large':'MATERIAL_TOO_LARGE'};
 function validatePolicy(policy) {
-  const {enabled=false,dailyTime=null,weeklyTime=null,weeklyDay=0,enabledSince=0,graceMinutes=10}=policy??{};
+  const {enabled=false,dailyTime=null,weeklyTime=null,weeklyDay=0,enabledSince=0,dailySince=0,weeklySince=0,graceMinutes=10}=policy??{};
   if(typeof enabled!=='boolean'||[dailyTime,weeklyTime].some(t=>t!==null&&!isTime(t))||
     !Number.isInteger(weeklyDay)||weeklyDay<0||weeklyDay>6||
-    !Number.isSafeInteger(enabledSince)||enabledSince<0||!Number.isInteger(graceMinutes)||graceMinutes<1||graceMinutes>30)
+    [enabledSince,dailySince,weeklySince].some(value=>!Number.isSafeInteger(value)||value<0)||!Number.isInteger(graceMinutes)||graceMinutes<1||graceMinutes>30)
     throw Error('无效的报告发送计划');
-  return {enabled,dailyTime,weeklyTime,weeklyDay,enabledSince,graceMinutes};
+  return {enabled,dailyTime,weeklyTime,weeklyDay,enabledSince,dailySince,weeklySince,graceMinutes};
 }
 
 // An authorized binding and a verified-model candidate worker must be provided
@@ -40,7 +40,7 @@ export function createReportDeliveryScheduler(db,{worker,binding,send,readPolicy
     for(const [type,time] of [['daily',policy.dailyTime],['weekly',policy.weeklyTime]]) {
       if(!time||type==='weekly'&&local.getUTCDay()!==policy.weeklyDay)continue;
       const at=Date.parse(day+'T'+time+':00+08:00');
-      if(at>now||now>=at+policy.graceMinutes*minute||at<=policy.enabledSince)continue;
+      if(at>now||now>=at+policy.graceMinutes*minute||at<=Math.max(policy.enabledSince,policy[type+'Since']))continue;
       const periodEnd=reports.getMaterials(type,day).periodEnd,scheduleKey=type+':'+periodEnd;
       rows.push({type,day,at,periodEnd,scheduleKey,key:scope+digest(scheduleKey),identity:JSON.stringify(policy)});
     }

@@ -37,7 +37,7 @@ export function renderReportCandidate(data) {
   return text.join('\n');
 }
 
-export function createReportCandidateWorker(db,{clock=Date.now,polish,timeoutMs=10000,leaseMs=60000,retryMs=30000}={}) {
+export function createReportCandidateWorker(db,{clock=Date.now,polish,templateFor,timeoutMs=10000,leaseMs=60000,retryMs=30000}={}) {
   if(!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>=leaseMs||polish!==undefined&&typeof polish!=='function')throw Error('无效的报告候选工作器配置');
   const reports=createReportService(db,{clock}),jobs=createJobService(db,{clock,leaseMs,retryMs,maxAttempts:2});
   const get=db.prepare('SELECT * FROM report_candidates WHERE kind=? AND period_start=?');
@@ -45,7 +45,8 @@ export function createReportCandidateWorker(db,{clock=Date.now,polish,timeoutMs=
   const modelVerified=id=>Boolean(db.prepare("SELECT 1 FROM audit_logs WHERE id=? AND operation='report_candidate_model_validated' AND entity_id=?").get('report-candidate-model:'+id,id));
   const inputs=(kind,day)=>{
     const data=reportMaterialFrame(reports.getMaterials(kind,day));
-    return {data,key:data.kind+':'+data.start,materialKey:digest(data),revision:reports.getReport(data.kind,data.start)?.revision??0};
+    const template=templateFor?.(data.kind);
+    return {data,template,key:data.kind+':'+data.start,materialKey:digest(template===undefined?data:[data,template]),revision:reports.getReport(data.kind,data.start)?.revision??0};
   };
   const asCandidate=(row,current)=>row?{id:row.id,kind:row.kind,periodStart:row.period_start,periodEnd:row.period_end,
     baseRevision:row.base_revision,state:row.state,body:row.body,createdAt:row.created_at,
@@ -83,7 +84,7 @@ export function createReportCandidateWorker(db,{clock=Date.now,polish,timeoutMs=
       if(polish) {
         const controller=new AbortController();
         response=await Promise.race([
-          Promise.resolve().then(()=>polish(structuredClone(current.data),controller.signal)),
+          Promise.resolve().then(()=>polish(structuredClone(current.data),controller.signal,current.template)),
           new Promise(resolve=>{timer=setTimeout(()=>{controller.abort();resolve({state:'unknown'});},timeoutMs);})
         ]);
       } else response={state:'ok',body:renderReportCandidate(current.data)};

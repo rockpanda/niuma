@@ -14,6 +14,8 @@ node frontend/checks/sqlite-workbench-browser.mjs
 node frontend/checks/sqlite-reporting-browser.mjs
 node --test test/report-model-probe.test.mjs
 node frontend/checks/rollback-runtime.mjs
+# 无 Chrome 时先验后端（不等同完整验收）：
+node frontend/checks/rollback-runtime.mjs --api-only
 ```
 
 ## 三项验收门槛
@@ -22,7 +24,7 @@ node frontend/checks/rollback-runtime.mjs
 | --- | --- | --- |
 | 收件到任务 | 合成「客户名在前」和「ITP 项目动作在末尾」只生成两条，准确归属，不猜截止；项目名、疑问和历史反例不建单。重启或同源重放编号不变。归档确认删除后不复活，待对账只读。 | 真实微信／钉钉投递及账号归属 |
 | 保持旧式操作 | 桌面和 390px 的项目卡/统计跳到正确对象；「更新正文／撤回」保留手写内容，冲突、过期素材和候选失败不覆盖、不发送。 | 真实模型效果、已校对业务稿、已送达 |
-| 真正启动回退程序 | 用合成数据迁移后写入任务、纪要、报告、附件，启动同 Schema 007 的 `615ba3a` 并实读新数据、历史版本与附件字节，核对已关闭／删除与不重发。另实际运行 v1.2.3 原导入，只恢复它的旧 JSON 与附件。 | SQLite 自动反迁移回 v1.2.3 |
+| 真正启动回退程序 | 历史 Schema 007 的 `615ba3a` 只打开升级前快照，拒绝 Schema 008；最新版恢复升级后的任务、纪要、报告和附件，核对历史与回执。完整演练另用 Chrome 核对任务及 v1.2.3 旧 JSON 导入。 | SQLite 自动反迁移回 v1.2.3 |
 
 ## 真实通道需单独验收
 

@@ -31,7 +31,7 @@ export function createFixtureReportRouter(config,{excludedPort,fetcher=fetch}={}
   if(['daily','weekly'].some(kind=>!modelFor(kind)))throw Error('请为日报和周报分配有效的模拟模型');
   const selectedTemplates={daily:templates.daily??dailyTemplate,weekly:effectiveWeeklyTemplate(templates.weekly)};
 
-  return async (frame,signal)=>{
+  const polish=async (frame,signal,template)=>{
     const selected=modelFor(frame?.kind);
     if(!selected||!['daily','weekly'].includes(frame.kind))return {state:'rejected'};
     const {provider,route}=selected;
@@ -40,7 +40,7 @@ export function createFixtureReportRouter(config,{excludedPort,fetcher=fetch}={}
     try {
       const projectNames=[...new Set(frame.items.map(row=>row.project).filter(project=>project&&project!=='未分配项目'))];
       request=buildWorkReportRequest({type:frame.kind==='weekly'?'week':'day',start:frame.start,end:frame.end,
-        template:selectedTemplates[frame.kind],projectNames,text:JSON.stringify(frame)});
+        template:template??selectedTemplates[frame.kind],projectNames,text:JSON.stringify(frame)});
     }catch{return {state:'rejected'};}
     const wire=modelRequest({format:provider.format,model:route.model,system:request.system,
       content:JSON.stringify(request.input),maxTokens:2500,stream:false});
@@ -64,6 +64,8 @@ export function createFixtureReportRouter(config,{excludedPort,fetcher=fetch}={}
       return {state:'ok',body};
     }catch{return {state:'rejected'};}
   };
+  polish.templates=Object.freeze(selectedTemplates);
+  return polish;
 }
 
 // Backwards-compatible CLI convenience form: both report types use one fixture.

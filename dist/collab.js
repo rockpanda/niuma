@@ -1257,10 +1257,10 @@ function openWechatReminders(back) {
   if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) {
     const path="/api/settings/notifications";
     const message=mode=>mode==="simulation"?"后台仅写模拟回执。":"调度未开启，规则只保存在联调库。";
-    function renderPreview({settings,mode},notice="") {
+    function renderPreview({settings,mode,reports,reportDeliveryMode},notice="") {
       if(!active())return;
       mount({failed:false,back:Boolean(back),...settings,previewMode:mode,backgroundIntake:false,
-        weeklyDay:null,reports:[],status:notice+message(mode)});
+        weeklyDay:reports.weeklyDay,reports:["daily","weekly"].map(kind=>({kind,label:kind==="daily"?"日报":"周报",enabled:reports[kind],clock:reports[kind+"Clock"],template:reports[kind+"Template"],status:reportDeliveryMode==="simulation"?"仅模拟发送":"已保存规则，本实例不自动发送"})),status:notice+message(mode)});
       if(back) $("wechat-notification-back").onclick=back;
       const form=$("wechat-reminders-form"), status=$("wechat-reminders-status");
       form.onsubmit=async event=>{
@@ -1271,7 +1271,8 @@ function openWechatReminders(back) {
         try {
           const result=await workbenchSqliteRequest(path,{
             expectedRevision:settings.revision,enabled:f.enabled.checked,deadline:f.deadline.checked,
-            first:Number(f.first.value),second:Number(f.second.value),brief:f.brief.checked,clock:f.clock.value});
+            first:Number(f.first.value),second:Number(f.second.value),brief:f.brief.checked,clock:f.clock.value,
+            reports:{expectedRevision:reports.revision,daily:f.daily.checked,dailyClock:f.dailyClock.value,dailyTemplate:f.dailyTemplate.value,weekly:f.weekly.checked,weeklyClock:f.weeklyClock.value,weeklyDay:Number(f.weeklyDay.value),weeklyTemplate:f.weeklyTemplate.value}});
           if(active())renderPreview(result,"已保存。");
         } catch(error) {
           if(active())status.textContent=error.status===409?"设置已在别处修改。请重新打开本页后保存；本次未覆盖。":error.message;

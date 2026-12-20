@@ -33,11 +33,11 @@ function task(db,id,number) {
 test('SQLite 空库初始化、重开和重跑均保持同一迁移记录',gate,t=>{
   const path=temp(t);
   const db=api.openDatabase(path);
-  assert.equal(value(db,'PRAGMA user_version'),7);
+  assert.equal(value(db,'PRAGMA user_version'),8);
   const ledger=db.prepare('SELECT * FROM schema_migrations ORDER BY id').all();
-  assert.equal(ledger.length,7);
+  assert.equal(ledger.length,8);
   assert.equal(value(db,"SELECT count(*) FROM sqlite_schema WHERE name='tasks'"),1);
-  assert.deepEqual(api.applyMigrations(db),{version:7,applied:[]});
+  assert.deepEqual(api.applyMigrations(db),{version:8,applied:[]});
   db.close();
   const next=api.openDatabase(path);
   try { assert.deepEqual(next.prepare('SELECT * FROM schema_migrations ORDER BY id').all(),ledger); }
@@ -55,7 +55,7 @@ test('旧版升级失败回滚全部本轮迁移；修正后可继续升级',gat
   assert.equal(value(db,'PRAGMA user_version'),1);
   assert.equal(value(db,'SELECT count(*) FROM schema_migrations'),1);
   assert.equal(value(db,"SELECT count(*) FROM sqlite_schema WHERE name IN ('messages','partial')"),0);
-  assert.deepEqual(api.applyMigrations(db),{version:7,applied:[2,3,4,5,6,7]});
+  assert.deepEqual(api.applyMigrations(db),{version:8,applied:[2,3,4,5,6,7,8]});
   assert.equal(value(db,"SELECT number FROM task_numbers WHERE task_id='legacy-a'"),7);
   assert.equal(value(db,"SELECT count(*) FROM tasks WHERE id='legacy-a'"),1);
 });
@@ -71,7 +71,7 @@ test('拒绝打开其他应用、更高 schema 或变动的历史迁移',gate,t=
   assert.throws(()=>api.applyMigrations(db,api.migrations.slice(0,1)),/newer/);
   const [first,...rest]=api.migrations;
   assert.throws(()=>api.applyMigrations(db,[{...first,sql:first.sql+'\n-- changed'},...rest]),/does not match/);
-  assert.equal(value(db,'PRAGMA user_version'),7);
+  assert.equal(value(db,'PRAGMA user_version'),8);
 });
 
 test('编号保留已删除映射，不可重排或复用；来源同条多事项但禁止重复',gate,t=>{

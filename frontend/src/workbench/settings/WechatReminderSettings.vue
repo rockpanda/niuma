@@ -28,7 +28,7 @@ const weekdays = ['周日','周一','周二','周三','周四','周五','周六'
     </section>
     <section class="wechat-weekly-settings"><label class="toggle-field"><input type="checkbox" name="brief" :checked="model.brief">每日任务简报</label>
       <div class="fields"><label class="field"><span>发送时间</span><input name="clock" type="time" required :value="model.clock"></label></div>
-      <p class="settings-note">汇总今日完成、待办与明日安排。{{ model.previewMode ? '' : '启用 AI 日报时，简报暂停发送。' }}</p>
+      <p class="settings-note">汇总今日完成、待办与明日安排。启用 AI 日报时，自动发送实例不重复发送简报。</p>
     </section>
     <p role="status" id="wechat-reminders-status" class="settings-note">{{ model.status }}</p>
     <div class="modal-foot"><button v-if="model.back" type="button" class="secondary" id="wechat-notification-back">返回</button><button class="primary" type="submit">保存通知设置</button></div>
