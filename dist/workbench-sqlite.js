@@ -186,7 +186,12 @@ async function runWorkbenchSqliteMutation(path,body,message,{onSaved}={}) {
 function workbenchSqliteTaskTransition(task,action,message,options={}) {
   return runWorkbenchSqliteMutation("/api/tasks/transition",{id:task.id,expectedRevision:task.sqliteRevision,action},message,options);
 }
+function isLocalDesktopLaunch() {return document.body?.dataset?.niumaLocalLaunch==="true";}
 function openWorkbenchSqliteLogin() {
+  if(isLocalDesktopLaunch()){
+    modal("从罗盘应用打开工作台",'<p class="settings-note">请在 Mac 菜单栏点「牛马罗盘 → 打开工作台」，不需要输入口令。</p>');
+    return;
+  }
   modal("解锁牛马罗盘联调",'<form id="workbench-sqlite-unlock" class="collab-form">'+
     '<p class="settings-note">原界面现连接独立的 SQLite 验收库。请使用启动窗口显示的临时口令。</p>'+
     '<label class="field full"><span>临时口令</span><input type="password" name="key" required maxlength="256" autocomplete="off"></label>'+
@@ -212,7 +217,17 @@ document.addEventListener("DOMContentLoaded",()=>{
   if(!isWorkbenchSqlite()) return;
   setWorkbenchConnection("connecting");
   arrangeWorkbenchUtilities();
-  void refreshWorkbenchSqlite().then(ok=>{if(!ok&&!$("workbench-sqlite-unlock"))openWorkbenchSqliteLogin();});
+  void (async()=>{
+    if(isLocalDesktopLaunch()&&location.hash.startsWith("#niuma-open=")){
+      const ticket=location.hash.slice("#niuma-open=".length);
+      history.replaceState(history.state,"",location.pathname+location.search);
+      if(/^[A-Za-z0-9_-]{43}$/.test(ticket)){
+        try {await workbenchSqliteRequest("/api/desktop-session",{ticket});}catch{}
+      }
+    }
+    const ok=await refreshWorkbenchSqlite();
+    if(!ok&&!isLocalDesktopLaunch()&&!$("workbench-sqlite-unlock"))openWorkbenchSqliteLogin();
+  })();
   globalThis.addEventListener("focus",()=>{
     if(!dialog.open&&!workbenchSqliteState.busy&&workbenchSqliteState.authenticated) void refreshWorkbenchSqlite();
   });

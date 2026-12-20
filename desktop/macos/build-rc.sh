@@ -21,8 +21,8 @@ binary_build="1300$candidate"
 prefix="Niuma-Compass"
 guide="测试版使用说明.txt"
 if [[ "${NIUMA_LOCAL_RELEASE:-0}" == "1" ]]; then
-  version="$baseversion"; app_name="牛马罗盘本地版"; bundle_id="com.niuma.compass.desktop.local"
-  binary_build="13000"; prefix="Niuma-Compass-Local"; guide="本地版使用说明.txt"
+  version="1.3.1"; baseversion="$version"; app_name="牛马罗盘本地版"; bundle_id="com.niuma.compass.desktop.local"
+  binary_build="13010"; prefix="Niuma-Compass-Local"; guide="本地版使用说明.txt"
 fi
 app="$stage/distribution/$app_name.app"
 bundle="$app/Contents"

@@ -50,7 +50,12 @@ static NSString *makeKey(void) {
 }
 - (NSMenu *)actions {
     NSMenu *menu=[NSMenu new];
-    for(NSArray *row in @[@[@"打开工作台",NSStringFromSelector(@selector(open:)),@"o"],@[@"复制登录口令",NSStringFromSelector(@selector(copyKey:)),@"c"],@[@"打开数据目录",NSStringFromSelector(@selector(data:)),@""],@[@"退出罗盘",NSStringFromSelector(@selector(quit:)),@"q"]]){
+    NSArray *rows=@[@[@"打开工作台",NSStringFromSelector(@selector(open:)),@"o"],
+#if !defined(NIUMA_LOCAL_RELEASE)
+       @[@"复制登录口令",NSStringFromSelector(@selector(copyKey:)),@"c"],
+#endif
+       @[@"打开数据目录",NSStringFromSelector(@selector(data:)),@""],@[@"退出罗盘",NSStringFromSelector(@selector(quit:)),@"q"]];
+    for(NSArray *row in rows){
         NSMenuItem *item=[[NSMenuItem alloc] initWithTitle:row[0] action:NSSelectorFromString(row[1]) keyEquivalent:row[2]];
         item.target=self;[menu addItem:item];
     }
@@ -89,7 +94,31 @@ static NSString *makeKey(void) {
     reader.readabilityHandler=^(NSFileHandle *h){
         NSData *chunk=h.availableData;if(!chunk.length){h.readabilityHandler=nil;return;}
         dispatch_async(dispatch_get_main_queue(),^{
-            RCLauncher *s=weakSelf;if(!s||s.server!=weakTask||s.ready||s.quitting)return;
+            RCLauncher *s=weakSelf;if(!s||s.server!=weakTask||s.quitting)return;
+#if defined(NIUMA_LOCAL_RELEASE)
+            if(received.length+chunk.length>4096){[received setLength:0];return;}
+            [received appendData:chunk];
+            while(received.length){
+                NSRange eol=[received rangeOfData:[@"\n" dataUsingEncoding:NSUTF8StringEncoding]
+                    options:0 range:NSMakeRange(0,received.length)];
+                if(eol.location==NSNotFound)break;
+                NSData *record=[received subdataWithRange:NSMakeRange(0,eol.location)];
+                [received replaceBytesInRange:NSMakeRange(0,NSMaxRange(eol)) withBytes:NULL length:0];
+                NSString *line=[[NSString alloc] initWithData:record encoding:NSUTF8StringEncoding];
+                if(!s.ready&&[line isEqualToString:@"NIUMA_READY"]){
+                    s.ready=YES;
+                    [s open:nil];
+                }else if(s.ready&&[line hasPrefix:@"NIUMA_OPEN "]&&line.length==54){
+                    NSString *ticket=[line substringFromIndex:11];
+                    NSCharacterSet *allowed=[NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"];
+                    if([ticket rangeOfCharacterFromSet:allowed.invertedSet].location==NSNotFound){
+                        NSURL *url=[NSURL URLWithString:[Address stringByAppendingFormat:@"#niuma-open=%@",ticket]];
+                        [NSWorkspace.sharedWorkspace openURL:url];
+                    }
+                }
+            }
+#else
+            if(s.ready)return;
             if(received.length<4096)[received appendData:chunk];
             NSString *line=[[NSString alloc] initWithData:received encoding:NSUTF8StringEncoding];
             if([line containsString:@"NIUMA_READY\n"]){
@@ -101,6 +130,7 @@ static NSString *makeKey(void) {
                 if([a runModal]==NSAlertFirstButtonReturn)[s copyKey:nil];
                 [s open:nil];
             }
+#endif
         });
     };
     errReader.readabilityHandler=^(NSFileHandle *h){
@@ -126,8 +156,22 @@ static NSString *makeKey(void) {
         [self alert:@"无法启动内置运行时" detail:error.localizedDescription];
     }
 }
-- (void)open:(id)sender {if(self.ready&&self.server.running)[NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:Address]];else if(!self.server)[self start];}
+- (void)open:(id)sender {
+    if(self.ready&&self.server.running){
+#if defined(NIUMA_LOCAL_RELEASE)
+        [self.lifetime writeData:[@"OPEN\n" dataUsingEncoding:NSUTF8StringEncoding] error:NULL];
+#else
+        [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:Address]];
+#endif
+    }else if(!self.server)[self start];
+}
+#if defined(NIUMA_LOCAL_RELEASE)
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)visible {
+    [self open:nil];return NO;
+}
+#else
 - (void)copyKey:(id)sender {if(self.key){[NSPasteboard.generalPasteboard clearContents];[NSPasteboard.generalPasteboard setString:self.key forType:NSPasteboardTypeString];}}
+#endif
 - (void)data:(id)sender {if(self.support)[NSWorkspace.sharedWorkspace openURL:self.support];}
 - (void)quit:(id)sender {[NSApp terminate:nil];}
 - (void)applicationWillTerminate:(NSNotification *)notification {

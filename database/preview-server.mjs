@@ -56,8 +56,8 @@ function previewAssets(frontendDirectory, workbenchDirectory, localRelease=false
     const page=join(workbenchDirectory,'index.html');
     if(!lstatSync(page).isFile()) throw Error('无效的前端入口');
     const html=readFileSync(page,'utf8')
-      .replace('<body>','<body data-workbench-sqlite="true" data-hearing-personal="true" data-niuma-desktop="true">')
-      .replace(/(<span class="sidebar-version" id="sidebar-version" title="当前版本">)[^<]+/,localRelease?'$1v1.3.0':'$1v1.3.0-rc.6')
+      .replace('<body>','<body data-workbench-sqlite="true" data-hearing-personal="true" data-niuma-desktop="true"'+(localRelease?' data-niuma-local-launch="true"':'')+'>')
+      .replace(/(<span class="sidebar-version" id="sidebar-version" title="当前版本">)[^<]+/,localRelease?'$1v1.3.1':'$1v1.3.0-rc.6')
       .replace('  <script defer src="app.js"></script>', '  <script defer src="workbench-sqlite.js"></script>\n  <script defer src="app.js"></script>');
     if(!html.includes('data-workbench-sqlite')||!html.includes('workbench-sqlite.js')) throw Error('缺少原界面联调入口');
     assets.set('/',{content:html,mime:'text/html'});
@@ -140,6 +140,16 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
   };
   const sessions=new Map(), ttl=12*3600000, maxSessions=10;
   const events=createPreviewEvents(db,{clock,sessionActive:(token,now)=>(sessions.get(token)??0)>now});
+  const sessionCookie=localRelease?'niuma_desktop_local':'niuma_preview';
+  const sessionPattern=new RegExp('(?:^|;\\s*)'+sessionCookie+'=([A-Za-z0-9_-]{43})(?:;|$)');
+  const launchTickets=new Map(), ticketLifetime=60_000;
+  const pruneTickets=now=>{for(const [id,expires] of launchTickets)if(expires<=now)launchTickets.delete(id);};
+  const establishSession=(res,now)=>{
+    while(sessions.size>=maxSessions)sessions.delete(sessions.keys().next().value);
+    const id=randomBytes(32).toString('base64url');
+    sessions.set(id,now+ttl);
+    res.setHeader('Set-Cookie',sessionCookie+'='+id+'; Path=/api/; HttpOnly; SameSite=Strict; Max-Age='+ttl/1000);
+  };
   let failures=[];
   const server=createServer(async(req,res)=>{
     const send=(status,body)=>{res.writeHead(status,{...headers,'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(body));};
@@ -168,19 +178,27 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
       }
       const now=clock();
       for(const [id,expires] of sessions) if(expires<=now) sessions.delete(id);
+      if(pathname==='/api/desktop-session'&&localRelease&&req.method==='POST') {
+        if(searchParams.size)fail(400,'启动验证不接受查询参数');
+        const {ticket}=await readBody(req,256);
+        if(typeof ticket!=='string'||!(/^[A-Za-z0-9_-]{43}$/u.test(ticket)))fail(401,'请从罗盘菜单栏重新打开工作台');
+        const checkedAt=clock();
+        pruneTickets(checkedAt);
+        if(!launchTickets.delete(ticket))fail(401,'请从罗盘菜单栏重新打开工作台');
+        establishSession(res,checkedAt);
+        return send(200,{ok:true});
+      }
       if(pathname==='/api/session'&&req.method==='POST') {
+        if(localRelease)fail(404,'本地版请从应用打开工作台');
         failures=failures.filter(t=>t>now-60000);
         if(failures.length>=8) fail(429,'尝试过多，请稍后再试');
         const {key:supplied}=await readBody(req);
         if(typeof supplied!=='string'||supplied.length>256||!same(key,supplied)) {failures.push(now);fail(401,'口令错误');}
         failures=[];
-        while(sessions.size>=maxSessions) sessions.delete(sessions.keys().next().value);
-        const id=randomBytes(32).toString('base64url');
-        sessions.set(id,now+ttl);
-        res.setHeader('Set-Cookie','niuma_preview='+id+'; Path=/api/; HttpOnly; SameSite=Strict; Max-Age='+ttl/1000);
+        establishSession(res,now);
         return send(200,{ok:true});
       }
-      const token=(req.headers.cookie??'').match(/(?:^|;\s*)niuma_preview=([\w-]{43})(?:;|$)/u)?.[1];
+      const token=(req.headers.cookie??'').match(sessionPattern)?.[1];
       if(!sessions.has(token)) fail(401,'请先解锁预览');
       if(pathname.startsWith('/api/channels/dingtalk/')&&personalDingtalk) {
         const action=pathname.slice('/api/channels/dingtalk/'.length);
@@ -360,6 +378,15 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
       send(error.status??500,{error:error.status?error.message:'预览服务处理失败'});
     }
   });
+  // Issuance is available only to the parent desktop launcher through its private pipes, never HTTP.
+  if(localRelease)server.issueDesktopLaunch=()=>{
+    const now=clock();
+    pruneTickets(now);
+    while(launchTickets.size>=8)launchTickets.delete(launchTickets.keys().next().value);
+    const ticket=randomBytes(32).toString('base64url');
+    launchTickets.set(ticket,now+ticketLifetime);
+    return ticket;
+  };
   server.closeEventStreams=events.close;
   server.once('close',events.close);
   if(attachmentService)server.once('close',attachmentService.close);

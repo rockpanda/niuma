@@ -6,10 +6,11 @@ import {lstatSync,mkdtempSync,rmSync,realpathSync} from 'node:fs';
 import {isAbsolute,join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath,pathToFileURL} from 'node:url';
+import {createInterface} from 'node:readline';
 import {randomBytes} from 'node:crypto';
 import assert from 'node:assert/strict';
 
-export async function startDesktopCandidate({workspace,key,localRelease=false,port=localRelease?64149:64146}={}){
+export async function startDesktopCandidate({workspace,key,localRelease=false,port=localRelease?64149:64146,clock}={}){
   if(typeof workspace!=='string'||!isAbsolute(workspace)||typeof key!=='string'||key.length<12||key.length>256)
     throw Error('测试工作区或口令无效');
   if(!Number.isInteger(port)||port<0||port>65535||[4177,64034,64035].includes(port))throw Error('不能使用旧版工作台端口');
@@ -20,7 +21,7 @@ export async function startDesktopCandidate({workspace,key,localRelease=false,po
   const db=openPreviewWorkspace(workspace,{writable:true});
   let server;
   try{
-    server=createPreviewServer({db,key,localRelease,workbenchDirectory:fileURLToPath(new URL('../dist/',import.meta.url)),workspaceDirectory:workspace});
+    server=createPreviewServer({db,key,localRelease,clock,workbenchDirectory:fileURLToPath(new URL('../dist/',import.meta.url)),workspaceDirectory:workspace});
     await new Promise((resolve,reject)=>{
       server.once('error',reject);
       server.listen(port,'127.0.0.1',()=>{server.off('error',reject);resolve();});
@@ -32,7 +33,7 @@ export async function startDesktopCandidate({workspace,key,localRelease=false,po
     await new Promise(resolve=>{server.close(resolve);server.closeAllConnections();});
     db.close();
   })();
-  return {origin:'http://127.0.0.1:'+server.address().port,close};
+  return {origin:'http://127.0.0.1:'+server.address().port,close,issueDesktopLaunch:server.issueDesktopLaunch};
 }
 
 async function selfTest(localRelease){
@@ -42,7 +43,9 @@ async function selfTest(localRelease){
     const key=randomBytes(18).toString('hex');
     app=await startDesktopCandidate({workspace,key,port:0,localRelease});
     async function session(origin){
-      const res=await fetch(origin+'/api/session',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({key})});
+      const res=await fetch(origin+(localRelease?'/api/desktop-session':'/api/session'),{
+        method:'POST',headers:{origin,'content-type':'application/json'},
+        body:JSON.stringify(localRelease?{ticket:app.issueDesktopLaunch()}:{key})});
       assert.equal(res.status,200);
       const cookie=res.headers.get('set-cookie').split(';')[0];
       return async(path,body,status=200)=>{
@@ -51,7 +54,7 @@ async function selfTest(localRelease){
       };
     }
     const html=await (await fetch(app.origin)).text();
-    assert.equal(html.match(/id="sidebar-version" title="当前版本">([^<]+)/)?.[1],localRelease?'v1.3.0':'v1.3.0-rc.6');
+    assert.equal(html.match(/id="sidebar-version" title="当前版本">([^<]+)/)?.[1],localRelease?'v1.3.1':'v1.3.0-rc.6');
     assert.equal((await fetch(app.origin+'/api/workspace')).status,401);
     const request=await session(app.origin);
     assert.equal((await request('/api/workspace')).tasks.length,0);
@@ -79,7 +82,12 @@ async function main(){
   const quit=async()=>{await app.close();process.exit(0);};
   for(const signal of ['SIGINT','SIGTERM'])process.once(signal,quit);
   process.stdin.once('end',quit);
-  process.stdin.resume();
+  if(localRelease){
+    // The launcher keeps this pipe open for the lifetime of the child.
+    createInterface({input:process.stdin,terminal:false}).on('line',line=>{
+      if(line==='OPEN')console.log('NIUMA_OPEN '+app.issueDesktopLaunch());
+    });
+  }else process.stdin.resume();
 }
 let executed=false;
 try{executed=Boolean(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1])).href);}catch{}
