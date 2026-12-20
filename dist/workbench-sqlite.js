@@ -89,7 +89,15 @@ function applyWorkbenchSqlite(snapshot) {
 }
 function setWorkbenchConnection(state) {
   const host=globalThis.document?.getElementById?.("sidebar-connection"),label=globalThis.document?.getElementById?.("sidebar-connection-text");if(!host||!label)return;
-  host.hidden=false;host.dataset.state=state;const version=document.getElementById("sidebar-version");if(version&&version.parentElement!==host)host.append(version);label.textContent=state==="connected"?"本机已连接":state==="connecting"?"正在连接":"连接中断";
+  host.hidden=false;host.dataset.state=state;label.textContent=state==="connected"?"本机已连接":state==="connecting"?"正在连接":"连接中断";
+}
+function arrangeWorkbenchUtilities() {
+  const settings=$("settings"),brand=document.querySelector(".sidebar .brand");
+  if(settings&&brand&&settings.parentElement!==brand) {
+    settings.title="个人设置";
+    settings.removeAttribute("aria-describedby");
+    brand.append(settings);
+  }
 }
 let workbenchConnectionStream;
 function observeWorkbenchConnection() {
@@ -203,6 +211,7 @@ function openWorkbenchSqliteLogin() {
 document.addEventListener("DOMContentLoaded",()=>{
   if(!isWorkbenchSqlite()) return;
   setWorkbenchConnection("connecting");
+  arrangeWorkbenchUtilities();
   void refreshWorkbenchSqlite().then(ok=>{if(!ok&&!$("workbench-sqlite-unlock"))openWorkbenchSqliteLogin();});
   globalThis.addEventListener("focus",()=>{
     if(!dialog.open&&!workbenchSqliteState.busy&&workbenchSqliteState.authenticated) void refreshWorkbenchSqlite();

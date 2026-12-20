@@ -160,30 +160,30 @@ try {
 
   assert.equal(await evaluate("document.body.dataset.vueWorkbench"),'true');
   assert.equal(await evaluate("data.tasks[0].id"),created.id);
-  await evaluate("document.querySelector('#sidebar-operations').click()");
+  assert.equal(await evaluate("Boolean(document.querySelector('.sidebar > .brand #settings'))"),true);
+  assert.equal(await evaluate("Boolean(document.querySelector('.sidebar-foot button,.sidebar-foot #sidebar-version'))"),false);
+  await clickVisible('#settings');
+  await clickVisible('#personal-about');
+  await poll(()=>evaluate("document.querySelector('.settings-about')?.innerText.includes('v1.3.0-rc.6')"),'version under settings about');
+  await evaluate("document.querySelector('#dialog').close()");
+  await clickVisible('#reminder-open');
   await poll(()=>evaluate("document.querySelector('.operations-workspace')?.innerText.includes('暂无通知回执')"),'operations navigation and receipts');
+  await clickVisible('#view-run-records');
+  assert.equal(await evaluate('document.activeElement?.id'),'operation-run-records');
   await evaluate("Array.from(document.querySelectorAll('.operations-workspace button')).find(b=>b.textContent==='自动化作业').click()");
   await poll(()=>evaluate("document.querySelector('.operations-workspace')?.innerText.includes('暂无自动化作业')"),'operations jobs');
   assert.equal(await evaluate("document.querySelector('#sidebar-connection-text').innerText"),'本机已连接');
-  // Keep all footer rows in the visible sidebar on short desktop and mobile windows.
+  // The corner gear and the passive footer must remain inside on short displays.
   for(const width of [1360,390]){
     await cdp('Emulation.setDeviceMetricsOverride',{width,height:420,deviceScaleFactor:1,mobile:false});
     if(width===390)await evaluate("toggleNav(true)");
     await poll(()=>evaluate(`(()=>{
       const side=document.querySelector('.sidebar').getBoundingClientRect();
-      const rows=['#settings','#sidebar-operations','#sidebar-connection','#sidebar-version'].map(id=>document.querySelector(id).getBoundingClientRect());
-      return rows.every(r=>r.width>0&&r.height>0&&r.top>=side.top&&r.bottom<=Math.min(side.bottom,innerHeight)+1&&r.right<=Math.min(side.right,innerWidth)+1)
-        && rows[0].bottom<=rows[1].top&&rows[1].bottom<=rows[2].top;
-    })()`),'compact sidebar footer at '+width+'px');
-    assert.ok(await evaluate(`(()=>{
-      const settings=document.querySelector('#settings'), ops=document.querySelector('#sidebar-operations');
-      const r=selector=>document.querySelector(selector).getBoundingClientRect();
-      return r('#settings').height===r('#sidebar-operations').height &&
-        r('#settings .settings-icon').left===r('#sidebar-operations svg').left &&
-        r('#settings .profile-meta small').left===r('#sidebar-operations .nav-title').left &&
-        getComputedStyle(settings.querySelector('.avatar')).display==='none' &&
-        getComputedStyle(ops).backgroundImage==='none';
-    })()`),'utility rows align at '+width+'px');
+      const gear=document.querySelector('.sidebar > .brand #settings').getBoundingClientRect();
+      const status=document.querySelector('.sidebar-foot #sidebar-connection').getBoundingClientRect();
+      return [gear,status].every(r=>r.width>0&&r.height>0&&r.top>=side.top&&r.bottom<=Math.min(side.bottom,innerHeight)+1&&r.right<=Math.min(side.right,innerWidth)+1)
+        && gear.top<90 && status.bottom>=innerHeight-25;
+    })()`),'settings gear and status on '+width+'px');
     if(width===390)await evaluate("toggleNav(false)");
   }
   await cdp('Emulation.setDeviceMetricsOverride',{width:1360,height:850,deviceScaleFactor:1,mobile:false});

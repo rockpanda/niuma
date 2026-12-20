@@ -397,10 +397,6 @@ function renderNav() {
     if(viewChanged) keepCurrentNavInView(scrollArea);
   }
   lastNavView=view;
-  if($("sidebar-operations")) {
-    const enabled=typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite(),button=$("sidebar-operations");
-    button.hidden=!enabled;if(view==="operations")button.setAttribute("aria-current","page");else button.removeAttribute?.("aria-current");
-  }
   $("profile-name").textContent=data.settings.name;
   $("avatar").textContent=data.settings.name===defaults.name?"工":[...data.settings.name][0];
   $("crumb-current").textContent=currentTitle();
@@ -1329,7 +1325,8 @@ function settings(draft=data.settings,section="workspace") {
   const unavailable=(title,text)=>()=>settingsSubpage(title,'<p class="settings-note" role="status">'+esc(text)+'</p>');
   const tabs=[["workspace","工作区","panels"],["notify","消息与通知","bell"],["ai","AI 模型","spark"],["backup","数据与同步","archive"]];
   const routes={
-    workspace:[["preferences","基础偏好"],["personal-task-tags","标签管理",manageTaskTags]],
+    workspace:[["preferences","基础偏好"],["personal-task-tags","标签管理",manageTaskTags],
+      ...(sqlite?[["personal-about","关于",()=>settingsSubpage("关于牛马罗盘",'<dl class="settings-about"><div><dt>当前版本</dt><dd>'+esc($("sidebar-version")?.textContent??"未知")+'</dd></div><div><dt>工作区</dt><dd>'+esc(data.settings.name)+'</dd></div></dl>')]]:[])],
     notify:[["personal-im-connections","消息接入",sqlite?unavailable("消息接入","微信和钉钉真实接入尚未启用。现有消息仍可在消息收件箱查看和处理。"):openImConnections],
       ["personal-wechat-reminders","提醒计划",openWechatReminders]],
     ai:[["personal-model-settings","AI 模型设置",openReportModelSettings]],

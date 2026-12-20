@@ -18,6 +18,8 @@ const pending=computed(()=>reminders.value.filter(row=>row.readAt===null))
 const visibleReminders=computed(()=>showRead.value?reminders.value:pending.value)
 const beijing=(ms:number)=>new Intl.DateTimeFormat("zh-CN",{timeZone:"Asia/Shanghai",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(ms)
 const visible=ref(8)
+const records=ref<HTMLElement|null>(null)
+function jumpToRecords(){records.value?.scrollIntoView({block:'start'});records.value?.focus({preventScroll:true})}
 let sequence=0,timer:ReturnType<typeof setInterval>|undefined
 async function refresh(){
   const ticket=++sequence;loading.value=true;error.value=''
@@ -39,7 +41,7 @@ watch(()=>props.tasks.length,()=>{visible.value=Math.max(8,Math.min(visible.valu
 </script>
 <template>
   <div class="operations-workspace">
-    <PageHeading title="提醒与运行" summary="查看任务提醒、通知回执与自动化作业" glyph="clock" tone="planning"><button type="button" class="secondary" :disabled="loading" @click="refresh">{{ loading?'读取中…':'刷新记录' }}</button></PageHeading>
+    <PageHeading title="提醒与运行" summary="查看任务提醒、通知回执与自动化作业" glyph="clock" tone="planning"><button type="button" class="secondary" id="view-run-records" @click="jumpToRecords">查看运行记录</button><button type="button" class="secondary" :disabled="loading" @click="refresh">{{ loading?'读取中…':'刷新记录' }}</button></PageHeading>
     <section v-if="result?.reminders" class="operations-panel">
       <header class="operations-heading"><h2>已配置提醒 <small>{{ pending.length }} 条未读</small></h2><button v-if="reminders.length>pending.length" class="secondary" type="button" @click="showRead=!showRead">{{ showRead?'只看未读':'包含已读' }}</button></header>
       <EmptyState v-if="!visibleReminders.length" title="暂无未读提醒" detail="任务和子任务的提醒会显示在这里。联调版不向外部渠道推送。"/>
@@ -62,7 +64,7 @@ watch(()=>props.tasks.length,()=>{visible.value=Math.max(8,Math.min(visible.valu
       </button>
       <button v-if="tasks.length>visible" type="button" class="secondary operations-more" @click="visible+=8">再显示 {{ Math.min(tasks.length-visible,8) }} 项</button>
     </section>
-    <section class="operations-panel">
+    <section ref="records" id="operation-run-records" tabindex="-1" aria-label="运行记录" class="operations-panel">
       <header class="operations-heading"><h2>运行记录</h2><span class="muted">{{ result?.total??0 }} 项</span></header>
       <p v-if="result?.schedulerMode==='simulation'" class="muted">后台模拟运行中，只写入本机模拟回执，不发微信或钉钉。</p>
       <div class="control-segment" role="group" aria-label="运行记录类型"><button type="button" :aria-pressed="kind==='notifications'" @click="choose('notifications')">通知回执</button><button type="button" :aria-pressed="kind==='jobs'" @click="choose('jobs')">自动化作业</button></div>

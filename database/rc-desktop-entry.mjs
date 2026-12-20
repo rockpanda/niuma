@@ -50,7 +50,7 @@ async function selfTest(){
         assert.equal(res.status,status);return res.json();
       };
     }
-    assert.match(await (await fetch(app.origin)).text(),/v1\.3\.0-rc\.5/);
+    assert.match(await (await fetch(app.origin)).text(),/v1\.3\.0-rc\.6/);
     assert.equal((await fetch(app.origin+'/api/workspace')).status,401);
     const request=await session(app.origin);
     assert.equal((await request('/api/workspace')).tasks.length,0);
