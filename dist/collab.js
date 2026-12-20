@@ -1276,15 +1276,17 @@ function openWechatReminders(back) {
         const button=form.querySelector('button[type="submit"]'), f=form.elements;
         if(button.disabled)return;
         const wants=Boolean(f.livePush?.checked);
-        const changeLive=localDesktop&&livePush&&(wants!==livePush.enabled||wants&&livePush.state==="unavailable");
-        if(changeLive&&wants&&!window.confirm("开启后，罗盘运行时会把任务提醒和每日任务简报发送到已绑定的本人微信。是否开启？"))return;
+        const wasOn=livePush?.state==="live"||livePush?.state==="waiting";
+        const changed=localDesktop&&livePush&&wants!==wasOn;
+        if(changed&&wants&&!livePush.bound){status.textContent="请先在「消息接入」绑定本人微信。";return;}
+        if(changed&&wants&&!window.confirm("开启后，罗盘运行时会把任务提醒和每日任务简报发送到已绑定的本人微信。是否开启？"))return;
         button.disabled=true;
         try {
           const result=await workbenchSqliteRequest(path,{
-            expectedRevision:settings.revision,enabled:f.enabled.checked,deadline:f.deadline.checked,
+            expectedRevision:settings.revision,enabled:localDesktop?(changed?wants:settings.enabled):f.enabled.checked,deadline:f.deadline.checked,
             first:Number(f.first.value),second:Number(f.second.value),brief:f.brief.checked,clock:f.clock.value,
             ...(localDesktop?{}:{reports:{expectedRevision:reports.revision,daily:f.daily.checked,dailyClock:f.dailyClock.value,dailyTemplate:f.dailyTemplate.value,weekly:f.weekly.checked,weeklyClock:f.weeklyClock.value,weeklyDay:Number(f.weeklyDay.value),weeklyTemplate:f.weeklyTemplate.value}})});
-          if(changeLive)result.livePush=await workbenchSqliteRequest("/api/settings/wechat-live-push",{enabled:wants,confirmed:true});
+          if(changed)result.livePush=await workbenchSqliteRequest("/api/settings/wechat-live-push",{enabled:wants,confirmed:true});
           if(active())renderPreview(result,"已保存。");
         } catch(error) {
           if(active())status.textContent=error.status===409?"设置已在别处修改。请重新打开本页后保存；本次未覆盖。":error.message;

@@ -495,7 +495,11 @@ try {
   assert.ok(await evaluate("!document.querySelector('.operations-workspace .control-segment,.operations-workspace .empty-mark,#view-run-records')"));
   await clickVisible('.operations-plan button');
   await poll(()=>evaluate("document.querySelector('#wechat-reminders-form')"),'operation settings shortcut');
-  assert.ok(await evaluate("!document.querySelector('#wechat-reminders-form [name=weekly],#wechat-reminders-form [name=daily]')"));
+  assert.ok(await evaluate("!document.querySelector('#wechat-reminders-form [name=weekly],#wechat-reminders-form [name=daily],#wechat-reminders-form [name=enabled]')"));
+  assert.ok(await evaluate("document.querySelectorAll('#wechat-reminders-form [name=livePush]').length===1 && !document.querySelector('#wechat-reminders-form [name=livePush]').checked"));
+  await evaluate("(()=>{const f=document.querySelector('#wechat-reminders-form');f.elements.livePush.checked=true;f.requestSubmit();})()");
+  await poll(()=>evaluate("document.querySelector('#wechat-reminders-status')?.innerText.includes('先在「消息接入」绑定')"),'unbound global switch cannot silently activate sending');
+  await evaluate("document.querySelector('#wechat-reminders-form').elements.livePush.checked=false");
   await evaluate("(()=>{const f=document.querySelector('#wechat-reminders-form');f.elements.clock.value='19:25';f.elements.first.value='12';f.elements.second.value='1';f.requestSubmit();})()");
   await poll(()=>evaluate("document.querySelector('#wechat-reminders-status')?.innerText.includes('已保存')"),'formal plan save');
   const plan=await evaluate("workbenchSqliteRequest('/api/operations').then(x=>({plan:x.notificationPlan,state:x.livePush.state}))");
