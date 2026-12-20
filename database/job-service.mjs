@@ -29,14 +29,15 @@ export function createJobService(db,{clock=Date.now,id=randomUUID,maxAttempts=3,
       return one('SELECT * FROM automation_jobs WHERE kind=? AND idempotency_key=?',kind,key);
     });
   }
-  function claim({kind}={}) {
+  function claim({kind,key}={}) {
     if (kind!==undefined) required(kind,'kind');
+    if (key!==undefined) required(key,'key');
     return transaction(()=>{
       const now=time();
-      sql("UPDATE automation_jobs SET state='failed',lease_until=NULL,last_error_code='LEASE_EXPIRED' WHERE state='running' AND lease_until<=? AND attempt>=?",now,maxAttempts);
+      sql("UPDATE automation_jobs SET state='failed',lease_until=NULL,last_error_code='LEASE_EXPIRED' WHERE state='running' AND lease_until<=? AND attempt>=? AND (? IS NULL OR kind=?) AND (? IS NULL OR idempotency_key=?)",now,maxAttempts,kind??null,kind??null,key??null,key??null);
       const row=one(`SELECT * FROM automation_jobs WHERE attempt<? AND
         ((state='queued' AND run_after<=?) OR (state='running' AND lease_until<=?))
-        AND (? IS NULL OR kind=?) ORDER BY CASE state WHEN 'running' THEN lease_until ELSE run_after END,id LIMIT 1`,maxAttempts,now,now,kind??null,kind??null);
+        AND (? IS NULL OR kind=?) AND (? IS NULL OR idempotency_key=?) ORDER BY CASE state WHEN 'running' THEN lease_until ELSE run_after END,id LIMIT 1`,maxAttempts,now,now,kind??null,kind??null,key??null,key??null);
       if (!row) return null;
       sql("UPDATE automation_jobs SET state='running',attempt=attempt+1,lease_until=? WHERE id=?",integer(now+leaseMs,'leaseUntil'),row.id);
       return get(row.id);
@@ -54,9 +55,10 @@ export function createJobService(db,{clock=Date.now,id=randomUUID,maxAttempts=3,
       return result.changes ? get(id) : null;
     });
   }
-  function cancel(id) {
+  function cancel(id,code=null) {
     required(id,'id');
-    return transaction(()=>sql("UPDATE automation_jobs SET state='cancelled',lease_until=NULL WHERE id=? AND state IN ('queued','running')",id).changes ? get(id):null);
+    if(code!==null) required(code,'cancellation code');
+    return transaction(()=>sql("UPDATE automation_jobs SET state='cancelled',lease_until=NULL,last_error_code=? WHERE id=? AND state IN ('queued','running')",code,id).changes ? get(id):null);
   }
   function historicalGate(channel,scheduleKey) {
     if (channel!=='weixin') return null;

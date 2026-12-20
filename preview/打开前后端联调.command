@@ -11,4 +11,7 @@ if [[ -z "$node_bin" ]] || ! "$node_bin" -e 'process.exit(Number(process.version
   exit 2
 fi
 unset NIUMA_PREVIEW_KEY NIUMA_PREVIEW_HEARING_TOKEN
+if [[ "${1:-}" == "--simulate-notifications" ]]; then
+  exec "$node_bin" database/preview-server.mjs --demo --ui workbench --port 64144 --open --simulate-notifications
+fi
 exec "$node_bin" database/preview-server.mjs --demo --ui workbench --port 64142 --open

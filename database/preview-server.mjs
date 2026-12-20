@@ -12,6 +12,7 @@ import {tmpdir} from 'node:os';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
 import {openDatabase} from './sqlite.mjs';
+import {createNotificationScheduler} from './notification-scheduler.mjs';
 import {createTaskReminderService} from './task-reminder-service.mjs';
 import {createTaskService} from './task-service.mjs';
 import {createCatalogService} from './catalog-service.mjs';
@@ -88,7 +89,7 @@ async function readAttachment(req) {
   return Buffer.concat(chunks,size);
 }
 
-export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,workbenchDirectory,workspaceDirectory,hearingImportToken}={}) {
+export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,workbenchDirectory,workspaceDirectory,hearingImportToken,notificationSimulation=false}={}) {
   if(typeof key!=='string'||key.length<12||key.length>256) throw Error('请设置 12–256 字符的 NIUMA_PREVIEW_KEY');
   if(frontendDirectory&&workbenchDirectory) throw Error('前端模式不能叠加');
   if(workbenchDirectory&&hearingImportToken) throw Error('联调版不能启用真实听记导入');
@@ -193,7 +194,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
           const size=8,pages=Math.max(1,Math.ceil(rows.length/size)),actual=Math.min(requested,pages);
           return send(200,{items:rows.slice((actual-1)*size,actual*size),page:actual,pages,total:rows.length});
         }
-        if(pathname==='/api/operations') return send(200,{...getPreviewOperations(db,{kind:searchParams.get('kind')??'notifications',page}),...(workbenchDirectory?{reminders:reminders.list()}: {})});
+        if(pathname==='/api/operations') return send(200,{...getPreviewOperations(db,{kind:searchParams.get('kind')??'notifications',page}),...(workbenchDirectory?{reminders:reminders.list(),schedulerMode:notificationSimulation?'simulation':'off'}: {})});
       }
       if(pathname==='/api/workspace'&&req.method==='GET') {
         const kind=searchParams.get('kind')??'daily';
@@ -276,9 +277,11 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
 }
 
 function cli() {
-  const {values}=parseArgs({options:{demo:{type:'boolean'},workspace:{type:'string'},port:{type:'string',default:'64130'},ui:{type:'string',default:'classic'},open:{type:'boolean'},help:{type:'boolean'}}});
-  if(values.help) {console.log('用法：node database/preview-server.mjs (--demo | --workspace <迁移结果目录>) [--port 64130] [--ui classic|vue|workbench]');return;}
+  const {values}=parseArgs({options:{demo:{type:'boolean'},workspace:{type:'string'},port:{type:'string',default:'64130'},ui:{type:'string',default:'classic'},open:{type:'boolean'},'simulate-notifications':{type:'boolean'},help:{type:'boolean'}}});
+  if(values.help) {console.log('用法：node database/preview-server.mjs (--demo | --workspace <迁移结果目录>) [--port 64130] [--ui classic|vue|workbench] [--simulate-notifications，仅限 demo workbench]');return;}
   if(Boolean(values.demo)===Boolean(values.workspace)) throw Error('必须且只能选择 --demo 或 --workspace <迁移结果目录>');
+  const simulation=values['simulate-notifications']===true;
+  if(simulation&&(!values.demo||values.ui!=='workbench'))throw Error('模拟调度只允许在合成数据的原界面联调版中运行');
   const generated=process.env.NIUMA_PREVIEW_KEY===undefined;
   const key=generated?randomBytes(9).toString('base64url'):process.env.NIUMA_PREVIEW_KEY;
   if(key.length<12||key.length>256) throw Error('请设置 12–256 字符的 NIUMA_PREVIEW_KEY');
@@ -295,8 +298,8 @@ function cli() {
       throw Error('需要迁移工具完成对账的独立工作区（带 READY.json）');
     }
   }
-  let db;
-  const clean=()=>{if(db) db.close();if(values.demo) rmSync(path,{recursive:true,force:true});};
+  let db,timer,activeTick;
+  const clean=()=>{clearInterval(timer);if(db) db.close();if(values.demo) rmSync(path,{recursive:true,force:true});};
   try {
     db=values.demo?openDatabase(dbPath):openPreviewWorkspace(path,{writable:true});
     if(values.demo) {
@@ -305,18 +308,31 @@ function cli() {
       const date=new Date(Date.now()+28800000).toISOString().slice(0,10);
       tasks.create({title:'核对迁移预演清单',projectId:project.id,listId:list.id,dueDate:date,notes:'这是一条合成示例，不属于真实工作区。'});
       db.prepare('INSERT INTO meetings(id,source_key,title,recorded_at,summary) VALUES(?,?,?,?,?)').run('demo-meeting','demo-meeting-key','示例客户交付 · 迁移沟通',new Date().toISOString(),'会议结论：梳理测试环境迁移范围。\n\n待办事项：核对迁移清单并明确交付时间。');
+      if(simulation) {
+        const at=new Date(Date.now()+28800000).toISOString().slice(0,16);
+        tasks.create({title:'模拟调度：任务与子任务提醒',reminders:[{id:'demo-task',kind:'at',at}],
+          steps:[{id:'demo-check',title:'查看模拟通知回执',done:false,alert:at}]});
+      }
       const adapters=createWorkspaceAdapters(db);
       adapters.acceptDraft({kind:'hearing',scope:'demo',id:'demo-meeting',itemKey:'demo-action',recordId:'demo-meeting',confirmed:true,draft:{title:'示例客户交付：确认迁移范围',dueDate:date}});
       adapters.acceptDraft({kind:'weixin',scope:'demo',id:'demo-message',body:'请跟进测试环境的迁移排期。'});
       adapters.acceptDraft({kind:'dingtalk',scope:'demo',id:'demo-message-2',body:'整理测试方案',draft:{title:'整理测试方案',projectId:project.id,dueDate:date}});
     }
-    const server=createPreviewServer({db,key,frontendDirectory,workbenchDirectory,workspaceDirectory:path,hearingImportToken:workbenchDirectory?undefined:process.env.NIUMA_PREVIEW_HEARING_TOKEN});
+    const server=createPreviewServer({db,key,frontendDirectory,workbenchDirectory,workspaceDirectory:path,notificationSimulation:simulation,hearingImportToken:workbenchDirectory?undefined:process.env.NIUMA_PREVIEW_HEARING_TOKEN});
     server.once('close',clean);
     server.once('error',error=>{clean();console.error(error.code==='EADDRINUSE'?'预览端口已占用':'预览服务无法启动');process.exitCode=1;});
-    for(const signal of ['SIGINT','SIGTERM']) process.once(signal,()=>{server.closeEventStreams();server.close();server.closeIdleConnections();});
+    const scheduler=simulation?createNotificationScheduler(db,{binding:{channel:'simulation',ref:'demo-only'},
+      send:async ({id})=>({outcome:'sent',receipt:'sim-'+id})}):null;
+    const tick=()=>{if(scheduler&&!activeTick)activeTick=scheduler.tick().catch(()=>console.error('模拟调度运行失败')).finally(()=>{activeTick=null;});};
+    for(const signal of ['SIGINT','SIGTERM']) process.once(signal,async()=>{
+      clearInterval(timer);
+      await activeTick;
+      server.closeEventStreams();server.close();server.closeIdleConnections();
+    });
     server.listen(port,'127.0.0.1',()=>{
       console.log('牛马罗盘 v1.3.0 隔离预览：http://127.0.0.1:'+port);
       if(generated)console.log('临时预览口令：'+key);
+      if(scheduler){console.log('后台通知模拟已启用（不访问任何外部渠道）');tick();timer=setInterval(tick,5000);}
       if(values.open&&workbenchDirectory&&process.platform==='darwin') {
         const browser=spawn('/usr/bin/open',['http://127.0.0.1:'+port+'/'],{stdio:'ignore'});
         browser.on('error',()=>{});

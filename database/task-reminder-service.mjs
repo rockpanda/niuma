@@ -5,10 +5,10 @@ export function createTaskReminderService(db,tasks,{clock=Date.now}={}) {
   const read=db.prepare("SELECT entity_id AS alertId,occurred_at AS readAt FROM audit_logs WHERE operation='task_reminder_read'");
   const write=db.prepare("INSERT INTO audit_logs(id,operation,entity_type,entity_id,occurred_at,detail_json) VALUES(?,'task_reminder_read','task',?,?,'{}') ON CONFLICT(id) DO NOTHING");
   const archived=db.prepare('SELECT id FROM lists WHERE archived_at IS NOT NULL OR deleted_at IS NOT NULL');
-  function list() {
+  function list(taskRows=tasks.list()) {
     const excluded=new Set(archived.all().map(row=>row.id));
     const acknowledged=new Map(read.all().map(r=>[r.alertId,r.readAt]));
-    return tasks.list().filter(task=>!excluded.has(task.listId)).flatMap(scheduledTaskAlerts)
+    return taskRows.filter(task=>!excluded.has(task.listId)).flatMap(scheduledTaskAlerts)
       .map(row=>({...row,readAt:acknowledged.get(row.id)??null}))
       .sort((a,b)=>a.at-b.at||a.id.localeCompare(b.id));
   }
