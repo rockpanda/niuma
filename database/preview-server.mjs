@@ -1,3 +1,5 @@
+import {createWorkbenchDingtalk} from './workbench-dingtalk.mjs';
+import {createWorkbenchWeixin} from './workbench-weixin.mjs';
 import {createChannelRehearsalFixture} from './channel-rehearsal-fixture.mjs';
 import {createWorkbenchModelSettings} from './workbench-model-settings.mjs';
 import {createAttachmentService,ATTACHMENT_LIMIT} from './attachment-service.mjs';
@@ -125,6 +127,8 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
   const board=createBoardService(db,{tasks,catalog,clock});
   const attachmentService=workbenchDirectory&&workspaceDirectory?createAttachmentService(db,{tasks,workspaceDirectory,clock}):null;
   const modelSettings=workbenchDirectory&&workspaceDirectory?createWorkbenchModelSettings(workspaceDirectory):null;
+  const personalWechat=localRelease?createWorkbenchWeixin(db,{workspace:workspaceDirectory,clock}):null;
+  const personalDingtalk=localRelease?createWorkbenchDingtalk(db,{workspace:workspaceDirectory,clock}):null;
   const notificationSettings=workbenchDirectory?createNotificationSettings(db,{clock}):null;
   const reportSettings=workbenchDirectory?(reportDeliverySettings??createReportDeliverySettings(db,{clock,templates:reportFixturePolish?.templates})):null;
   const reportCandidates=workbenchDirectory&&notificationSimulation?createReportCandidateWorker(db,{clock,polish:reportFixturePolish,templateFor:reportSettings.templateFor}):null;
@@ -178,6 +182,24 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
       }
       const token=(req.headers.cookie??'').match(/(?:^|;\s*)niuma_preview=([\w-]{43})(?:;|$)/u)?.[1];
       if(!sessions.has(token)) fail(401,'请先解锁预览');
+      if(pathname.startsWith('/api/channels/dingtalk/')&&personalDingtalk) {
+        const action=pathname.slice('/api/channels/dingtalk/'.length);
+        if(searchParams.size)fail(400,'渠道操作不接受查询参数');
+        if(action==='settings'&&req.method==='GET')return send(200,personalDingtalk.status());
+        if(req.method!=='POST'||!['settings','pause'].includes(action))fail(404,'渠道操作不存在');
+        const body=await readBody(req,8192);
+        return send(200,action==='settings'?personalDingtalk.saveAndStart(body):personalDingtalk.pause());
+      }
+      if(pathname.startsWith('/api/channels/weixin/')&&personalWechat) {
+        const action=pathname.slice('/api/channels/weixin/'.length);
+        if(searchParams.size)fail(400,'渠道操作不接受查询参数');
+        if(action==='status'&&req.method==='GET')return send(200,personalWechat.status());
+        if(req.method!=='POST'||!['begin','resume','poll','cancel','pause','disconnect','send'].includes(action))
+          fail(404,'渠道操作不存在');
+        const body=await readBody(req,8192);
+        return send(200,await personalWechat[action](body));
+      }
+
       if(pathname==='/api/settings/ai-models'&&modelSettings) {
         if(searchParams.size)fail(400,'模型设置不接受查询参数');
         if(req.method==='GET')return send(200,modelSettings.status());
@@ -341,6 +363,8 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
   server.closeEventStreams=events.close;
   server.once('close',events.close);
   if(attachmentService)server.once('close',attachmentService.close);
+  if(personalWechat)server.once('close',personalWechat.pause);
+  if(personalDingtalk)server.once('close',personalDingtalk.pause);
   server.tickIntakeAutomation=()=>imAutomation?.tick();
   return server;
 }

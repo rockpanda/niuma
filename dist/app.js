@@ -1327,7 +1327,7 @@ function settings(draft=data.settings,section="workspace") {
   const routes={
     workspace:[["preferences","基础偏好"],["personal-task-tags","标签管理",manageTaskTags],
       ...(sqlite?[["personal-about","关于",()=>settingsSubpage("关于牛马罗盘",'<dl class="settings-about"><div><dt>当前版本</dt><dd>'+esc($("sidebar-version")?.textContent??"未知")+'</dd></div><div><dt>工作区</dt><dd>'+esc(data.settings.name)+'</dd></div></dl>')]]:[])],
-    notify:[["personal-im-connections","消息接入",sqlite?unavailable("消息接入","微信和钉钉真实接入尚未启用。现有消息仍可在消息收件箱查看和处理。"):openImConnections],
+    notify:[["personal-im-connections","消息接入",openImConnections],
       ["personal-wechat-reminders","提醒计划",openWechatReminders]],
     ai:[["personal-model-settings","AI 模型设置",openReportModelSettings]],
     backup:[["local-backup","本地备份"],["open-private-sync","私有同步",sqlite?unavailable("私有同步","当前测试版未启用私有同步，不会连接旧工作区。"):openPrivateSettings],

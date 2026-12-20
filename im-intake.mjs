@@ -377,7 +377,7 @@ export function recoverWorkLogs(state) {
   return added;
 }
 
-export function createImIntake({store,env,fetcher,Socket=globalThis.WebSocket,aiService,autoAiByDefault=false}) {
+export function createImIntake({store,env,fetcher,Socket=globalThis.WebSocket,aiService,autoAiByDefault=false,trustedDingReceive}) {
   const {NIUMA_DING_CLIENT_ID:clientId,NIUMA_DING_CLIENT_SECRET:clientSecret,
     NIUMA_DING_CORP_ID:corpId,NIUMA_DING_OWNER_USER_ID:userId}=env;
   const configured=[clientId,clientSecret,corpId,userId].every(value=>typeof value==='string'&&value.trim());
@@ -612,6 +612,7 @@ export function createImIntake({store,env,fetcher,Socket=globalThis.WebSocket,ai
   async function receive(message) {
     if(!configured||message.conversationType!=='1'||message.chatbotCorpId!==corpId||
       message.senderStaffId!==userId||malformed(message.msgId)) return;
+    if(trustedDingReceive)return trustedDingReceive(message);
     const source=receiveDingText(message);
     if(typeof source!=='string'||!source.trim()||source.length>maxText) {
       await reply(message,'请重新发送一条 4000 字以内的单聊文本。').catch(()=>{});

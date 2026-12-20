@@ -34,6 +34,13 @@ async function sqliteIntakeApi(path,body) {
   const args=new URLSearchParams(query);
   const url=(api,params)=>"/api/"+api+"?"+new URLSearchParams(params);
   const request=workbenchSqliteRequest;
+  const personalWechatRoutes={"im/weixin/outbound":"status","im/weixin/bind":"begin","im/weixin/poll":"poll",
+    "im/weixin/cancel":"cancel","im/weixin/resume":"resume","im/weixin/pause":"pause","im/weixin/disconnect":"disconnect","im/weixin/send":"send"};
+  if(Object.hasOwn(personalWechatRoutes,route))return request("/api/channels/weixin/"+personalWechatRoutes[route],body);
+  if(route==="im/settings")return request("/api/channels/dingtalk/settings",body);
+  if(route==="im/dingtalk/pause"&&body!==undefined)return request("/api/channels/dingtalk/pause",body);
+
+
   if(route==="reports/ai/settings"&&args.get("schema")==="2") return request("/api/settings/ai-models",body);
   if(route==="reports/ai/settings/test"&&body!==undefined) return request("/api/settings/ai-models/test",body);
   if(route==="reports/ai/status"&&body===undefined) return {configured:false};
@@ -53,7 +60,10 @@ async function sqliteIntakeApi(path,body) {
   if(route==="im/inbox"&&body===undefined&&!args.has("pending")) {
     const {items,counts,page,pages,total,months}=await request(url("messages",{page:args.get("page")||"1",q:args.get("q")||"",
       channel:args.get("source")||"",month:args.get("month")||"",group:sqliteImGroups[args.get("group")]??"pending"}));
-    return {items:items.map(sqliteImRow),counts:{inbox:counts.pending,tasks:counts.task,archive:counts.archived},page,pages,total,months,canImport:false,canDeleteArchive:true,canArchiveImported:true};
+    let weixin,dingtalk;
+    await Promise.all([request("/api/channels/weixin/status").then(r=>weixin=r).catch(()=>{}),
+      request("/api/channels/dingtalk/settings").then(r=>dingtalk=r.dingtalk).catch(()=>{})]);
+    return {items:items.map(sqliteImRow),counts:{inbox:counts.pending,tasks:counts.task,archive:counts.archived},page,pages,total,months,weixin,dingtalk,canImport:false,canDeleteArchive:true,canArchiveImported:true};
   }
   if(route==="im/task-source"&&body===undefined) return sqliteImRow(await request(url("messages/detail",{id:args.get("id")})));
   if(route==="im/delete"&&body!==undefined)
@@ -1411,9 +1421,9 @@ function startWechatReminderSync() {
 }
 function weixinStatusText() {
   const connection=imInbox.weixin;
-  if(!connection) return "重启罗盘服务后可扫码连接";
+  if(!connection) return typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()?"当前版本未启用微信接入":"重启罗盘服务后可扫码连接";
   const labels={unbound:"扫码绑定微信 ClawBot",expired:"授权已失效",connecting:"正在连接",
-    connected:"已连接，自动收件中",retrying:"正在重连"};
+    connected:"已连接，自动收件中",retrying:"正在重连",paused:"接收已暂停，绑定仍保留"};
   const last=connection.lastReceived?" · 最近收件 "+imDate.format(new Date(connection.lastReceived)):"";
   return (labels[connection.state]??"暂不可用")+last;
 }
@@ -1432,6 +1442,8 @@ function showImSettings(ui,title,model) {
   settingsSubpageView(title,ui,ui.mountImConnectionsSettings,model);
 }
 async function openWeixinBinding() {
+  const sqlite=typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite();
+  if(sqlite&&!window.confirm("同一个微信只能绑定一个工作台。请先停止 1.2 接收；确认后再在手机扫码。是否继续？"))return;
   const ui=imSettingsRenderer();
   const initial="正在向微信申请二维码…";
   const vm={state:"binding",back:Boolean(activeSettingsSubview()),status:initial,action:"empty",image:""};
@@ -1510,7 +1522,7 @@ async function openWeixinBinding() {
     } catch(error) {failed(error.message);}
   }
   try {
-    const result=await collabApi("im/weixin/bind",{});
+    const result=await collabApi("im/weixin/bind",sqlite?{handoffConfirmed:true}:{});
     id=result.id;
     if(!active()) return cancel();
     if(ui) paint({image:result.image,status:"用本人微信扫一扫，在手机上确认连接 ClawBot"});
@@ -1551,7 +1563,7 @@ function imConnections() {
       ?{state:"offline",login:imInbox.error==="login",back:Boolean(imConnectionsBack)}
       :{state:"status",back:Boolean(imConnectionsBack),wechat:weixinStatusText(),
         wechatAction:wechat==="expired"?"retry":wechat==="unbound"?"connect":imInbox.weixin?"manage":"",
-        dingtalk:labels[imInbox.status]??"连接状态未知",device:imInbox.canImport,
+        dingtalk:labels[imInbox.status]??(imInbox.status==="paused"?"已暂停":"当前版本未接入"),dingAvailable:typeof imInbox.status==="string",dingActive:["connected","connecting","disconnected"].includes(imInbox.status),device:imInbox.canImport,isolated:typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite(),
         autoCreate:imInbox.autoCreate,autoAi:imInbox.autoAi,aiConfigured:Boolean(imInbox.aiConfigured)});
     return;
   }
@@ -1599,7 +1611,9 @@ async function openDingIntakeSettings() {
     const form=event.currentTarget;
     const {clientId,clientSecret,corpId,userId}=form.elements;
     void runCollabAction(event.submitter,async()=>{
-      await collabApi("im/settings",{clientId:clientId.value,clientSecret:clientSecret.value,corpId:corpId.value,userId:userId.value});
+      const sqlite=typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite();
+      if(sqlite&&!window.confirm("请确认旧版钉钉已停止接收，只在当前工作台开启。是否继续？"))return;
+      await collabApi("im/settings",{clientId:clientId.value,clientSecret:clientSecret.value,corpId:corpId.value,userId:userId.value,...(sqlite?{handoffConfirmed:true}:{})});
       await finishImConnectionSettings();
     });
   };
@@ -1749,15 +1763,26 @@ document.addEventListener("click",event=>{
   if(["im-weixin-start","im-weixin-retry","im-weixin-welcome"].includes(button.id)) return void openWeixinBinding();
   if(button.id==="im-weixin-manage") {
     const ui=imSettingsRenderer();
-    if(ui) showImSettings(ui,"微信机器人",{state:"wechat",back:Boolean(activeSettingsSubview()),wechat:weixinStatusText()});
+    if(ui) showImSettings(ui,"微信机器人",{state:"wechat",back:Boolean(activeSettingsSubview()),wechat:weixinStatusText(),
+      isolated:typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite(),paused:imInbox.weixin?.state==="paused"});
     else settingsSubpage("微信机器人",'<div class="im-weixin"><p>'+weixinStatus()+'</p>'+
       '<p>在微信里给 ClawBot 发文字，例如「明天提交川航方案」。开启自动建任务后，行动明确的消息会生成任务，其余留在待确认。</p>'+
       '<div class="modal-foot">'+imChildBackButton()+listButton("断开微信连接","im-weixin-stop","")+'</div></div>');
   }
+  if(button.id==="im-weixin-resume") return void runCollabAction(button,async()=>{
+    if(!window.confirm("请确认旧版已停止接收，同一账号只在这里接收。是否继续？"))return;
+    await collabApi("im/weixin/resume",{handoffConfirmed:true});await finishImConnectionSettings();
+  });
+  if(button.id==="im-weixin-pause") return void runCollabAction(button,async()=>{
+    await collabApi("im/weixin/pause",{});await finishImConnectionSettings();
+  });
   if(button.id==="im-weixin-stop") return void runCollabAction(button,async()=>{
     await collabApi("im/weixin/disconnect",{});
     await finishImConnectionSettings();
     toast("微信已断开，已收到的消息仍可查看");
+  });
+  if(button.id==="im-ding-pause") return void runCollabAction(button,async()=>{
+    await collabApi("im/dingtalk/pause",{});await finishImConnectionSettings();
   });
   if(button.id==="im-ding-settings") return void runCollabAction(button,openDingIntakeSettings);
   if(button.id==="im-use-device") return void runCollabAction(button,async()=>{

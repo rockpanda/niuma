@@ -58,7 +58,7 @@ test('original intake transport uses authenticated SQLite, edits and converts wi
   assert.equal((await api('im/inbox?group=tasks')).items[0].taskId,result.task.id);
   assert.equal((await api('im/task-source?id=message')).text,'测试任务来源原文');
   await assert.rejects(api('im/confirm',{id:'message',title:'不要重复创建'}),{status:409});
-  await assert.rejects(api('im/weixin/send',{text:'不得外发'}),{status:501});
+  await assert.rejects(api('im/weixin/send',{text:'不得外发'}),{status:404});
   assert.equal((await api('hearing/records/delete',{id:'meeting',revision:revised.revision})).deleted,true);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM tasks WHERE deleted_at IS NULL').get().n,2);
 });

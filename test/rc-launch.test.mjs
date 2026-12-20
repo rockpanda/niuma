@@ -10,7 +10,7 @@ import {test} from 'node:test';
 test('RC 持久化测试入口创建隔离空库，重启保留任务且生成新口令、不启用通知',async t=>{
   const root=await mkdtemp(join(tmpdir(),'niuma-rc-test-'));
   t.after(()=>rm(root,{recursive:true,force:true}));
-  for(const name of ['database','ai','dist','im-intake.mjs','archive-search.mjs','integrations.mjs'])await cp(name,join(root,name),{recursive:true});
+  for(const name of ['database','ai','dist','im-intake.mjs','archive-search.mjs','integrations.mjs','weixin.mjs','vendor'])await cp(name,join(root,name),{recursive:true});
   await mkdir(join(root,'preview'));const script='preview/启动测试版.command';
   await cp(script,join(root,script));
   const probe=createServer();probe.listen(0,'127.0.0.1');await once(probe,'listening');

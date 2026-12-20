@@ -134,7 +134,8 @@ try {
   assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.personal-settings-tab')).map(x=>x.innerText.trim())"),
     ['工作区','消息与通知','AI 模型','数据与同步']);
   await clickVisible('#personal-tab-notify');
-  assert.ok(await evaluate("document.querySelector('#personal-settings-subview')?.innerText.includes('微信和钉钉真实接入尚未启用')"));
+  await poll(()=>evaluate("document.querySelector('#personal-settings-subview')?.innerText.includes('当前版本未启用微信接入')"),'RC message connections remain unavailable');
+  assert.ok(await evaluate("!document.querySelector('#im-weixin-start,#im-ding-settings')"));
   assert.ok(await evaluate("document.querySelector('#personal-wechat-reminders')?.innerText.includes('提醒计划')"));
   await clickVisible('#personal-tab-backup');
   await clickVisible('#open-private-sync');

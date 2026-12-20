@@ -53,7 +53,7 @@ async function request(fetcher,origin,path,{body,token,signal,timeout=35000}={})
   return payload;
 }
 
-export function createWeixin({store,fetcher,receive}) {
+export function createWeixin({store,fetcher,receive,receiveBatch}) {
   let binding,reader,timer,sending;
   let state=store.read().weixin?'connecting':'unbound';
   function status() {
@@ -88,9 +88,13 @@ export function createWeixin({store,fetcher,receive}) {
         if(response.msgs!=null&&!Array.isArray(response.msgs)) throw Error('消息格式无效');
         const cursor=nonempty(response.get_updates_buf)?response.get_updates_buf:account.cursor;
         if(response.msgs?.length||cursor!==account.cursor) {
+          const scopedAdded=receiveBatch?await receiveBatch({user:account.user,bot:account.bot},response.msgs??[],signal):null;
+          if(signal.aborted)return;
+          const current=store.read().weixin;
+          if(!current||current.token!==account.token||current.bot!==account.bot||current.user!==account.user)return;
           store.write(next=>{
-            const added=receive(next,response.msgs??[]);
-            for(const msg of response.msgs??[]) {
+            const added=receiveBatch?scopedAdded.added:receive(next,response.msgs??[]);
+            for(const msg of receiveBatch?scopedAdded.context:(response.msgs??[])) {
               if(msg?.message_type!==1||msg.from_user_id!==account.user||msg.group_id||msg.delete_time_ms||
                 (msg.to_user_id&&msg.to_user_id!==account.bot)||!nonempty(msg.context_token)||msg.context_token.length>4096) continue;
               const stamp=Number(msg.create_time_ms)||0;

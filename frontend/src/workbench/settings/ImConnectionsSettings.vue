@@ -16,8 +16,8 @@ defineProps<{ model: ImConnectionsSettingsModel }>()
           <button v-if="model.wechatAction === 'manage'" class="secondary tool-button" id="im-weixin-manage"><SettingsIcon name="gear" />管理连接</button>
           <button v-else-if="model.wechatAction" class="secondary tool-button" id="im-weixin-start"><SettingsIcon name="chat" />{{ model.wechatAction === 'retry' ? '重新扫码' : '扫码连接' }}</button>
         </div>
-        <div><span class="im-mark im-ding" aria-hidden="true"><SettingsIcon name="bolt" /></span><section><strong>企业钉钉</strong><p>{{ model.dingtalk }}</p></section><button class="secondary tool-button" id="im-ding-settings"><SettingsIcon name="gear" />配置机器人</button></div>
-        <div><SettingsIcon name="panels" /><section><strong>任务接收设备</strong><p>{{ model.device ? '本机接收并保存转换后的任务。' : '转换后的任务将同步到指定设备。' }}</p></section><button v-if="!model.device" class="secondary tool-button" id="im-use-device">设为本机</button></div>
+        <div><span class="im-mark im-ding" aria-hidden="true"><SettingsIcon name="bolt" /></span><section><strong>企业钉钉</strong><p>{{ model.dingtalk }}</p></section><button v-if="!model.isolated || model.dingAvailable" class="secondary tool-button" id="im-ding-settings"><SettingsIcon name="gear" />配置机器人</button><button v-if="model.isolated && model.dingActive" class="secondary tool-button" id="im-ding-pause">暂停接收</button></div>
+        <div v-if="!model.isolated"><SettingsIcon name="panels" /><section><strong>任务接收设备</strong><p>{{ model.device ? '本机接收并保存转换后的任务。' : '转换后的任务将同步到指定设备。' }}</p></section><button v-if="!model.device" class="secondary tool-button" id="im-use-device">设为本机</button></div>
         <div v-if="model.autoCreate !== undefined"><SettingsIcon name="checkcircle" /><section><strong>自动建任务</strong><p>微信、钉钉单聊中行动明确的消息会自动转成任务。</p></section><button class="secondary im-auto-toggle" id="im-auto-toggle" role="switch" aria-label="自动建任务" :aria-checked="model.autoCreate">{{ model.autoCreate ? '已开启' : '已关闭' }}</button></div>
         <div v-if="model.autoAi !== undefined"><SettingsIcon name="spark" /><section><strong>AI 补判</strong><p>仅当规则未识别出疑似待办时，把该条新单聊消息提交给配置的模型。{{ model.aiConfigured ? '' : '尚未配置模型。' }}</p></section><button class="secondary im-auto-toggle" id="im-auto-ai-toggle" role="switch" aria-label="AI 补判" :aria-checked="model.autoAi">{{ model.autoAi ? '已开启' : '已关闭' }}</button></div>
       </template>
@@ -38,7 +38,7 @@ defineProps<{ model: ImConnectionsSettingsModel }>()
   <div v-else-if="model.state === 'wechat'" class="im-weixin">
     <p>{{ model.wechat }}</p>
     <p>在微信里给 ClawBot 发文字，例如「明天提交川航方案」。开启自动建任务后，行动明确的消息会生成任务，其余留在待确认。</p>
-    <div class="modal-foot"><button v-if="model.back" class="secondary tool-button" id="im-child-back"><SettingsIcon name="left" />返回消息接入</button><button class="secondary tool-button" id="im-weixin-stop">断开微信连接</button></div>
+    <div class="modal-foot"><button v-if="model.back" class="secondary tool-button" id="im-child-back"><SettingsIcon name="left" />返回消息接入</button><button v-if="model.isolated" type="button" class="secondary tool-button" :id="model.paused ? 'im-weixin-resume' : 'im-weixin-pause'">{{ model.paused ? '继续接收' : '暂停接收' }}</button><button class="secondary tool-button" id="im-weixin-stop">断开微信连接</button></div>
   </div>
   <template v-else>
     <div class="im-weixin" id="im-weixin-bind">
