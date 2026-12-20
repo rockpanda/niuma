@@ -314,7 +314,6 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
         if(searchParams.size)fail(400,'通知设置不接受查询参数');
         if(req.method==='POST'){
           const {reports,...settings}=await readBody(req,64000);
-          if(localRelease&&reports!==undefined)fail(400,'本版本未启用定时 AI 报告，请只保存微信提醒计划。');
           inTransaction(db,()=>{
             notificationSettings.save(settings);
             if(reports!==undefined)reportSettings.save(reports);

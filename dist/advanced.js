@@ -1538,7 +1538,7 @@ function renderPanel() {
   $("metrics").hidden=true;
   if(view==="operations"&&typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) {
     node.replaceChildren();
-    globalThis.NiumaBoardUI?.renderOperations?.(node,{localDesktop:typeof isLocalDesktopLaunch==="function"&&isLocalDesktopLaunch(),settings:()=>openWechatReminders(),load:(kind,page)=>workbenchSqliteRequest("/api/operations?"+new URLSearchParams({kind,page:String(page)})),mark:async id=>{await workbenchSqliteRequest("/api/task-reminders/read",{id});void refreshWorkbenchSqlite();}});
+    globalThis.NiumaBoardUI?.renderOperations?.(node,{localDesktop:typeof isLocalDesktopLaunch==="function"&&isLocalDesktopLaunch(),load:(kind,page)=>workbenchSqliteRequest("/api/operations?"+new URLSearchParams({kind,page:String(page)})),mark:async id=>{await workbenchSqliteRequest("/api/task-reminders/read",{id});void refreshWorkbenchSqlite();}});
     mountedOperations=node;return true;
   }
   if(view==="board"&&boardList&&boardList!=="*"&&(!listFor(boardList)||listState(listFor(boardList))!=="active")) boardList="*";

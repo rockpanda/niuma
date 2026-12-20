@@ -5,7 +5,7 @@ import type { OperationsPage } from '../../api/types'
 import EmptyState from '../../components/EmptyState.vue'
 import {operationLabel,operationReasons as reasons} from '../../composables/operationLabels'
 import {formatDateTime} from '../../composables/dates'
-const props=defineProps<{load:(kind:'notifications'|'jobs',page:number)=>Promise<OperationsPage>;mark?:(id:string)=>Promise<unknown>;localDesktop?:boolean;settings?:()=>void}>()
+const props=defineProps<{load:(kind:'notifications'|'jobs',page:number)=>Promise<OperationsPage>;mark?:(id:string)=>Promise<unknown>;localDesktop?:boolean}>()
 const kind=ref<'notifications'|'jobs'>('notifications'), page=ref(1), result=ref<OperationsPage|null>(null), error=ref(''), loading=ref(false)
 const labels:Record<string,string>={queued:'待执行',running:'执行中',succeeded:'成功',sent:'已发送',unknown:'送达未确认',failed:'失败',cancelled:'已取消'}
 const historic:Record<string,string>={applied:'已核对',rejected:'未执行',pending:'待核对',orphan:'缺关联',superseded:'已有后续状态',conflict:'状态冲突',unsupported:'格式不支持',accepted:'微信已受理',unknown:'送达未确认',failed:'未发送成功'}
@@ -49,13 +49,12 @@ onBeforeUnmount(()=>{sequence++;clearInterval(timer)})
   <div class="operations-workspace">
     <PageHeading title="提醒与运行"  :summary="props.localDesktop ? '看提醒什么时候发、微信是否受理' : '查看任务提醒、通知回执与自动化作业'" glyph="clock" tone="planning"><button type="button" class="secondary" v-if="!props.localDesktop" id="view-run-records" @click="jumpToRecords">查看运行记录</button><button type="button" class="secondary" :disabled="loading" @click="refresh">{{ loading?'读取中…':'刷新记录' }}</button></PageHeading>
     <section v-if="props.localDesktop && plan" class="operations-panel operations-plan">
-      <header class="operations-heading"><h2>微信提醒计划 <small>北京时间</small></h2><button v-if="props.settings" type="button" class="secondary" @click="props.settings()">修改计划</button></header>
+      <header class="operations-heading"><h2>当前提醒计划 <small>北京时间</small></h2></header>
       <dl class="operations-plan-details">
         <div><dt>推送状态</dt><dd>{{ pushStatus }}</dd></div>
         <div><dt>每日任务简报</dt><dd>{{ plan.brief ? '每天 '+plan.clock : '已停用 · '+plan.clock }}</dd></div>
         <div><dt>任务截止提醒</dt><dd>{{ plan.deadline ? '提前 '+[...new Set([plan.first,plan.second])].join('、')+' 小时' : '已停用' }}</dd></div>
       </dl>
-      <p class="muted">{{ result?.livePush?.state==='live' ? '罗盘运行时，按此计划向本人微信推送。' : '这是已保存的设置；启用通知规则和本人微信推送、连接就绪后才会按计划发送。' }}</p>
     </section>
     <section v-if="result?.reminders && (!props.localDesktop || reminders.length)" class="operations-panel">
       <header class="operations-heading"><h2>任务与子任务提醒 <small>{{ pending.length }} 条未读</small></h2><button v-if="reminders.length>pending.length" class="secondary" type="button" @click="showRead=!showRead">{{ showRead?'只看未读':'包含已读' }}</button></header>
