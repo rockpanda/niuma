@@ -40,7 +40,7 @@ const sha=s=>createHash('sha256').update(s).digest();
 const same=(a,b)=>timingSafeEqual(sha(a),sha(b));
 const headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff',
   'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"};
-function previewAssets(frontendDirectory, workbenchDirectory) {
+function previewAssets(frontendDirectory, workbenchDirectory, localRelease=false) {
   const assets=new Map();
   const add=(url,path,mime)=>{
     if(!lstatSync(path).isFile()) throw Error('无效的预览静态文件');
@@ -55,7 +55,7 @@ function previewAssets(frontendDirectory, workbenchDirectory) {
     if(!lstatSync(page).isFile()) throw Error('无效的前端入口');
     const html=readFileSync(page,'utf8')
       .replace('<body>','<body data-workbench-sqlite="true" data-hearing-personal="true" data-niuma-desktop="true">')
-      .replace(/(<span class="sidebar-version" id="sidebar-version" title="当前版本">)[^<]+/,'$1v1.3.0-rc.6')
+      .replace(/(<span class="sidebar-version" id="sidebar-version" title="当前版本">)[^<]+/,localRelease?'$1v1.3.0':'$1v1.3.0-rc.6')
       .replace('  <script defer src="app.js"></script>', '  <script defer src="workbench-sqlite.js"></script>\n  <script defer src="app.js"></script>');
     if(!html.includes('data-workbench-sqlite')||!html.includes('workbench-sqlite.js')) throw Error('缺少原界面联调入口');
     assets.set('/',{content:html,mime:'text/html'});
@@ -100,7 +100,7 @@ async function readAttachment(req) {
   return Buffer.concat(chunks,size);
 }
 
-export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,workbenchDirectory,workspaceDirectory,hearingImportToken,hearingFixture=false,notificationSimulation=false,channelRehearsalFixture=false,reportFixturePolish,reportDeliverySettings,reportDeliverySimulation=false,imFixture=false,imFixtureAssist,projectFixtureAssist,hearingFixtureAssist}={}) {
+export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,workbenchDirectory,workspaceDirectory,localRelease=false,hearingImportToken,hearingFixture=false,notificationSimulation=false,channelRehearsalFixture=false,reportFixturePolish,reportDeliverySettings,reportDeliverySimulation=false,imFixture=false,imFixtureAssist,projectFixtureAssist,hearingFixtureAssist}={}) {
   if(typeof key!=='string'||key.length<12||key.length>256) throw Error('请设置 12–256 字符的 NIUMA_PREVIEW_KEY');
   if(frontendDirectory&&workbenchDirectory) throw Error('前端模式不能叠加');
   if(reportFixturePolish!==undefined&&(!workbenchDirectory||!notificationSimulation||typeof reportFixturePolish!=='function')) throw Error('模型联调仅允许在原界面模拟工作区使用');
@@ -110,7 +110,8 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
   if(hearingFixture&&(!workbenchDirectory||hearingImportToken===undefined)||workbenchDirectory&&!hearingFixture&&hearingImportToken!==undefined) throw Error('原界面听记测试需要显式启用并设置独立凭据');
   if(channelRehearsalFixture&&(!workbenchDirectory||!notificationSimulation))throw Error('渠道演练只允许原界面独立模拟工作区');
   const channelRehearsal=channelRehearsalFixture?createChannelRehearsalFixture(db,{clock}):null;
-  const assets=previewAssets(frontendDirectory,workbenchDirectory);
+  if(localRelease&&(!workbenchDirectory||!workspaceDirectory||notificationSimulation||hearingFixture||imFixture||channelRehearsalFixture))throw Error('本地版不得启用联调或模拟调度');
+  const assets=previewAssets(frontendDirectory,workbenchDirectory,localRelease);
   const assetHeaders=workbenchDirectory?{...headers,'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"}:headers;
   const hearingImport=createPreviewHearingImport(db,{token:hearingImportToken,ownerKey:key,clock,scoped:hearingFixture});
   const tasks=createTaskService(db,{clock}), catalog=createCatalogService(db,{clock}), reports=createReportService(db,{clock});

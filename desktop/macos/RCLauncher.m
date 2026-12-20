@@ -2,13 +2,28 @@
 #import <Security/Security.h>
 #import <sys/stat.h>
 
+#if defined(NIUMA_LOCAL_RELEASE)
+static NSString * const Address = @"http://127.0.0.1:64149/";
+static NSString * const AppLabel = @"牛马罗盘本地版";
+static NSString * const MenuLabel = @"牛马罗盘";
+static NSString * const ListenPort = @"64149";
+#else
 static NSString * const Address = @"http://127.0.0.1:64146/";
+static NSString * const AppLabel = @"牛马罗盘测试版";
+static NSString * const MenuLabel = @"罗盘测试";
+static NSString * const ListenPort = @"64146";
+#endif
 static NSTask *createTask(NSArray<NSString *> *args) {
     NSTask *task = [NSTask new];
     task.executableURL = [[NSBundle.mainBundle.bundleURL URLByAppendingPathComponent:@"Contents/Helpers"] URLByAppendingPathComponent:@"node"];
     NSURL *entry = [NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:@"workbench/database/rc-desktop-entry.mjs"];
     task.arguments = [@[entry.path] arrayByAddingObjectsFromArray:args];
     task.environment = @{@"HOME":NSHomeDirectory(),@"PATH":@"/usr/bin:/bin",@"TMPDIR":NSTemporaryDirectory()};
+#if defined(NIUMA_LOCAL_RELEASE)
+    NSMutableDictionary *localEnvironment=[task.environment mutableCopy];
+    localEnvironment[@"NIUMA_DESKTOP_LOCAL_RELEASE"]=@"1";
+    task.environment=localEnvironment;
+#endif
     return task;
 }
 static NSString *makeKey(void) {
@@ -35,32 +50,32 @@ static NSString *makeKey(void) {
 }
 - (NSMenu *)actions {
     NSMenu *menu=[NSMenu new];
-    for(NSArray *row in @[@[@"打开工作台",NSStringFromSelector(@selector(open:)),@"o"],@[@"复制登录口令",NSStringFromSelector(@selector(copyKey:)),@"c"],@[@"打开测试数据目录",NSStringFromSelector(@selector(data:)),@""],@[@"退出测试版",NSStringFromSelector(@selector(quit:)),@"q"]]){
+    for(NSArray *row in @[@[@"打开工作台",NSStringFromSelector(@selector(open:)),@"o"],@[@"复制登录口令",NSStringFromSelector(@selector(copyKey:)),@"c"],@[@"打开数据目录",NSStringFromSelector(@selector(data:)),@""],@[@"退出罗盘",NSStringFromSelector(@selector(quit:)),@"q"]]){
         NSMenuItem *item=[[NSMenuItem alloc] initWithTitle:row[0] action:NSSelectorFromString(row[1]) keyEquivalent:row[2]];
         item.target=self;[menu addItem:item];
     }
     return menu;
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
-    NSMenu *main=[NSMenu new];NSMenuItem *item=[[NSMenuItem alloc] initWithTitle:@"牛马罗盘测试版" action:nil keyEquivalent:@""];
+    NSMenu *main=[NSMenu new];NSMenuItem *item=[[NSMenuItem alloc] initWithTitle:AppLabel action:nil keyEquivalent:@""];
     item.submenu=[self actions];[main addItem:item];NSApp.mainMenu=main;
     self.status=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
-    self.status.button.title=@"罗盘测试";self.status.menu=[self actions];
+    self.status.button.title=MenuLabel;self.status.menu=[self actions];
     NSURL *appSupport=[[NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask] firstObject];
-    self.support=[appSupport URLByAppendingPathComponent:@"牛马罗盘测试版" isDirectory:YES];
+    self.support=[appSupport URLByAppendingPathComponent:AppLabel isDirectory:YES];
     NSError *error;
     if(![NSFileManager.defaultManager createDirectoryAtURL:self.support withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions:@0700} error:&error]){
-        [self alert:@"无法创建独立测试目录" detail:error.localizedDescription];[NSApp terminate:nil];return;
+        [self alert:@"无法创建独立数据目录" detail:error.localizedDescription];[NSApp terminate:nil];return;
     }
     struct stat sb;
     if(lstat(self.support.fileSystemRepresentation,&sb)!=0 || !S_ISDIR(sb.st_mode) || sb.st_uid!=getuid() || (sb.st_mode&0022)){
-        [self alert:@"测试数据目录不安全" detail:@"请检查独立测试目录，不得使用符号链接或其他用户可写目录。"];[NSApp terminate:nil];return;
+        [self alert:@"数据目录不安全" detail:@"请检查独立数据目录，不得使用符号链接或其他用户可写目录。"];[NSApp terminate:nil];return;
     }
     [self start];
 }
 - (void)start {
     if(self.server||self.quitting)return;
-    self.key=makeKey();if(!self.key){[self alert:@"无法生成登录口令" detail:@"请重启测试版。"];return;}
+    self.key=makeKey();if(!self.key){[self alert:@"无法生成登录口令" detail:@"请重新打开罗盘。"];return;}
     NSTask *task=createTask(@[]);
     NSMutableDictionary *env=[task.environment mutableCopy];
     env[@"NIUMA_RC_DESKTOP_WORKSPACE"]=[self.support URLByAppendingPathComponent:@"workspace" isDirectory:YES].path;
@@ -80,8 +95,8 @@ static NSString *makeKey(void) {
             if([line containsString:@"NIUMA_READY\n"]){
                 s.ready=YES;[received setLength:0];
                 [NSApp activateIgnoringOtherApps:YES];
-                NSAlert *a=[NSAlert new];a.messageText=@"牛马罗盘测试版已启动";
-                a.informativeText=@"测试数据独立保存，与正式版隔离。点击复制口令并打开工作台，在浏览器登录页粘贴即可。";
+                NSAlert *a=[NSAlert new];a.messageText=[AppLabel stringByAppendingString:@"已启动"];
+                a.informativeText=@"数据独立保存，不读取旧版或其它验收工作区。点击复制口令并打开工作台，在浏览器登录页粘贴即可。";
                 [a addButtonWithTitle:@"复制口令并打开"];[a addButtonWithTitle:@"仅打开"];
                 if([a runModal]==NSAlertFirstButtonReturn)[s copyKey:nil];
                 [s open:nil];
@@ -100,8 +115,8 @@ static NSString *makeKey(void) {
             if(s.quitting)return;
             NSString *details;
             @synchronized(errorData){details=[[NSString alloc] initWithData:errorData encoding:NSUTF8StringEncoding];}
-            if([details containsString:@"64146"])[s alert:@"测试端口 64146 已被占用" detail:@"请先关闭另一个测试版或测试脚本，再点击菜单栏「罗盘测试 → 打开工作台」。"];
-            else [s alert:@"测试工作台已停止" detail:@"可从菜单栏重新打开工作台。不会影响正式版。"];
+            if([details containsString:ListenPort])[s alert:[NSString stringWithFormat:@"端口 %@ 已被占用",ListenPort] detail:@"请先关闭使用该端口的实例，再从菜单栏打开工作台。"];
+            else [s alert:@"工作台已停止" detail:@"可从菜单栏重新打开。其他罗盘工作区不受影响。"];
         });
     };
     NSError *error;

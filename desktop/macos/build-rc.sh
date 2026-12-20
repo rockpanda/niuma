@@ -10,15 +10,24 @@ output="$1";shift
 stage="$(mktemp -d /tmp/niuma-native-rc.XXXXXXXX)"
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$output"
-app="$stage/distribution/牛马罗盘测试版.app"
+rc_version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$project/frontend/package.json")"
+if [[ ! "$rc_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]; then echo '候选版本号无效' >&2;exit 2;fi
+baseversion="${rc_version%-rc.*}"
+candidate="${rc_version##*.}"
+version="$rc_version"
+app_name="牛马罗盘测试版"
+bundle_id="com.niuma.compass.desktop.rc"
+binary_build="1300$candidate"
+prefix="Niuma-Compass"
+guide="测试版使用说明.txt"
+if [[ "${NIUMA_LOCAL_RELEASE:-0}" == "1" ]]; then
+  version="$baseversion"; app_name="牛马罗盘本地版"; bundle_id="com.niuma.compass.desktop.local"
+  binary_build="13000"; prefix="Niuma-Compass-Local"; guide="本地版使用说明.txt"
+fi
+app="$stage/distribution/$app_name.app"
 bundle="$app/Contents"
 workbench="$bundle/Resources/workbench"
 mkdir -p "$bundle/MacOS" "$bundle/Helpers" "$workbench"
-# Read the checked-in candidate package version rather than the stable dist HTML version.
-version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$project/frontend/package.json")"
-if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]; then echo '测试版本号无效' >&2;exit 2;fi
-baseversion="${version%-rc.*}"
-candidate="${version##*.}"
 runtimes=()
 node_version=""
 for runtime in "$@"; do
@@ -46,13 +55,14 @@ case "${#arches[@]}:${arches[0]}" in
   *) echo '不支持的架构' >&2;exit 2;;
 esac
 flags=();for arch in "${arches[@]}"; do flags+=(-arch "$arch");done
+if [[ "${NIUMA_LOCAL_RELEASE:-0}" == "1" ]]; then flags+=(-DNIUMA_LOCAL_RELEASE=1);fi
 install -m 644 "$1/LICENSE" "$bundle/Resources/Node-LICENSE.txt"
 install -m 644 "$desktop/Info.plist" "$bundle/Info.plist"
 plist="$bundle/Info.plist"
-for field in CFBundleDisplayName CFBundleName; do /usr/libexec/PlistBuddy -c "Set $field 牛马罗盘测试版" "$plist";done
-/usr/libexec/PlistBuddy -c 'Set CFBundleIdentifier com.niuma.compass.desktop.rc' "$plist"
+for field in CFBundleDisplayName CFBundleName; do /usr/libexec/PlistBuddy -c "Set $field $app_name" "$plist";done
+/usr/libexec/PlistBuddy -c "Set CFBundleIdentifier $bundle_id" "$plist"
 /usr/libexec/PlistBuddy -c "Set CFBundleShortVersionString $baseversion" "$plist"
-/usr/libexec/PlistBuddy -c "Set CFBundleVersion 1300$candidate" "$plist"
+/usr/libexec/PlistBuddy -c "Set CFBundleVersion $binary_build" "$plist"
 /usr/libexec/PlistBuddy -c "Add NIUMAReleaseVersion string $version" "$plist"
 mkdir -p "$workbench/database/migrations" "$workbench/ai" "$workbench/dist"
 install -m 644 "$project"/database/*.mjs "$workbench/database"
@@ -61,7 +71,7 @@ install -m 644 "$project"/ai/*.mjs "$workbench/ai"
 install -m 644 "$project/im-intake.mjs" "$project/archive-search.mjs" "$project/integrations.mjs" "$workbench"
 install -m 644 "$project"/dist/* "$workbench/dist"
 install -m 644 "$project/vendor/LICENSE-Vue.txt" "$bundle/Resources/Vue-LICENSE.txt"
-install -m 644 "$desktop/测试版使用说明.txt" "$stage/distribution/使用说明.txt"
+install -m 644 "$desktop/$guide" "$stage/distribution/使用说明.txt"
 /usr/bin/clang "${flags[@]}" -mmacosx-version-min=13.5 -fobjc-arc -Wall -fmodules-cache-path="$stage/clang-cache" \
   -framework AppKit -framework Security "$desktop/RCLauncher.m" -o "$bundle/MacOS/NiumaCompass"
 /usr/bin/swift -module-cache-path "$stage/swift-cache" -Xcc "-fmodules-cache-path=$stage/swift-cache" "$desktop/AppIcon.swift" "$stage/AppIcon.iconset" "$stage/Fallback.icns"
@@ -80,7 +90,7 @@ for arch in "${arches[@]}"; do
   printf '%s\n' "$result"
   [[ "$result" == *"自检通过（${expected}，内置 Node.js"* ]] || { echo "未确认 $arch 自检实际运行" >&2;exit 1; }
 done
-dest="$output/Niuma-Compass-$version-macOS-$variant.zip"
+dest="$output/$prefix-$version-macOS-$variant.zip"
 [[ ! -e "$dest" ]] || { echo '拒绝覆盖已有发布包' >&2;exit 2; }
 /usr/bin/ditto -c -k --sequesterRsrc "$stage/distribution" "$stage/rc.zip"
 mv "$stage/rc.zip" "$dest"

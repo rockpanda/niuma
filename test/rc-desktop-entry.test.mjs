@@ -15,3 +15,12 @@ test('桌面测试组件通过符号链接路径实际执行自检并恢复任�
   assert.equal(run.status,0,run.stderr);
   assert.match(run.stdout,/牛马罗盘桌面测试版自检通过/);
 });
+
+test('本地正式版的启动器实际执行隔离数据回读和正式版本标签自检',()=>{
+  const entry=fileURLToPath(new URL('../database/rc-desktop-entry.mjs',import.meta.url));
+  const run=spawnSync(process.execPath,[entry,'--self-test'],{
+    env:{...process.env,NIUMA_DESKTOP_LOCAL_RELEASE:'1'},encoding:'utf8',timeout:15000
+  });
+  assert.equal(run.status,0,run.stderr);
+  assert.match(run.stdout,/牛马罗盘本地版自检通过/);
+});
