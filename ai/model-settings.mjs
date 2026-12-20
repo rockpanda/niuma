@@ -117,6 +117,14 @@ export function createModelSettings({dir,env,fetcher,base}) {
       return {label:p.name+' · '+selection.model,host:new URL(p.baseUrl).host,
         target:digest(JSON.stringify([p.id,p.format,p.baseUrl,selection.model]))};
     },
+    automaticTarget(feature) {
+      const resolved=resolveModelRoute(config,feature);
+      if(!resolved)return null;
+      const {route,provider}=resolved;
+      // A credential change is also a new authorization boundary. No credential is exposed.
+      return {label:provider.name+' · '+route.model,host:new URL(provider.baseUrl).host,
+        target:digest(JSON.stringify([provider.id,provider.format,provider.baseUrl,route.model,provider.apiKey]))};
+    },
     async test(input) {
       const {providerId,model,draft}=input;
       const settings=draft===undefined?config:validateModelSettings({providers:[draft],defaultRoute:{providerId,model},routes:{}},config.providers);

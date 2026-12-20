@@ -10,7 +10,7 @@ function stat(path){try{return lstatSync(path);}catch(e){if(e.code==='ENOENT')re
 export function createWorkbenchModelSettings(workspace,{fetcher=fetch}={}) {
   const dir=join(workspace,'model-settings');
   const path=join(dir,'report-ai.json');
-  let service,testing=false,activePort,revision=0;
+  let service,testing=false,activePort,activeSignal,revision=0;
   function localConfig(create=false) {
     const home=stat(workspace);
     if(!home?.isDirectory()||home.isSymbolicLink())fail(409,'模型设置仅能用在独立工作区');
@@ -23,7 +23,8 @@ export function createWorkbenchModelSettings(workspace,{fetcher=fetch}={}) {
       const target=new URL(url);
       const port=Number(target.port||(target.protocol==='https:'?443:80));
       if([4177,64034,64035,64142,64144,64146,64148,65432,activePort].includes(port))throw Error('不使用已有罗盘或测试工作台作为模型接口');
-      const response=await fetcher(url,{...options,redirect:'error'});
+      const signals=[options?.signal,activeSignal].filter(Boolean);
+      const response=await fetcher(url,{...options,redirect:'error',...(signals.length?{signal:AbortSignal.any(signals)}:{})});
       return {ok:response.ok,json:()=>boundedModelJson(response)};
     }});
   }
@@ -34,6 +35,15 @@ export function createWorkbenchModelSettings(workspace,{fetcher=fetch}={}) {
   };
   return {
     status,reportTarget,
+    automaticReportTarget:kind=>['daily','weekly'].includes(kind)?localConfig().automaticTarget(kind):null,
+    async writeAutomaticReport(kind,target,signal,input) {
+      if(!['daily','weekly'].includes(kind)||signal?.aborted||
+        !target||localConfig().automaticTarget(kind)?.target!==target)fail(409,'自动报告的模型授权已变化。');
+      if(testing)fail(409,'模型正在处理另一项请求。');
+      testing=true;activeSignal=signal;activePort=65432;
+      try{return await localConfig().service(kind).writeWorkReport(input);}
+      finally{testing=false;activeSignal=undefined;activePort=undefined;}
+    },
     async writeManualReport(kind,target,serverPort,input){
       if(testing)fail(422,'模型正在处理另一项请求，请稍后再试。');
       if(!['daily','weekly'].includes(kind)||!target||reportTarget(kind)?.target!==target)fail(422,'写作模型配置已变化，未发送素材。');

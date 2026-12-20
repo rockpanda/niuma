@@ -37,17 +37,19 @@ export function renderReportCandidate(data) {
   return text.join('\n');
 }
 
-export function createReportCandidateWorker(db,{clock=Date.now,polish,templateFor,timeoutMs=10000,leaseMs=60000,retryMs=30000}={}) {
+export function createReportCandidateWorker(db,{clock=Date.now,polish,templateFor,materialFor,candidateScopeFor,timeoutMs=10000,leaseMs=60000,retryMs=30000}={}) {
   if(!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>=leaseMs||polish!==undefined&&typeof polish!=='function')throw Error('无效的报告候选工作器配置');
   const reports=createReportService(db,{clock}),jobs=createJobService(db,{clock,leaseMs,retryMs,maxAttempts:2});
   const get=db.prepare('SELECT * FROM report_candidates WHERE kind=? AND period_start=?');
   const getById=db.prepare('SELECT * FROM report_candidates WHERE id=?');
   const modelVerified=id=>Boolean(db.prepare("SELECT 1 FROM audit_logs WHERE id=? AND operation='report_candidate_model_validated' AND entity_id=?").get('report-candidate-model:'+id,id));
   const inputs=(kind,day)=>{
-    const data=reportMaterialFrame(reports.getMaterials(kind,day));
+    const data=materialFor?materialFor(kind,day):reportMaterialFrame(reports.getMaterials(kind,day));
     const template=templateFor?.(data.kind);
-    return {data,template,key:data.kind+':'+data.start,materialKey:digest(template===undefined?data:[data,template]),revision:reports.getReport(data.kind,data.start)?.revision??0};
+    const scope=candidateScopeFor?.(data.kind);
+    return {data,template,scope,key:data.kind+':'+data.start,materialKey:digest(scope===undefined?(template===undefined?data:[data,template]):[data,template,scope]),revision:reports.getReport(data.kind,data.start)?.revision??0};
   };
+  const hasMaterials=data=>Boolean(data.items.length||data.reviews?.length||data.dailyNotes?.length);
   const asCandidate=(row,current)=>row?{id:row.id,kind:row.kind,periodStart:row.period_start,periodEnd:row.period_end,
     baseRevision:row.base_revision,state:row.state,body:row.body,createdAt:row.created_at,
     stale:row.state==='ready'&&(row.material_key!==current.materialKey||row.base_revision!==current.revision)}:null;
@@ -63,7 +65,7 @@ export function createReportCandidateWorker(db,{clock=Date.now,polish,templateFo
       // A single additional scheduled refresh is allowed for a ready candidate
       // whose evidence changed; adopted/discarded/manual drafts cannot be replaced.
       if(row&&!refresh)return {state:row.state,candidate:asCandidate(row,current)};
-      if(!current.data.items.length)return {state:'empty',candidate:null};
+      if(!hasMaterials(current.data))return {state:'empty',candidate:null};
       if(current.data.items.length>200||JSON.stringify(current.data).length>40000)return {state:'too-large',candidate:null};
       const key=current.key+(refresh?':delivery-refresh':'');
       const job=jobs.enqueue({kind:kindOfJob,key});
@@ -84,7 +86,7 @@ export function createReportCandidateWorker(db,{clock=Date.now,polish,templateFo
       if(polish) {
         const controller=new AbortController();
         response=await Promise.race([
-          Promise.resolve().then(()=>polish(structuredClone(current.data),controller.signal,current.template)),
+          Promise.resolve().then(()=>polish(structuredClone(current.data),controller.signal,current.template,current.scope)),
           new Promise(resolve=>{timer=setTimeout(()=>{controller.abort();resolve({state:'unknown'});},timeoutMs);})
         ]);
       } else response={state:'ok',body:renderReportCandidate(current.data)};
@@ -126,7 +128,7 @@ export function createReportCandidateWorker(db,{clock=Date.now,polish,templateFo
     if(candidate)return {state:candidate.state,candidate};
     const job=db.prepare('SELECT state,last_error_code FROM automation_jobs WHERE kind=? AND idempotency_key=?').get(kindOfJob,current.key);
     if(job)return {state:job.state,candidate:null,errorCode:job.last_error_code??null};
-    return {state:!current.data.items.length?'empty':current.data.items.length>200||JSON.stringify(current.data).length>40000?'too-large':'idle',candidate:null};
+    return {state:!hasMaterials(current.data)?'empty':current.data.items.length>200||JSON.stringify(current.data).length>40000?'too-large':'idle',candidate:null};
   }
   function decide({id,action,expectedRevision}={}) {
     if(typeof id!=='string'||id.length>240||!['adopt','discard'].includes(action))throw error(400,'无效的报告候选操作');
