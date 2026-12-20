@@ -241,12 +241,21 @@ function editRule(r) {
     if(f.dateMode.value==="range"&&f.from.value&&f.to.value&&f.from.value>f.to.value) return reportInput(f.to,"结束日期应晚于或等于起始日期");
     const next={id:r?.id??uid(),name:f.name.value.trim(),query:f.query.value.trim(),tag:f.tag.value.trim(),list:f.list.value,
       state:f.state.value,priority:f.priority.value,dateMode:f.dateMode.value,from:f.dateMode.value==="range"?f.from.value:"",to:f.dateMode.value==="range"?f.to.value:"",milestone:f.milestone.checked,attachment:f.attachment.checked};
+    if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) {
+      const {id,...fields}=next;
+      return runWorkbenchSqliteMutation("/api/filters/save",{...fields,...(r?{id:r.id,expectedRevision:r.revision}:{})},"已保存筛选器",{
+        onSaved:result=>{filterId=savedFilterValue(result.filter.id);if(form.isConnected)dialog.close();}
+      });
+    }
     data.customFilters=[...rules().filter(x=>x.id!==next.id),next];
     filterId=savedFilterValue(next.id);
     dialog.close();
     persist("已保存筛选器");
   };
   if(r) $("delete-custom-filter").onclick=()=>{
+    if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite())return runWorkbenchSqliteMutation("/api/filters/delete",{id:r.id,expectedRevision:r.revision},"已删除筛选器",{
+      onSaved:()=>{filterId="";if(plannerFilter===savedFilterValue(r.id))plannerFilter="";if(form.isConnected)dialog.close();}
+    });
     data.customFilters=rules().filter(x=>x.id!==r.id);
     filterId="";
     if(plannerFilter===savedFilterValue(r.id)) plannerFilter="";
@@ -523,6 +532,11 @@ function bindFiles(form,t) {
     }
   };
   draw();
+  if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) {
+    for(const button of host.querySelectorAll("button")) {button.disabled=true;button.title="已有附件仅供核对，暂未接入文件读写";}
+    input.disabled=true;
+    host.parentElement.querySelector(":scope > small").textContent="已有附件信息随数据迁移；联调暂不支持附件上传、下载及移除。";
+  }
 }
 async function saveEditor(form,next) {
   readReminders(form,next);

@@ -20,12 +20,23 @@ async function workbenchSqliteRequest(path,body) {
 function applyWorkbenchSqlite(snapshot) {
   const refs=new Map();
   for(const row of snapshot.taskOrigins??[]) if(!refs.has(row.taskId)) refs.set(row.taskId,row);
+  const attachments=new Map();
+  for(const {taskId,...file} of snapshot.taskAttachments??[]) {
+    const items=attachments.get(taskId)??[];items.push(file);attachments.set(taskId,items);
+  }
   const activities=new Map();
   const labels={created:"创建任务",updated:"更新任务",progress:"记录进展",checklist:"更新子任务",
     complete:"完成任务",reopen:"重新打开任务",close:"关闭任务",restore:"恢复任务",delete:"删除任务"};
   for(const row of snapshot.taskActivities??[]) {
     const items=activities.get(row.taskId)??[];
-    items.push({when:row.whenAt,message:labels[row.kind]??"任务动态"});
+    const label=labels[row.kind]??"任务动态";
+    let detail=typeof row.detail==="string"?row.detail.trim():"";
+    if(row.kind==="updated") {
+      const fields={title:"任务名称",notes:"备注",priority:"优先级",listId:"清单",projectId:"项目",status:"状态",startDate:"开始日期",startTime:"开始时间",dueDate:"截止日期",dueTime:"截止时间",milestone:"交付节点",tags:"标签",steps:"子任务"};
+      const board={todo:"待处理",doing:"进行中",waiting:"等反馈",done:"已完成"};
+      detail=detail.startsWith("board:")?"状态 → "+(board[detail.slice(6)]??detail.slice(6)):detail.split(",").map(field=>fields[field]??field).join("、");
+    }
+    items.push({when:row.whenAt,message:row.kind==="legacy"&&detail?detail:detail?label+"："+detail:label});
     activities.set(row.taskId,items);
   }
   let preferences;
@@ -40,9 +51,21 @@ function applyWorkbenchSqlite(snapshot) {
       projectId:row.projectId??"",priority:Object.hasOwn(priorities,row.priority)?row.priority:"none",date:row.dueDate??"",
       time:row.dueTime??"",startDate:row.startDate??"",startTime:row.startTime??"",done:row.status==="done",stage:status(row),
       closedAt:row.status==="closed"?row.closedAt||1:undefined,completedDate:row.completedDate??"",created:row.createdAt,
-      tags:row.tags??"",milestone:Boolean(row.milestone),steps:row.steps??[],activity:activities.get(row.id)??[],sample:false,
+      tags:row.tags??"",milestone:Boolean(row.milestone),steps:row.steps??[],attachments:attachments.get(row.id)??[],activity:activities.get(row.id)??[],sample:false,
       hearingRecordId:origin?.hearingRecordId,hearingRecordTitle:origin?.hearingRecordTitle};
   });
+  if(snapshot.savedFilters) {
+    data.customFilters=snapshot.savedFilters;
+    if(typeof filterId!=="undefined"&&filterId.startsWith("saved:")&&!data.customFilters.some(row=>"saved:"+row.id===filterId))filterId="";
+    if(typeof plannerFilter!=="undefined"&&plannerFilter.startsWith("saved:")&&!data.customFilters.some(row=>"saved:"+row.id===plannerFilter))plannerFilter="";
+  }
+  if(snapshot.organizer) {
+    data.taskTemplates=snapshot.organizer.templates.filter(row=>!row.id.startsWith("builtin:")).map(row=>({...row,list:row.listId??"",projectId:row.projectId??""})).reverse();
+    data.notes=snapshot.organizer.ideas.map(row=>({id:row.id,title:row.title,type:row.categoryId??"uncategorized",text:row.body,
+      tags:row.tags,url:row.url,updated:row.updatedAt,taskId:row.taskId,revision:row.revision}));
+    data.noteCategories=snapshot.organizer.categories.map(row=>[row.id,row.name]);
+    workbenchSqliteState.ideaCategoryRevisions=new Map(snapshot.organizer.categories.map(row=>[row.id,row.revision]));
+  }
   if(typeof workspaceTaskNumbers!=="undefined") {
     workspaceTaskNumbers.clear();
     for(const task of data.tasks) workspaceTaskNumbers.set(task.id,task.number);

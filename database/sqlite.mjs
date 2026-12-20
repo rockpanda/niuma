@@ -8,7 +8,8 @@ const readMigration = (id, name) => Object.freeze({
 export const migrations = Object.freeze([
   readMigration(1, '001-task-core'),
   readMigration(2, '002-workflow-records'),
-  readMigration(3, '003-organizer')
+  readMigration(3, '003-organizer'),
+  readMigration(4, '004-saved-filters')
 ]);
 const digest = text => createHash('sha256').update(text, 'utf8').digest('hex');
 const ledgerSql = `CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -75,6 +76,19 @@ export function applyMigrations(db, plan = migrations) {
     if (applied.length) db.exec('PRAGMA user_version=' + plan.length);
     return { version:plan.length, applied };
   });
+}
+
+// Read-only verification for isolated previews and older recovery snapshots.
+// An opened workspace must match every applied migration, including checksums.
+export function verifyMigrationHistory(db,{minimum=1}={}) {
+  const application=db.prepare('PRAGMA application_id').get().application_id;
+  const version=db.prepare('PRAGMA user_version').get().user_version;
+  if(application!==appId||version<minimum||version>migrations.length)throw Error('Invalid database schema');
+  const ledger=db.prepare('SELECT id,name,checksum FROM schema_migrations ORDER BY id').all();
+  if(ledger.length!==version||ledger.some((row,i)=>row.id!==migrations[i].id||row.name!==migrations[i].name||row.checksum!==digest(migrations[i].sql))) {
+    throw Error('Database schema migration ledger mismatch');
+  }
+  return version;
 }
 
 export function openDatabase(path) {

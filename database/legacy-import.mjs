@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { openDatabase, inTransaction } from './sqlite.mjs';
+import { importFilterRows } from './filter-service.mjs';
 import { applyLegacyWechatHistory } from './legacy-wechat-sync.mjs';
 import {addLegacyLayoutPreference,legacyLayoutPreference} from './legacy-layout.mjs';
 
@@ -177,6 +178,8 @@ function makePlan(browser, server={}) {
     append('task_templates',[t.id,t.name,json({title:text(t.title),notes:text(t.notes),tags:text(t.tags),dueAfter,steps:t.steps,
       listId:maybe(t.list),projectId:maybe(t.projectId),priority:text(t.priority)||'none'}),1,0]);
   }
+  rows.saved_filters=importFilterRows(browser.customFilters);
+  if(Array.isArray(browser.customFilters)&&rows.saved_filters.length!==browser.customFilters.length) warnings.push({code:'LEGACY_FILTERS_REQUIRE_REVIEW',count:browser.customFilters.length-rows.saved_filters.length});
   append('audit_logs',['migration:browser-extras','import','workspace','legacy-browser',0,safeJson(pick(browser,['taskTemplates','taskTagNames','customFilters','notes','habits','focusLogs','reportSelection','imImportReceipts','imDeletedTaskIds']))]);
   if (confirmedIm.size) warnings.push({code:'LEGACY_IM_RECEIPTS_RETAINED',count:confirmedIm.size});
   const unsupported=['harness'].filter(k=>own(server,k));

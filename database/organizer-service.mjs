@@ -36,7 +36,28 @@ export function createOrganizer(db,{tasks,catalog,clock=Date.now}={}) {
     return row;
   };
   const templateRow=r=>({id:r.id,name:r.name,revision:r.revision,...JSON.parse(r.fields_json)});
-  const ideaRow=r=>({id:r.id,title:r.title,categoryId:r.category_id,body:r.body,tags:r.tags,url:r.url,revision:r.revision,updatedAt:r.updated_at});
+  // Existing v3 migration copies kept the old note/task links in metadata and
+  // the read-only import audit. Resolve them as well as canonical new sources.
+  const legacyLinks=()=>{
+    const row=db.prepare("SELECT detail_json FROM audit_logs WHERE id='migration:browser-extras' AND operation='import'").get();
+    const notes=row?JSON.parse(row.detail_json)?.notes:[];
+    return new Map((Array.isArray(notes)?notes:[]).filter(n=>n&&typeof n.id==='string'&&typeof n.taskId==='string').map(n=>[n.id,n.taskId]));
+  };
+  function ideaLinks(){
+    const links=new Map();
+    const sourceRows=db.prepare(`SELECT s.source_id AS ideaId,t.id AS taskId FROM task_sources s
+      JOIN tasks t ON t.id=s.task_id WHERE s.source_kind='web' AND s.source_scope='organizer:ideas' AND t.deleted_at IS NULL
+      ORDER BY t.created_at DESC,t.id`).all();
+    for(const row of sourceRows)if(!links.has(row.ideaId))links.set(row.ideaId,row.taskId);
+    const legacyRows=db.prepare(`SELECT id,json_extract(legacy_json,'$.sourceNoteId') AS ideaId FROM tasks
+      WHERE deleted_at IS NULL AND json_type(legacy_json,'$.sourceNoteId')='text' ORDER BY created_at DESC,id`).all();
+    for(const row of legacyRows)if(!links.has(row.ideaId))links.set(row.ideaId,row.id);
+    const active=db.prepare('SELECT id FROM tasks WHERE id=? AND deleted_at IS NULL');
+    for(const [ideaId,taskId] of legacyLinks())if(!links.has(ideaId)&&active.get(taskId))links.set(ideaId,taskId);
+    return links;
+  }
+  const ideaRow=(r,links=ideaLinks())=>({id:r.id,title:r.title,categoryId:r.category_id,body:r.body,tags:r.tags,url:r.url,
+    revision:r.revision,updatedAt:r.updated_at,taskId:links.get(r.id)??null});
   const validCategory=id=> {
     id=id==null||id===''?null:field(id,'分类',240,true);
     if(id&&!lookup('idea_categories',id))fail(400,'分类不存在');
@@ -45,8 +66,9 @@ export function createOrganizer(db,{tasks,catalog,clock=Date.now}={}) {
   const refs=(table,id)=>id==null||id===''?null:
     lookup(table,field(id,'归属',240,true))?.id??fail(400,'归属不存在');
   function list(){
+    const links=ideaLinks();
     return {templates:[...db.prepare('SELECT * FROM task_templates ORDER BY updated_at DESC,id').all().map(templateRow),...builtin],
-      ideas:db.prepare('SELECT * FROM ideas ORDER BY updated_at DESC,id').all().map(ideaRow),
+      ideas:db.prepare('SELECT * FROM ideas ORDER BY updated_at DESC,id').all().map(row=>ideaRow(row,links)),
       categories:db.prepare('SELECT * FROM idea_categories ORDER BY rowid').all()};
   }
   function saveTemplate(b) {
@@ -78,7 +100,7 @@ export function createOrganizer(db,{tasks,catalog,clock=Date.now}={}) {
     const name=field(b.name,'分类名称',30,true);
     return inTransaction(db,()=>{
       const id=b.id===undefined?randomUUID():checked('idea_categories',b).id;
-      if(['全部','未分类'].includes(name)||db.prepare('SELECT 1 FROM idea_categories WHERE name=? AND id!=?').get(name,id))fail(409,'分类名称已存在');
+      if(['全部','未分类'].includes(name)||db.prepare('SELECT id,name FROM idea_categories WHERE id!=?').all(id).some(row=>row.name.toLocaleLowerCase()===name.toLocaleLowerCase()))fail(409,'分类名称已存在');
       if(b.id===undefined)db.prepare('INSERT INTO idea_categories VALUES(?,?,1)').run(id,name);
       else db.prepare('UPDATE idea_categories SET name=?,revision=revision+1 WHERE id=?').run(name,id);
       return lookup('idea_categories',id);
@@ -93,24 +115,43 @@ export function createOrganizer(db,{tasks,catalog,clock=Date.now}={}) {
     });
   }
   function fromOrganizer(kind,b) {
+    if(!['templates','ideas'].includes(kind))fail(400,'记录类型无效');
     const id=field(b.id,'编号',240,true), requestKey=field(b.requestKey,'请求编号',100,true);
     return inTransaction(db,()=>{
       const linkedSource={kind:'web',scope:'organizer:'+kind,id,itemKey:requestKey};
       const previous=db.prepare("SELECT task_id FROM task_sources WHERE source_kind='web' AND source_scope=? AND source_id=? AND item_key=?").get(linkedSource.scope,id,requestKey);
-      if(previous)return tasks.get(previous.task_id);
+      if(previous){
+        const task=tasks.get(previous.task_id);
+        if(task.deletedAt!==null)fail(409,'此请求已创建过任务，该任务已删除');
+        return task;
+      }
       const builtinTemplate=kind==='templates'?builtin.find(t=>t.id===id):null;
       if(builtinTemplate&&b.expectedRevision!==0)fail(409,'模板已变更');
       const t=kind==='templates'?(builtinTemplate??templateRow(checked('task_templates',b))):ideaRow(checked('ideas',b));
       const fromIdea=kind==='ideas';
-      const title=field(b.title,'任务名称',240)||t.title||t.name;
-      const notes=fromIdea?[t.body,t.url&&'来源：'+t.url,t.tags&&'标签：'+t.tags].filter(Boolean).join('\n\n'):
-        [t.notes,t.tags&&'标签：'+t.tags].filter(Boolean).join('\n\n');
+      if(fromIdea&&t.taskId)fail(409,'此记录已关联任务，请重新打开记录查看');
       const current=(rows,id)=>rows.some(r=>r.id===id&&!r.archivedAt&&!r.deletedAt)?id:null;
-      const defaults=fromIdea?{}:{projectId:current(catalog.listProjects(),t.projectId),listId:current(catalog.listLists(),t.listId)};
-      const assignment=catalog.matchAssignment({kind:'web',title,notes,...defaults});
-      const task=tasks.create({title,notes,dueDate:fromIdea?null:deadline(clock,t.dueAfter),priority:t.priority??'none',...assignment,actor:'web',source:linkedSource});
-      if(!fromIdea)db.prepare('UPDATE tasks SET legacy_json=? WHERE id=?').run(JSON.stringify({organizer:{templateId:t.id,steps:t.steps,tags:t.tags}}),task.id);
-      return fromIdea?task:tasks.get(task.id);
+      const listByCategory={idea:'bid',need:'project',case:'knowledge',trend:'knowledge'};
+      const defaultTitle=t.title||t.name;
+      const defaultNotes=fromIdea?[t.body,t.url&&'来源：'+t.url].filter(Boolean).join('\n\n'):t.notes;
+      const defaults={title:field(b.title,'任务名称',240)||defaultTitle,notes:defaultNotes,tags:t.tags,
+        dueDate:fromIdea?null:deadline(clock,t.dueAfter),priority:t.priority??'none',
+        ...(!fromIdea?{projectId:current(catalog.listProjects(),t.projectId),listId:current(catalog.listLists(),t.listId),
+          steps:t.steps.map((title,i)=>({id:'step:'+(i+1),title,done:false}))}:
+          {listId:current(catalog.listLists(),listByCategory[t.categoryId])??undefined})};
+      // The original task editor lets the user adjust the preset before saving.
+      // Accept only task fields; provenance and request key are server-owned.
+      let draft=defaults;
+      if(b.draft!==undefined){
+        const allowed=['title','notes','tags','listId','projectId','priority','dueDate','dueTime','startDate','startTime','status','milestone','steps'];
+        if(!b.draft||typeof b.draft!=='object'||Array.isArray(b.draft)||Object.keys(b.draft).some(k=>!allowed.includes(k)))fail(400,'任务表单无效');
+        // In an explicit editor submission, an omitted list means automatic classification.
+        draft={...defaults,...b.draft,listId:b.draft.listId,projectId:b.draft.projectId};
+      }
+      if(draft.status!==undefined&&!['todo','doing','waiting'].includes(draft.status))fail(400,'任务状态无效');
+      if(!['none','low','medium','high'].includes(draft.priority))fail(400,'优先级无效');
+      const assignment=catalog.matchAssignment({kind:'web',title:draft.title,notes:draft.notes??'',projectId:draft.projectId,listId:draft.listId});
+      return tasks.create({...draft,...assignment,manualProjectChoice:draft.projectId===null,actor:'web',source:linkedSource});
     });
   }
   return {list,saveTemplate,saveIdea,saveCategory,deleteTemplate:b=>remove('task_templates',b),deleteIdea:b=>remove('ideas',b),deleteCategory:b=>remove('idea_categories',b),fromOrganizer};

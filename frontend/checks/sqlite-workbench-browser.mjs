@@ -10,6 +10,7 @@ import {createPreviewServer} from '../../database/preview-server.mjs';
 import {createTaskService} from '../../database/task-service.mjs';
 import {createCatalogService} from '../../database/catalog-service.mjs';
 import {createWorkspaceAdapters} from '../../database/workspace-adapters.mjs';
+import {checkSqliteOrganizer} from './sqlite-organizer-parity.mjs';
 import {checkSqliteCatalog} from './sqlite-catalog-parity.mjs';
 
 const root=await mkdtemp(join(tmpdir(),'niuma-sqlite-workbench-browser-'));
@@ -125,6 +126,7 @@ try {
   assert.ok(materials.report.materials.items.some(row=>JSON.stringify(row).includes(done.id)));
 
   await checkSqliteCatalog(evaluate,poll);
+  const organizer=await checkSqliteOrganizer(evaluate,poll);
   await evaluate("navigate('hearing');loadHearingRecords()");
   await poll(()=>evaluate("Boolean(document.querySelector('[data-hearing-record=fixture-meeting]'))"),'hearing list');
   await evaluate("document.querySelector('[data-hearing-record=fixture-meeting]').click()");
@@ -153,7 +155,9 @@ try {
   assert.ok(await evaluate("data.tasks.some(t=>t.id==='"+done.id+"'&&t.done)"));
   assert.equal(createTaskService(db).get(task.id).number,task.number);
   assert.ok(createTaskService(db).get(task.id).deletedAt);
-  console.log('Original Vue workbench ↔ SQLite: auth, task creation/editor/checklist/tags, board stage, completion to report materials, stale conflict, hearing proofread/link, message conversion, delete and restart persistence passed.');
+  assert.ok(await evaluate(`data.taskTemplates.some(t=>t.id===${JSON.stringify(organizer.templateId)})`));
+  assert.equal(await evaluate(`data.notes.find(n=>n.id===${JSON.stringify(organizer.ideaId)})?.taskId`),organizer.linked);
+  console.log('Original Vue workbench ↔ SQLite: auth, task creation/editor/checklist/tags, board stage, completion to report materials, stale conflict, hearing proofread/link, message conversion, template and note conversion, categories, delete and restart persistence passed.');
 } finally {
   socket?.close();
   if(child?.pid&&child.exitCode===null){const exited=once(child,'exit');child.kill();await exited;}

@@ -35,6 +35,10 @@ bash preview/启动预览.command --ui vue
 
 新版预览使用 Vue 3、TypeScript、Pinia、Vue Router 与 Vite，已接通任务、项目、清单、AI 听记、消息收件箱、日历、日报周报、复盘、提醒运行记录及个人显示设置。支持统一日期时间控件、纪要 PNG 下载、SSE 实时更新、消息处理与任务状态联动。打开预览默认定位到北京时间「今日」，也可从侧栏进入近七天、收集箱、四象限、项目看板、周计划、任务模板和灵感管理。真实模型、收件发送、调度和生产迁移仍待正式验收。详细模块职责和运行说明见 [frontend/README.md](frontend/README.md)。
 
+### 原界面 SQLite 联调
+
+集成分支 `integration/workbench-sqlite` 继续以 v1.2.3 原界面布局为基准，Vue 组件逐步替换旧实现，正式数据尚未切换。执行 `bash preview/打开前后端联调.command` 打开独立的 `127.0.0.1:64142` 临时实例，使用自动生成的 12 位口令。模板、灵感及分类、自定义筛选器已接 SQLite；Schema 004 兼容隔离的旧库。具体验收范围见 [原界面联调说明](preview/WORKBENCH-SQLITE.md)。
+
 以下日常使用和安装说明适用于 v1.2.3 稳定基线。实际可下载的安装包以发布页为准。
 
 ## 下载与安装

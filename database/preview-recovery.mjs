@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { openPreviewWorkspace } from './preview-mcp.mjs';
 import { DatabaseSync } from 'node:sqlite';
-import { migrations } from './sqlite.mjs';
+import { verifyMigrationHistory } from './sqlite.mjs';
 
 const recoveryName='RECOVERY.json';
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -36,7 +36,8 @@ function summary(db) {
   requireValue(integrity.length===1&&integrity[0].integrity_check==='ok','Recovery DB failed integrity check');
   requireValue(!db.prepare('PRAGMA foreign_key_check').get(),'Recovery DB contains invalid references');
   const count={}, digests={};
-  for(const table of tracked){
+  const schemaVersion=verifyMigrationHistory(db,{minimum:3});
+  for(const table of [...tracked,...(schemaVersion>=4?['saved_filters']:[])]){
     const rows=db.prepare('SELECT * FROM '+table).all();
     // Stable across SQLite page order and database copies, without displaying business text.
     const values=rows.map(row=>JSON.stringify(row)).sort();
@@ -45,7 +46,7 @@ function summary(db) {
   }
   const highWater=db.prepare('SELECT high_water FROM task_number_sequence').get().high_water;
   requireValue(highWater>=db.prepare('SELECT COALESCE(MAX(number),0) AS max FROM task_numbers').get().max,'Number sequence below existing numbers');
-  return {schemaVersion:db.prepare('PRAGMA user_version').get().user_version,counts:count,highWater,digests};
+  return {schemaVersion,counts:count,highWater,digests};
 }
 function attachments(db,source,dest) {
   const rows=db.prepare('SELECT id,digest,byte_length,storage_key FROM attachments ORDER BY id').all();
@@ -74,7 +75,7 @@ function verifySource(path) {return readJson(join(path,recoveryName));}
 
 export function verifyPreviewRecovery(path) {
   checkWorkspacePath(path);
-  const db=openPreviewWorkspace(path);
+  const db=openPreviewWorkspace(path,{allowOlder:true});
   try{
     const actual=addDigest(summary(db),attachments(db,path));
     requireValue(isManifest(verifySource(path),actual),'Recovery manifest does not match the database and attachments');
@@ -85,7 +86,7 @@ export function verifyPreviewRecovery(path) {
 async function copyWorkspace(source,destination,{restore=false}={}) {
   checkWorkspacePath(source);
   requireValue(typeof destination==='string'&&isAbsolute(destination),'Use an explicit absolute new destination');
-  const from=openPreviewWorkspace(source);
+  const from=openPreviewWorkspace(source,{allowOlder:true});
   let to,created=false;
   try{
     const expected=restore?verifySource(source):null;
@@ -100,7 +101,7 @@ async function copyWorkspace(source,destination,{restore=false}={}) {
     await backup(from,dbPath,{rate:128});
     chmodSync(dbPath,0o600);
     to=new DatabaseSync(dbPath,{readOnly:true});
-    requireValue(to.prepare('PRAGMA application_id').get().application_id===0x4e49554d&&to.prepare('PRAGMA user_version').get().user_version===migrations.length,'Invalid isolated database backup');
+    verifyMigrationHistory(to,{minimum:3});
     const actual=addDigest(summary(to),attachments(to,source,destination));
     if(restore)requireValue(isManifest(expected,actual),'Recovery manifest does not match the restored database and attachments');
     to.close();to=undefined;

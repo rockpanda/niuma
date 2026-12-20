@@ -1,4 +1,5 @@
 import {createBoardService} from './board-service.mjs';
+import {createFilterService} from './filter-service.mjs';
 import {createOrganizer} from './organizer-service.mjs';
 import {readLegacyLayoutPreference} from './legacy-layout.mjs';
 import {createServer} from 'node:http';
@@ -84,7 +85,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
   const hearingImport=createPreviewHearingImport(db,{token:hearingImportToken,ownerKey:key,clock});
   const tasks=createTaskService(db,{clock}), catalog=createCatalogService(db,{clock}), reports=createReportService(db,{clock});
   const intake=createIntakeService(db,{clock});
-  const organizer=createOrganizer(db,{tasks,catalog,clock});
+  const organizer=createOrganizer(db,{tasks,catalog,clock}),filtersService=createFilterService(db,{clock});
   const board=createBoardService(db,{tasks,catalog,clock});
   const sessions=new Map(), ttl=12*3600000, maxSessions=10;
   const events=createPreviewEvents(db,{clock,sessionActive:(token,now)=>(sessions.get(token)??0)>now});
@@ -132,6 +133,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
       if(!sessions.has(token)) fail(401,'请先解锁预览');
       if(pathname==='/api/events'&&req.method==='GET') return events.subscribe(req,res,token,headers);
       if(req.method==='GET') {
+        if(pathname==='/api/filters') return send(200,{filters:filtersService.list()});
         if(pathname==='/api/organizer') return send(200,organizer.list());
         const page=searchParams.get('page')??1, q=searchParams.get('q')??'', id=searchParams.get('id')??'';
         if(pathname==='/api/meetings') return send(200,intake.listMeetings({q,page,month:searchParams.get('month')??''}));
@@ -167,8 +169,10 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
         const taskActivities=workbenchDirectory?db.prepare(
           "SELECT taskId,kind,detail,whenAt FROM (SELECT a.task_id AS taskId,a.kind,a.detail,a.occurred_at AS whenAt,ROW_NUMBER() OVER (PARTITION BY a.task_id ORDER BY a.recorded_at DESC,a.rowid DESC) AS position FROM task_activities a JOIN tasks t ON t.id=a.task_id WHERE t.deleted_at IS NULL) WHERE position<=25 ORDER BY taskId,position"
         ).all():undefined;
-        return send(200,{tasks:tasks.list({includeClosed:true}), projects:catalog.listProjects(),lists:catalog.listLists({includeArchived:Boolean(workbenchDirectory)}),taskOrigins,taskActivities,
-          legacyLayout:readLegacyLayoutPreference(db), report:{draft:reports.getReport(kind,day),materials}, reviews:reports.listReviews({from:materials.periodStart,to:materials.periodEnd}),
+        const taskAttachments=workbenchDirectory?db.prepare(`SELECT a.task_id AS taskId,a.id,a.name,a.mime AS type,a.byte_length AS size
+          FROM attachments a JOIN tasks t ON t.id=a.task_id WHERE t.deleted_at IS NULL ORDER BY a.task_id,a.id`).all():undefined;
+        return send(200,{tasks:tasks.list({includeClosed:true}), projects:catalog.listProjects(),lists:catalog.listLists({includeArchived:Boolean(workbenchDirectory)}),taskOrigins,taskActivities,taskAttachments,
+          organizer:workbenchDirectory?organizer.list():undefined, savedFilters:workbenchDirectory?filtersService.list():undefined, legacyLayout:readLegacyLayoutPreference(db), report:{draft:reports.getReport(kind,day),materials}, reviews:reports.listReviews({from:materials.periodStart,to:materials.periodEnd}),
           kind:materials.kind,day});
       }
       if(req.method==='POST') {
@@ -184,6 +188,8 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
           if(handler)return send(200,handler(body));
         }
 
+        if(pathname==='/api/filters/save') return send(200,{filter:filtersService.save(body)});
+        if(pathname==='/api/filters/delete') return send(200,filtersService.remove(body));
         if(pathname==='/api/tasks/create') {
           const {id:requestedId,title,notes,projectId,listId,dueDate,dueTime,startDate,startTime,priority,status,milestone,tags,steps}=body;
           if(status!==undefined&&!["todo","doing","waiting"].includes(status)) fail(400,"无效的初始任务状态");

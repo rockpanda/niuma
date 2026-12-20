@@ -4,7 +4,7 @@ import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
-import { inTransaction, migrations } from './sqlite.mjs';
+import { inTransaction, migrations, applyMigrations, verifyMigrationHistory } from './sqlite.mjs';
 import { createTaskService } from './task-service.mjs';
 import { createCatalogService } from './catalog-service.mjs';
 import { createReportService } from './report-service.mjs';
@@ -49,7 +49,7 @@ function privateItem(path, directory=false) {
   if (!(directory?st.isDirectory():st.isFile()) || (st.mode&0o022)!==0 || (process.getuid&&st.uid!==process.getuid())) throw Error('Unsafe preview workspace entry');
   return st;
 }
-export function openPreviewWorkspace(path,{writable=false}={}) {
+export function openPreviewWorkspace(path,{writable=false,allowOlder=false}={}) {
   if(typeof path!=='string'||!isAbsolute(path)) throw Error('Specify an absolute migrated workspace path');
   privateItem(path,true);
   const dir=realpathSync(path);
@@ -59,10 +59,15 @@ export function openPreviewWorkspace(path,{writable=false}={}) {
   if(!manifest?.counts || !Number.isSafeInteger(manifest.highWater)) throw Error('Invalid migrated workspace');
   const db=new DatabaseSync(dbPath,{readOnly:!writable});
   try {
-    if (db.prepare('PRAGMA application_id').get().application_id!==0x4e49554d ||
-        db.prepare('PRAGMA user_version').get().user_version!==migrations.length ||
-        !db.prepare("SELECT id FROM audit_logs WHERE id='migration:browser-extras' AND operation='import'").get()) throw Error();
+    const version=verifyMigrationHistory(db,{minimum:3});
+    if(!db.prepare("SELECT id FROM audit_logs WHERE id='migration:browser-extras' AND operation='import'").get())throw Error('Missing migration receipt');
     db.exec('PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON; PRAGMA busy_timeout=3000');
+    if(version!==migrations.length) {
+      // Only explicitly writable, validated isolated copies are upgraded. Old
+      // recovery manifests must be verified against their original schema.
+      if(writable)applyMigrations(db);
+      else if(!allowOlder)throw Error('Workspace requires upgrade');
+    }
     return db;
   } catch {db.close();throw Error('Invalid or incompatible migrated workspace');}
 }

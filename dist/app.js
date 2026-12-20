@@ -898,8 +898,9 @@ function taskEditor(existing,preset) {
     if(sqlite) {
       const draft=nativeWorkbenchDraft(next);
       if(automatic)delete draft.listId;
-      const path=existing?"/api/tasks/update":t.hearingRecordId?"/api/meetings/task":"/api/tasks/create";
-      const body=existing?{id:t.id,expectedRevision:t.sqliteRevision,patch:draft}:t.hearingRecordId?{id:t.hearingRecordId,draft}:{...draft,id:t.id};
+      const path=existing?"/api/tasks/update":t.hearingRecordId?"/api/meetings/task":t.organizerSource?"/api/organizer/"+t.organizerSource.kind+"/task":"/api/tasks/create";
+      const body=existing?{id:t.id,expectedRevision:t.sqliteRevision,patch:draft}:t.hearingRecordId?{id:t.hearingRecordId,draft}:t.organizerSource?
+        {id:t.organizerSource.id,expectedRevision:t.organizerSource.expectedRevision,requestKey:t.id,draft}:{...draft,id:t.id};
       submit.disabled=true;
       try {await runWorkbenchSqliteMutation(path,body,existing?"已保存任务":"已新建任务",{onSaved:()=>{if(form.isConnected)dialog.close();}});}
       finally {submit.disabled=false;}

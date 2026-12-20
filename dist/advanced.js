@@ -881,8 +881,9 @@ function templatePanel() {
       '<p class="empty">暂无自定义模板</p>')+'</div>'+
     '<div class="template-section"><h2>内置模板</h2><div class="template-grid">'+builtinTemplates.map(t=>templateCard(t,false)).join("")+'</div></div>';
 }
+const sqliteOrganizerMode=()=>typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite();
 function templateTaskPreset(t) {
-  return {title:t.title||t.name,list:activeLists().some(l=>l.id===t.list)?t.list:"",
+  return {...(sqliteOrganizerMode()?{organizerSource:{kind:"templates",id:t.id,expectedRevision:t.revision??0}}:{}),title:t.title||t.name,list:activeLists().some(l=>l.id===t.list)?t.list:"",
     projectId:projectFor(t.projectId)?.id??"",priority:t.priority??"none",tags:t.tags,notes:t.notes??"",
     date:validTemplateDays(t.dueAfter)?addDays(currentDay(),t.dueAfter):"",
     steps:t.steps.map(title=>({title,done:false}))};
@@ -938,9 +939,13 @@ function editTemplate(template) {
     if(template&&!saved.some(item=>item.id===template.id)) return toast("模板已删除，请重新打开模板页");
     const next={id:template?.id??uid(),name,title:f.taskTitle.value.trim(),list:f.list.value,projectId:f.projectId.value,
       priority:f.priority.value,dueAfter,tags:f.tags.value.trim(),notes:f.notes.value.trim(),steps};
+    if(sqliteOrganizerMode()) return runWorkbenchSqliteMutation("/api/organizer/templates/save",{
+      ...(template?{id:template.id,expectedRevision:template.revision}:{}),name:next.name,title:next.title,listId:next.list||null,
+      projectId:next.projectId||null,priority:next.priority,dueAfter:next.dueAfter,tags:next.tags,notes:next.notes,steps:next.steps},"已保存模板",{onSaved:()=>{if(form.isConnected)dialog.close();}});
     saveTaskTemplates(template?saved.map(item=>item.id===next.id?next:item):[...saved,next],"已保存模板");
   };
   if(template) $("delete-template").onclick=()=>{
+    if(sqliteOrganizerMode())return runWorkbenchSqliteMutation("/api/organizer/templates/delete",{id:template.id,expectedRevision:template.revision},"已删除模板",{onSaved:()=>{if(form.isConnected)dialog.close();}});
     saveTaskTemplates(customTemplates().filter(item=>item.id!==template.id),"已删除模板",
       ()=>saveTaskTemplates([...customTemplates(),template],"已恢复模板"));
   };
@@ -1012,7 +1017,12 @@ function renderNotes() {
       '<button class="secondary" data-note-task="'+esc(n.id)+'">转为任务</button>')+'</div></article>';
   }).join("")||'<p class="empty">'+(q||noteType!=="all"?"没有匹配的记录":"还没有记录，先记下一条客户反馈或方案灵感。")+'</p>';
 }
-function saveNote(next) {
+function saveNote(next,{onSaved}={}) {
+  if(sqliteOrganizerMode())return runWorkbenchSqliteMutation("/api/organizer/ideas/save",{
+    ...(next.revision?{id:next.id,expectedRevision:next.revision}:{}),title:next.title,
+    categoryId:next.type==="uncategorized"?null:next.type,body:next.text,tags:next.tags,url:next.url},"已保存记录",{
+      onSaved:()=>{noteQuery="";onSaved?.();}
+    });
   if(data.notes.some(n=>n.id===next.id)) data.notes=data.notes.map(n=>n.id===next.id?next:n);
   else data.notes.push(next);
   noteQuery="";
@@ -1021,12 +1031,12 @@ function saveNote(next) {
 function defaultNoteType() {
   return noteType==="all"?(Object.hasOwn(noteCategories(),"idea")?"idea":"uncategorized"):noteType;
 }
-function addQuickNote(form) {
+async function addQuickNote(form) {
   const input=form.elements.title;
   const title=input.value.trim();
   if(!title) return reportInput(input,"请输入标题");
-  saveNote({id:uid(),title,type:defaultNoteType(),text:"",tags:"",url:"",updated:Date.now()});
-  $("note-quick-title").focus();
+  await saveNote({id:uid(),title,type:defaultNoteType(),text:"",tags:"",url:"",updated:Date.now()});
+  $("note-quick-title")?.focus();
 }
 function editNote(note) {
   organizerDialog(note?noteLabels.edit:noteLabels.create,{kind:"note",editing:Boolean(note),categories:Object.entries(noteCategories()),
@@ -1045,11 +1055,16 @@ function editNote(note) {
     if(f.url.value&&!safeSource(f.url.value)) return reportInput(f.url,"请输入 HTTP 或 HTTPS 链接");
     const next={...note,id:note?.id??uid(),title:f.title.value.trim(),type:f.noteType.value,text:f.text.value.trim(),
       tags:f.tags.value.trim(),url:f.url.value.trim(),updated:Date.now()};
+    if(sqliteOrganizerMode()) {
+      const form=event.currentTarget;
+      return saveNote(next,{onSaved:()=>{noteType=next.type;if(form.isConnected)dialog.close();}});
+    }
     noteType=next.type;
     dialog.close();
     saveNote(next);
   };
   if(note) $("note-delete").onclick=()=>{
+    if(sqliteOrganizerMode())return runWorkbenchSqliteMutation("/api/organizer/ideas/delete",{id:note.id,expectedRevision:note.revision},"已删除记录",{onSaved:()=>dialog.close()});
     data.notes=data.notes.filter(n=>n.id!==note.id);
     dialog.close();
     persist("已删除记录",()=>{data.notes.push(note);persist("已恢复记录");});
@@ -1070,6 +1085,10 @@ function manageNoteCategories() {
     event.preventDefault();
     const input=event.currentTarget.elements.categoryName;
     const name=readNoteCategoryName(input);
+    if(name&&sqliteOrganizerMode()) {
+      const form=event.currentTarget;
+      return runWorkbenchSqliteMutation("/api/organizer/categories/save",{name},"已新建分类").then(result=>{if(result&&form.isConnected&&dialog.open)manageNoteCategories();});
+    }
     if(name&&commitOrganizer({...data,noteCategories:[...noteCategoryRows(),[uid(),name]]},"已新建分类")) manageNoteCategories();
   };
 }
@@ -1085,6 +1104,7 @@ function editNoteCategory(id,remove) {
   const category=noteCategoryRows().find(([key])=>key===id);
   if(!category) return;
   const count=data.notes.filter(note=>note.type===id).length;
+  const expectedRevision=sqliteOrganizerMode()?workbenchSqliteState.ideaCategoryRevisions?.get(id):undefined;
   organizerDialog(remove?"删除分类":"重命名分类",{kind:"category",name:category[1],count,remove},()=>'<form id="note-category-edit">'+
     (remove?'<p>删除「'+esc(category[1])+'」后，'+count+' 条记录将移到「未分类」。</p>':
       field("分类名称",'<input name="categoryName" maxlength="30" required'+attr("value",category[1])+'>'))+
@@ -1095,6 +1115,12 @@ function editNoteCategory(id,remove) {
     event.preventDefault();
     const name=remove?"":readNoteCategoryName(event.currentTarget.elements.categoryName,id);
     if(!remove&&!name) return;
+    if(sqliteOrganizerMode()) {
+      const form=event.currentTarget;
+      return runWorkbenchSqliteMutation("/api/organizer/categories/"+(remove?"delete":"save"),{id,expectedRevision,...(remove?{}:{name})},
+        remove?"分类已删除，记录已移到未分类":"已重命名分类",{onSaved:()=>{if(remove&&noteType===id)noteType="uncategorized";}})
+        .then(result=>{if(result&&form.isConnected&&dialog.open)manageNoteCategories();});
+    }
     const rows=remove?noteCategoryRows().filter(([key])=>key!==id):noteCategoryRows().map(row=>row[0]===id?[id,name]:row);
     const notes=remove?data.notes.map(note=>note.type===id?{...note,type:"uncategorized"}:note):data.notes;
     const previousType=noteType;
@@ -1106,7 +1132,7 @@ function editNoteCategory(id,remove) {
 function noteToTask(n) {
   const listByType={idea:"bid",need:"project",case:"knowledge",trend:"knowledge",memo:""};
   const list=listByType[n.type];
-  taskEditor(null,{title:n.title,tags:n.tags,notes:[n.text,n.url].filter(Boolean).join("\n").slice(0,3000),list:listFor(list)?list:"",sourceNoteId:n.id});
+  taskEditor(null,{...(sqliteOrganizerMode()?{organizerSource:{kind:"ideas",id:n.id,expectedRevision:n.revision}}:{}),title:n.title,tags:n.tags,notes:[n.text,n.url].filter(Boolean).join("\n").slice(0,3000),list:listFor(list)?list:"",sourceNoteId:n.id});
 }
 const reviewFields=[["wins","成果与收获"],["issues","卡点与改进"],["next","下一步"]];
 const reviewValues=(form,trim=false)=>Object.fromEntries(reviewFields.map(([key])=>[key,trim?form[key].value.trim():form[key].value]));
