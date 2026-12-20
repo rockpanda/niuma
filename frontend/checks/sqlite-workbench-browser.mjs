@@ -114,11 +114,13 @@ try {
     if(result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description??result.exceptionDetails.text);
     return result.result.value;
   }
-  async function clickVisible(selector) {
+  async function clickVisible(selector,{between}={}) {
     const point=await poll(()=>evaluate('(()=>{const el=document.querySelector('+JSON.stringify(selector)+');if(!el)return;'+
       'el.scrollIntoView({block:"center",inline:"nearest"});const {x,y,width,height}=el.getBoundingClientRect();'+
       'const p={x:x+width/2,y:y+height/2};if(el.contains(document.elementFromPoint(p.x,p.y)))return p;})()'),'clickable '+selector);
-    for(const type of ['mousePressed','mouseReleased'])await cdp('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1});
+    await cdp('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',clickCount:1});
+    if(between)await between();
+    await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',clickCount:1});
   }
   const signIn=async()=>{
     await poll(()=>evaluate("Boolean(document.querySelector('#workbench-sqlite-unlock'))"),'SQLite unlock dialog');

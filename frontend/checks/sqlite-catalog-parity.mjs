@@ -28,7 +28,11 @@ export async function checkSqliteCatalog(evaluate,poll,{clickVisible,setWidth,fi
     await clickVisible('.project-profile [data-project-metric="allTasks"]')
     assert.equal(await evaluate('Boolean(document.querySelector('+JSON.stringify(metricRow(panel,target.id))+'))'),true)
     assert.equal(await evaluate('Boolean(document.querySelector('+JSON.stringify(metricRow(panel,other.id))+'))'),false)
-    await clickVisible(metricRow(panel,target.id))
+    await clickVisible(metricRow(panel,target.id),{between:async()=>{
+      const selector=JSON.stringify(metricRow(panel,target.id));
+      assert.equal(await evaluate(`(async()=>{const row=document.querySelector(${selector});await refreshWorkbenchSqlite();return row===document.querySelector(${selector})})()`),true,
+        'unchanged SQLite refresh must not replace the pressed metric row at '+width+'px');
+    }})
     await poll(()=>evaluate("document.querySelector('#task-form')?.elements.title.value==="+JSON.stringify(target.title)),'correct task from project metric')
     await evaluate("document.querySelector('#dialog').close();navigate('projects')")
     await clickVisible('[data-project-metric="late"]')

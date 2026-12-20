@@ -102,6 +102,12 @@ function observeWorkbenchConnection() {
   });
   stream.onerror=()=>setWorkbenchConnection("offline");
 }
+// A polling read that makes no visible change must not remount interactive
+// rows between pointer-down and pointer-up (or discard their keyboard focus).
+function sqliteWorkbenchProjection() {
+  return JSON.stringify([data.lists,data.projects,data.tasks,data.sqliteReminders,data.customFilters,
+    data.taskTemplates,data.notes,data.noteCategories,workbenchSqliteState.attachmentFiles]);
+}
 async function refreshWorkbenchSqlite() {
   if(!isWorkbenchSqlite()) return false;
   if(workbenchSqliteState.request) {
@@ -113,10 +119,11 @@ async function refreshWorkbenchSqlite() {
   try {
     const snapshot=await request;
     const first=!workbenchSqliteState.authenticated;
+    const before=first?null:sqliteWorkbenchProjection();
     applyWorkbenchSqlite(snapshot);
     workbenchSqliteState.authenticated=true;
     setWorkbenchConnection("connected");observeWorkbenchConnection();
-    render();
+    if(first||before!==sqliteWorkbenchProjection()) render();
     if(first&&view==="reports"&&typeof openReportWorkspace==="function") openReportWorkspace();
     return true;
   } catch(error) {
