@@ -1325,12 +1325,16 @@ function manageTaskTags(back,edit="",remove=false,prefs={query:"",page:1}) {
 }
 function settings(draft=data.settings,section="workspace") {
   const s=data.settings;
-  const tabs=[["workspace","工作区","panels"],["notify","消息与通知","bell"],["ai","AI 模型","spark"],["backup","数据与备份","archive"]];
+  const sqlite=typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite();
+  const unavailable=(title,text)=>()=>settingsSubpage(title,'<p class="settings-note" role="status">'+esc(text)+'</p>');
+  const tabs=[["workspace","工作区","panels"],["notify","消息与通知","bell"],["ai","AI 模型","spark"],["backup","数据与同步","archive"]];
   const routes={
     workspace:[["preferences","基础偏好"],["personal-task-tags","标签管理",manageTaskTags]],
-    notify:[["personal-im-connections","消息接入",openImConnections],["personal-wechat-reminders","微信通知",openWechatReminders],...(typeof harnessAvailable==="function"&&harnessAvailable()?[["personal-harness","DeepSeek Harness",openHarnessSettings]]:[])],
+    notify:[["personal-im-connections","消息接入",sqlite?unavailable("消息接入","微信和钉钉真实接入尚未启用。现有消息仍可在消息收件箱查看和处理。"):openImConnections],
+      ["personal-wechat-reminders","提醒计划",openWechatReminders]],
     ai:[["personal-model-settings","AI 模型设置",openReportModelSettings]],
-    backup:[["local-backup","本地备份"],["open-private-sync","私有同步",openPrivateSettings]]
+    backup:[["local-backup","本地备份"],["open-private-sync","私有同步",sqlite?unavailable("私有同步","当前测试版未启用私有同步，不会连接旧工作区。"):openPrivateSettings],
+      ...(typeof harnessAvailable==="function"&&harnessAvailable()?[["personal-harness","高级接入",sqlite?unavailable("高级接入 · DeepSeek Harness","当前测试版未启用真实 Harness 接入，不会读取或复用旧授权。"):openHarnessSettings]]:[])]
   };
   if(!Object.hasOwn(routes,section)) section="workspace";
   const selected=Object.fromEntries(Object.entries(routes).map(([id,rows])=>[id,rows[0][0]]));

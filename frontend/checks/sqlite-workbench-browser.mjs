@@ -130,6 +130,19 @@ try {
   await cdp('Emulation.setDeviceMetricsOverride',{width:1360,height:850,deviceScaleFactor:1,mobile:false});
   await cdp('Page.navigate',{url:address});
   await signIn();
+  await evaluate("settings()");
+  assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.personal-settings-tab')).map(x=>x.innerText.trim())"),
+    ['工作区','消息与通知','AI 模型','数据与同步']);
+  await clickVisible('#personal-tab-notify');
+  assert.ok(await evaluate("document.querySelector('#personal-settings-subview')?.innerText.includes('微信和钉钉真实接入尚未启用')"));
+  assert.ok(await evaluate("document.querySelector('#personal-wechat-reminders')?.innerText.includes('提醒计划')"));
+  await clickVisible('#personal-tab-backup');
+  await clickVisible('#open-private-sync');
+  assert.ok(await evaluate("document.querySelector('#personal-settings-subview')?.innerText.includes('当前测试版未启用私有同步')"));
+  await clickVisible('#personal-harness');
+  assert.ok(await evaluate("document.querySelector('#personal-settings-subview')?.innerText.includes('当前测试版未启用真实 Harness 接入')"));
+  await evaluate("document.querySelector('#dialog').close()");
+
   await evaluate("settings(data.settings,'ai')");
   await clickVisible('#model-provider-add');
   await evaluate(`(()=>{for(const [id,value] of Object.entries({'model-provider-name':'合成测试接口','model-provider-url':'http://127.0.0.1:65432/v1',

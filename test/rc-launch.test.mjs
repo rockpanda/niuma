@@ -31,7 +31,7 @@ test('RC 持久化测试入口创建隔离空库，重启保留任务且生成�
       proc.stdout.on('data',read);proc.once('exit',early);
     });
     assert.notEqual(key,env.NIUMA_PREVIEW_KEY);
-    assert.match(await (await fetch(origin)).text(),/v1\.3\.0-rc\.3/);
+    assert.match(await (await fetch(origin)).text(),/v1\.3\.0-rc\.4/);
     const res=await fetch(origin+'/api/session',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({key})});
     assert.equal(res.status,200);
     const cookie=res.headers.get('set-cookie').split(';')[0];

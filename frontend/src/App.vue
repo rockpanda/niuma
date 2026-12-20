@@ -129,7 +129,7 @@ async function connect(){if(await store.login(key.value))key.value=''}
         <UiButton type="submit" variant="primary" :disabled="store.busy">{{ store.busy ? '连接中…' : '连接' }}</UiButton>
       </form>
       <p v-if="store.notice" role="status" class="auth-notice">{{ store.notice }}</p>
-      <span class="version-label">v1.3.0-rc.3 · 独立测试</span>
+      <span class="version-label">v1.3.0-rc.4 · 独立测试</span>
     </section>
   </main>
   <div v-else class="classic-shell" :class="{'nav-open':navigationOpen}">
@@ -156,7 +156,7 @@ async function connect(){if(await store.login(key.value))key.value=''}
           <span class="classic-avatar">{{ preferences.settings.workspaceName==='我的工作空间'?'工':Array.from(preferences.settings.workspaceName)[0] }}</span><span><strong>{{ preferences.settings.workspaceName }}</strong><small>个人设置</small></span><WorkspaceIcon name="settings"/>
         </RouterLink>
         <RouterLink class="classic-nav-link operations-link" :to="{name:'operations'}" :aria-current="navId==='operations'?'page':undefined"><WorkspaceIcon name="bell"/><span>提醒与运行</span></RouterLink>
-        <div class="classic-connection" role="status"><span class="connection-dot" :class="{offline:!store.online&&!connected}"/><span>{{ connected ? '实时同步' : store.online ? '轮询同步' : '连接中断' }}</span><span class="version-label">v1.3.0-rc.3</span></div>
+        <div class="classic-connection" role="status"><span class="connection-dot" :class="{offline:!store.online&&!connected}"/><span>{{ connected ? '实时同步' : store.online ? '轮询同步' : '连接中断' }}</span><span class="version-label">v1.3.0-rc.4</span></div>
       </div>
     </aside>
     <main class="classic-main">
