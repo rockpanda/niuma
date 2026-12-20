@@ -50,16 +50,22 @@ async function selfTest(){
         assert.equal(res.status,status);return res.json();
       };
     }
-    assert.match(await (await fetch(app.origin)).text(),/v1\.3\.0-rc\.2/);
+    assert.match(await (await fetch(app.origin)).text(),/v1\.3\.0-rc\.3/);
     assert.equal((await fetch(app.origin+'/api/workspace')).status,401);
     const request=await session(app.origin);
     assert.equal((await request('/api/workspace')).tasks.length,0);
     assert.equal((await request('/api/operations')).schedulerMode,'off');
+    const models='/api/settings/ai-models';
+    assert.deepEqual((await request(models)).providers,[]);
+    const route={providerId:'standalone-test',model:'fixture-only'};
+    assert.equal((await request(models,{providers:[{id:route.providerId,name:'自检接口',format:'openai',
+      baseUrl:'http://127.0.0.1:65530/v1',apiKey:'',noKey:true,models:[route.model]}],defaultRoute:route,routes:{}})).automaticUse,false);
     const task=(await request('/api/tasks/create',{title:'独立桌面版自检任务'},201)).task;
     await app.close();app=await startDesktopCandidate({workspace,key,port:0});
     const reopened=await session(app.origin);
     assert.ok((await reopened('/api/workspace')).tasks.some(row=>row.id===task.id&&row.number===task.number));
     assert.equal((await reopened('/api/operations')).total,0);
+    assert.deepEqual((await reopened(models)).defaultRoute,route);
     console.log('牛马罗盘桌面测试版自检通过（'+process.arch+'，内置 Node.js '+process.version+'，持久化、权限、模拟隔离）');
   }finally{await app?.close();rmSync(root,{recursive:true,force:true});}
 }
