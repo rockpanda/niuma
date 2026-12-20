@@ -73,11 +73,15 @@ export function createJobService(db,{clock=Date.now,id=randomUUID,maxAttempts=3,
     const prior=checkLegacyWechatOutbound(db,{scheduleKey:key});
     return prior.blocked?prior:null;
   }
-  function queueNotification({channel,bindingRef,scheduleKey}) {
+  function queueNotification({channel,bindingRef,scheduleKey,alternate}) {
     required(channel,'channel'); required(bindingRef,'bindingRef'); required(scheduleKey,'scheduleKey');
     return transaction(()=>{
-      const historical=historicalGate(channel,scheduleKey);
+      const historical=historicalGate(channel,scheduleKey)||(alternate&&historicalGate(channel,alternate));
       if(historical) return {id:null,...historical};
+      if(alternate) {
+        const prior=one("SELECT * FROM notifications WHERE channel=? AND binding_ref=? AND schedule_key=? AND state IN ('sent','unknown')",channel,bindingRef,alternate);
+        if(prior)return prior;
+      }
       sql("INSERT INTO notifications(id,channel,binding_ref,schedule_key,state) VALUES(?,?,?,?,'queued') ON CONFLICT(channel,binding_ref,schedule_key) DO NOTHING",id(),channel,bindingRef,scheduleKey);
       return one('SELECT * FROM notifications WHERE channel=? AND binding_ref=? AND schedule_key=?',channel,bindingRef,scheduleKey);
     });

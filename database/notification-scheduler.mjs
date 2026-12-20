@@ -33,12 +33,12 @@ function capLines(lines) {
 // A verified single-recipient transport must be injected explicitly. This module
 // never accesses live credentials, performs HTTP, or chooses a recipient itself.
 export function createNotificationScheduler(db,{binding,send,clock=Date.now,policy,
-  retryMs=30000,leaseMs=60000,deliveryTimeoutMs=10000,maxAttempts=3,batchSize=12}={}) {
+  retryMs=30000,leaseMs=60000,readPolicy,deliveryTimeoutMs=10000,maxAttempts=3,batchSize=12}={}) {
   if(!binding||!['weixin','dingtalk','simulation'].includes(binding.channel)||typeof binding.ref!=='string'||
     !binding.ref.trim()||binding.ref.length>160||typeof send!=='function')throw new TypeError('需要固定的已验证通知绑定与发送器');
   if(!Number.isInteger(batchSize)||batchSize<1||batchSize>50||!Number.isSafeInteger(deliveryTimeoutMs)||
     deliveryTimeoutMs<=0||deliveryTimeoutMs>=leaseMs||!Number.isInteger(maxAttempts)||maxAttempts<1||maxAttempts>3||retryMs<1)throw new TypeError('无效的通知工作器限制');
-  const {channel,ref}=binding, options=policyValues(policy);
+  const {channel,ref}=binding, defaultOptions=policyValues(policy);
   const tasks=createTaskService(db,{clock}), reminders=createTaskReminderService(db,tasks,{clock});
   const reports=createReportService(db,{clock});
   const jobs=createJobService(db,{clock,retryMs,leaseMs,maxAttempts});
@@ -49,18 +49,28 @@ export function createNotificationScheduler(db,{binding,send,clock=Date.now,poli
   let ticking=false;
 
   function plans(now) {
-    const plan=new Map(), excluded=new Set(archived.all().map(x=>x.id));
+    const setting=readPolicy?.();
+    const plan=new Map();
+    if(setting?.enabled===false)return plan;
+    const policyIdentity=setting?JSON.stringify(setting):null;
+    const options=setting?policyValues(setting):defaultOptions;
+    const excluded=new Set(archived.all().map(x=>x.id));
     const visible=tasks.list().filter(x=>!excluded.has(x.listId));
     const open=new Map(visible.filter(x=>x.status!=='done').map(x=>[x.id,x]));
-    const add=(scheduleKey,at,body,type)=>{
-      if(!Number.isSafeInteger(at)||at>now||at<now-options.grace)return;
+    const add=(scheduleKey,at,body,type,alternate)=>{
+      const since=Math.max(setting?.enabledSince??0,type==='deadline'?setting?.deadlineSince??0:type==='brief'?setting?.briefSince??0:0);
+      if(!Number.isSafeInteger(at)||at>now||at<now-options.grace||(since&&at<=since))return false;
       const key=scope+sha(scheduleKey);
-      if(!plan.has(key))plan.set(key,{key,scheduleKey,at,type,body});
+      if(!plan.has(key))plan.set(key,{key,scheduleKey,at,type,body,alternate,policyIdentity});
+      return true;
     };
+    const taskReminderKey=(id,at)=>'reminder:'+sha(['task',id,null,at]);
+    const deadlineKey=(task,deadline,offset)=>legacyWechatScheduleKey({kind:'due',taskId:task.id,deadline,offset});
     const deadlinePlan=(task,deadline,offset)=>{
-      if(now>=deadline&&offset>0)return;
-      add(legacyWechatScheduleKey({kind:'due',taskId:task.id,deadline,offset}),deadline-offset*60*minute,
-        ()=>capLines(['【牛马罗盘】任务截止提醒','#'+task.number+' '+title(task.title),'截止 '+beijing(deadline)+'（北京时间）']), 'deadline');
+      if(now>=deadline&&offset>0)return false;
+      const at=deadline-offset*60*minute;
+      return add(deadlineKey(task,deadline,offset),at,
+        ()=>capLines(['【牛马罗盘】任务截止提醒','#'+task.number+' '+title(task.title),'截止 '+beijing(deadline)+'（北京时间）']), 'deadline',taskReminderKey(task.id,at));
     };
     for(const task of open.values()) {
       if(!task.dueDate||!task.dueTime)continue;
@@ -73,12 +83,11 @@ export function createNotificationScheduler(db,{binding,send,clock=Date.now,poli
       if(!task)continue;
       const deadline=task.dueDate&&task.dueTime?moment(task.dueDate,task.dueTime):NaN;
       const offset=(deadline-row.at)/(60*minute);
-      if(row.kind==='task'&&options.leadHours.includes(offset)) {
-        deadlinePlan(task,deadline,offset);continue;
-      }
+      if(row.kind==='task'&&options.leadHours.includes(offset)&&deadlinePlan(task,deadline,offset))continue;
+      const alternate=row.kind==='task'&&Number.isFinite(offset)&&offset>=0&&offset<=168?deadlineKey(task,deadline,offset):undefined;
       add('reminder:'+sha([row.kind,row.taskId,row.kind==='step'?row.id:null,row.at]),row.at,
         ()=>capLines(['【牛马罗盘】'+(row.kind==='step'?'子任务提醒':'任务提醒'),'#'+row.number+' '+title(row.title),
-          '提醒时间 '+beijing(row.at)+'（北京时间）']), 'reminder');
+          '提醒时间 '+beijing(row.at)+'（北京时间）']), 'reminder',alternate);
     }
     function digest(type,date) {
       const material=reports.getMaterials(type==='weekly'?'weekly':'daily',date);
@@ -106,11 +115,12 @@ export function createNotificationScheduler(db,{binding,send,clock=Date.now,poli
 
   function reserve(plan) {
     return inTransaction(db,()=>{
+      if(readPolicy&&JSON.stringify(readPolicy())!==plan.policyIdentity)return null;
       const job=jobs.enqueue({kind,key:plan.key,runAfter:plan.at});
       if(!['running','queued'].includes(job.state))return null;
       const lease=jobs.claim({kind,key:plan.key});
       if(!lease)return null;
-      const receipt=jobs.queueNotification({channel,bindingRef:ref,scheduleKey:plan.scheduleKey});
+      const receipt=jobs.queueNotification({channel,bindingRef:ref,scheduleKey:plan.scheduleKey,alternate:plan.alternate});
       if(!receipt.id||receipt.state==='sent'){jobs.cancel(lease.id,receipt.id?'ALREADY_ACCEPTED':'HISTORICAL_RECEIPT');return null;}
       if(receipt.state==='unknown'){jobs.fail({...lease,code:'DELIVERY_UNKNOWN',retryable:false});return null;}
       const reserved=jobs.reserveNotification(receipt.id);

@@ -10,7 +10,7 @@ import {createServer} from 'node:net';
 const skip=Number(process.versions.node.split('.')[0])<24;
 const deps=skip?{}:{...await import('../database/sqlite.mjs'),...await import('../database/task-service.mjs'),
   ...await import('../database/notification-scheduler.mjs'),...await import('../database/legacy-wechat-outbound.mjs'),
-  ...await import('../database/task-reminder-service.mjs')};
+  ...await import('../database/task-reminder-service.mjs'),...await import('../database/notification-settings.mjs')};
 const at=s=>Date.parse(s+':00+08:00');
 const binding={channel:'simulation',ref:'fixture'};
 const accepted={outcome:'sent',receipt:'mock-accepted'};
@@ -179,4 +179,47 @@ test('永久拒绝不重试，跨午夜只在配置的短窗口补当晚简报�
   assert.equal((await worker.tick()).sentAttempts,0);
   assert.equal(f.database().prepare('SELECT body FROM reports').get().body,'只保留在手写正文');
   assert.equal(f.database().prepare('SELECT attempt FROM notifications').get().attempt,1);
+});
+
+test('工作台修改通知后后台不重启即生效、不补发已过时刻、一日简报不重复', {skip},async t=>{
+  const f=fixture(t,'2026-12-20T21:54');
+  const settings=()=>deps.createNotificationSettings(f.database(),{clock:f.clock});
+  function save(patch) {
+    const {revision,...current}=settings().read();
+    return settings().save({...current,...patch,expectedRevision:revision});
+  }
+  let worker=f.start({readPolicy:settings().schedulerPolicy});
+  f.tasks().create({title:'提前三小时提示',dueDate:'2026-12-21',dueTime:'01:08'});
+  assert.equal(save({first:3,second:1,clock:'21:50'}).revision,1);
+  assert.equal((await worker.tick()).sentAttempts,0);
+  f.set('2026-12-20T22:00');
+  assert.equal((await worker.tick()).sentAttempts,0);
+  save({clock:'22:05'});
+  f.set('2026-12-20T22:05');
+  assert.equal((await worker.tick()).sentAttempts,1);
+  assert.equal(f.calls.at(-1).type,'brief');
+  f.set('2026-12-20T22:08');
+  assert.equal((await worker.tick()).sentAttempts,1);
+  assert.equal(f.calls.at(-1).type,'deadline');
+  save({clock:'22:15'});
+  f.reopen();
+  worker=f.start({readPolicy:settings().schedulerPolicy});
+  f.set('2026-12-20T22:15');
+  assert.equal((await worker.tick()).sentAttempts,0);
+  assert.equal(settings().read().clock,'22:15');
+  f.set('2026-12-21T00:07');save({enabled:false});
+  f.set('2026-12-21T00:08');assert.equal((await worker.tick()).sentAttempts,0);
+  f.set('2026-12-21T00:09');save({enabled:true});assert.equal((await worker.tick()).sentAttempts,0);
+});
+
+test('更改截止提醒规则不重复发送同一时刻的显式任务提醒', {skip},async t=>{
+  const f=fixture(t,'2026-12-20T08:00');
+  const settings=deps.createNotificationSettings(f.database(),{clock:f.clock});
+  f.tasks().create({title:'同一任务同一时刻',dueDate:'2026-12-20',dueTime:'10:00',reminders:[{id:'explicit',kind:'at',at:'2026-12-20T08:00'}]});
+  const worker=f.start({readPolicy:settings.schedulerPolicy});
+  assert.equal((await worker.tick()).sentAttempts,1);
+  const {revision,...current}=settings.read();
+  f.advance(1000);settings.save({...current,deadline:false,expectedRevision:revision});
+  assert.equal((await worker.tick()).sentAttempts,0);
+  assert.equal(f.database().prepare('SELECT COUNT(*) AS total FROM notifications').get().total,1);
 });

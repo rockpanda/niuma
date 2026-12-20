@@ -12,6 +12,7 @@ import {tmpdir} from 'node:os';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
 import {openDatabase} from './sqlite.mjs';
+import {createNotificationSettings} from './notification-settings.mjs';
 import {createNotificationScheduler} from './notification-scheduler.mjs';
 import {createTaskReminderService} from './task-reminder-service.mjs';
 import {createTaskService} from './task-service.mjs';
@@ -102,6 +103,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
   const organizer=createOrganizer(db,{tasks,catalog,clock}),filtersService=createFilterService(db,{clock});
   const board=createBoardService(db,{tasks,catalog,clock});
   const attachmentService=workbenchDirectory&&workspaceDirectory?createAttachmentService(db,{tasks,workspaceDirectory,clock}):null;
+  const notificationSettings=workbenchDirectory?createNotificationSettings(db,{clock}):null;
   let activeUploads=0;
   const withAttachments=(body,session,writeTask,existingId)=>{
     if(!Object.hasOwn(body,'attachments'))return writeTask();
@@ -152,6 +154,11 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
       }
       const token=(req.headers.cookie??'').match(/(?:^|;\s*)niuma_preview=([\w-]{43})(?:;|$)/u)?.[1];
       if(!sessions.has(token)) fail(401,'请先解锁预览');
+      if(pathname==='/api/settings/notifications'&&notificationSettings) {
+        if(searchParams.size)fail(400,'通知设置不接受查询参数');
+        const settings=req.method==='GET'?notificationSettings.read():notificationSettings.save(await readBody(req,2048));
+        return send(200,{settings,mode:notificationSimulation?'simulation':'off'});
+      }
       if(pathname==='/api/events'&&req.method==='GET') return events.subscribe(req,res,token,headers);
       if(pathname==='/api/attachments/stage'&&req.method==='POST') {
         if(!attachmentService)fail(501,'当前预览未启用附件文件服务');
@@ -322,6 +329,7 @@ function cli() {
     server.once('close',clean);
     server.once('error',error=>{clean();console.error(error.code==='EADDRINUSE'?'预览端口已占用':'预览服务无法启动');process.exitCode=1;});
     const scheduler=simulation?createNotificationScheduler(db,{binding:{channel:'simulation',ref:'demo-only'},
+      readPolicy:createNotificationSettings(db).schedulerPolicy,
       send:async ({id})=>({outcome:'sent',receipt:'sim-'+id})}):null;
     const tick=()=>{if(scheduler&&!activeTick)activeTick=scheduler.tick().catch(()=>console.error('模拟调度运行失败')).finally(()=>{activeTick=null;});};
     for(const signal of ['SIGINT','SIGTERM']) process.once(signal,async()=>{

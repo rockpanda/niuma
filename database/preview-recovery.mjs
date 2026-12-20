@@ -37,7 +37,7 @@ function summary(db) {
   requireValue(!db.prepare('PRAGMA foreign_key_check').get(),'Recovery DB contains invalid references');
   const count={}, digests={};
   const schemaVersion=verifyMigrationHistory(db,{minimum:3});
-  for(const table of [...tracked,...(schemaVersion>=4?['saved_filters']:[])]){
+  for(const table of [...tracked,...(schemaVersion>=4?['saved_filters']:[]),...(schemaVersion>=5?['notification_settings']:[])]){
     const rows=db.prepare('SELECT * FROM '+table).all();
     // Stable across SQLite page order and database copies, without displaying business text.
     const values=rows.map(row=>JSON.stringify(row)).sort();

@@ -31,11 +31,11 @@ test('v3 旧筛选器升级，历史快照仍能校验恢复，原始审计保�
  assert.throws(()=>openPreviewWorkspace(restored),/incompatible/);
  const upgraded=openPreviewWorkspace(restored,{writable:true});
  try{
-  assert.equal(upgraded.prepare('PRAGMA user_version').get().user_version,4);
+  assert.equal(upgraded.prepare('PRAGMA user_version').get().user_version,5);
   const filters=createFilterService(upgraded);assert.deepEqual(filters.list(),[{...sampleRule,revision:1}]);
   assert.equal(upgraded.prepare("SELECT detail_json FROM audit_logs WHERE id='migration:browser-extras'").get().detail_json,original);
   filters.remove({id:sampleRule.id,expectedRevision:1});
-  assert.deepEqual(applyMigrations(upgraded),{version:4,applied:[]});assert.deepEqual(filters.list(),[]);
+  assert.deepEqual(applyMigrations(upgraded),{version:5,applied:[]});assert.deepEqual(filters.list(),[]);
  }finally{upgraded.close();}
  assert.deepEqual(verifyPreviewRecovery(snap),backup);
  const old=openPreviewWorkspace(source,{allowOlder:true});assert.equal(old.prepare('PRAGMA user_version').get().user_version,3);old.close();

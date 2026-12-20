@@ -1243,6 +1243,38 @@ function openWechatReminders(back) {
     renderer.mountWechatReminderSettings(host,model);
     settingsSubviewMount={ui:renderer,target:host};
   }
+  if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) {
+    const path="/api/settings/notifications";
+    const message=mode=>mode==="simulation"?"后台仅写模拟回执。":"调度未开启，规则只保存在联调库。";
+    function renderPreview({settings,mode},notice="") {
+      if(!active())return;
+      mount({failed:false,back:Boolean(back),...settings,previewMode:mode,backgroundIntake:false,
+        weeklyDay:null,reports:[],status:notice+message(mode)});
+      if(back) $("wechat-notification-back").onclick=back;
+      const form=$("wechat-reminders-form"), status=$("wechat-reminders-status");
+      form.onsubmit=async event=>{
+        event.preventDefault();
+        const button=form.querySelector('button[type="submit"]'), f=form.elements;
+        if(button.disabled)return;
+        button.disabled=true;
+        try {
+          const result=await workbenchSqliteRequest(path,{
+            expectedRevision:settings.revision,enabled:f.enabled.checked,deadline:f.deadline.checked,
+            first:Number(f.first.value),second:Number(f.second.value),brief:f.brief.checked,clock:f.clock.value});
+          if(active())renderPreview(result,"已保存。");
+        } catch(error) {
+          if(active())status.textContent=error.status===409?"设置已在别处修改。请重新打开本页后保存；本次未覆盖。":error.message;
+        } finally {button.disabled=false;}
+      };
+    }
+    if(!vue) {host.textContent="通知设置组件未加载，请刷新后重试。";return;}
+    void workbenchSqliteRequest(path).then(renderPreview).catch(()=>{
+      if(!active())return;
+      mount({failed:true,back:Boolean(back)});
+      if(back)$("wechat-notification-back").onclick=back;
+    });
+    return;
+  }
   const goBack=back?'<button type="button" class="secondary" id="wechat-notification-back">返回</button>':"";
   const checked=value=>value?" checked":"";
   const sendStates={accepted:"微信接口已接收",unknown:"送达未确认，请在微信查看",rejected:"微信拒绝发送",expired:"微信授权失效",

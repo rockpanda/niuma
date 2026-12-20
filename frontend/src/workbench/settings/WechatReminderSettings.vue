@@ -8,8 +8,10 @@ const weekdays = ['周日','周一','周二','周三','周四','周五','周六'
     <p class="settings-note">暂时无法读取通知设置，请确认罗盘服务已启动。</p><button v-if="model.back" type="button" class="secondary" id="wechat-notification-back">返回</button>
   </template>
   <form v-else id="wechat-reminders-form" class="collab-form">
-    <p class="settings-note">按北京时间发给已绑定的本人微信。{{ model.backgroundIntake ? 'Mac 服务运行时，新听记和明确的消息待办会自动入库。' : 'Mac 服务在线时可用已同步的素材发送。' }}</p>
-    <label class="toggle-field"><input type="checkbox" name="enabled" :checked="model.enabled">开启微信自动通知</label>
+    <p v-if="model.previewMode === 'simulation'" class="settings-note">北京时间。当前仅模拟调度，不会发送微信或钉钉。</p>
+    <p v-else-if="model.previewMode === 'off'" class="settings-note">北京时间。这里保存联调规则，当前实例未运行调度，不会发送微信或钉钉。</p>
+    <p v-else class="settings-note">按北京时间发给已绑定的本人微信。{{ model.backgroundIntake ? 'Mac 服务运行时，新听记和明确的消息待办会自动入库。' : 'Mac 服务在线时可用已同步的素材发送。' }}</p>
+    <label class="toggle-field"><input type="checkbox" name="enabled" :checked="model.enabled">{{ model.previewMode ? '启用通知规则' : '开启微信自动通知' }}</label>
     <section v-for="report in model.reports" :key="report.kind" class="wechat-weekly-settings">
       <label class="toggle-field"><input type="checkbox" :name="report.kind" :checked="report.enabled">{{ report.kind === 'daily' ? '每天发送 AI 日报' : '每周发送 AI 周报' }}</label>
       <div class="fields">
@@ -26,7 +28,7 @@ const weekdays = ['周日','周一','周二','周三','周四','周五','周六'
     </section>
     <section class="wechat-weekly-settings"><label class="toggle-field"><input type="checkbox" name="brief" :checked="model.brief">每日任务简报</label>
       <div class="fields"><label class="field"><span>发送时间</span><input name="clock" type="time" required :value="model.clock"></label></div>
-      <p class="settings-note">汇总今日完成、待办与明日安排。启用 AI 日报时，简报暂停发送。</p>
+      <p class="settings-note">汇总今日完成、待办与明日安排。{{ model.previewMode ? '' : '启用 AI 日报时，简报暂停发送。' }}</p>
     </section>
     <p role="status" id="wechat-reminders-status" class="settings-note">{{ model.status }}</p>
     <div class="modal-foot"><button v-if="model.back" type="button" class="secondary" id="wechat-notification-back">返回</button><button class="primary" type="submit">保存通知设置</button></div>
