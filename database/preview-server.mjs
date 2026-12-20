@@ -41,6 +41,8 @@ import {assertEmptyLegacyImport,importLegacyIntoEmptyWorkspace,migrateLegacy} fr
 import {exportWorkspaceBackup,previewWorkspaceBackup,restoreWorkspaceBackup,workspaceBackupFormat,workspaceBackupLimit} from './workbench-json-backup.mjs';
 import {createWorkbenchHearingReceiver} from './workbench-hearing-receiver.mjs';
 import {createWorkbenchLiveNotifications} from './workbench-live-notifications.mjs';
+import {makeManualReportMaterial,manualDailyNotes,reportHeadings,materialSignature,renderManualReport} from './manual-report-material.mjs';
+import {createWorkbenchManualReport} from './workbench-manual-report.mjs';
 import {localDesktopRelease} from './desktop-local-release.mjs';
 
 const fail=(status,t)=>{throw Object.assign(Error(t),{status});};
@@ -131,7 +133,6 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
   const hearingReceiver=localRelease?createWorkbenchHearingReceiver(db,{workspace:workspaceDirectory,clock}):null;
   const hearingImport=hearingReceiver?.receiver??createPreviewHearingImport(db,{token:hearingImportToken,ownerKey:key,clock,scoped:hearingFixture});
   const tasks=createTaskService(db,{clock}), catalog=createCatalogService(db,{clock}), reports=createReportService(db,{clock});
-  const reportBody=workbenchDirectory?createReportBodyUpdate(db,reports):null;
   const reminders=createTaskReminderService(db,tasks,{clock});
   const intake=createIntakeService(db,{clock});
   const hearingSummary=hearingFixtureAssist?createHearingSummaryService(db,{clock,assist:hearingFixtureAssist}):null;
@@ -147,6 +148,12 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
   const liveNotifications=personalWechat?createWorkbenchLiveNotifications(db,{workspace:workspaceDirectory,wechat:personalWechat,clock,
     readPolicy:notificationSettings.schedulerPolicy}):null;
   const reportSettings=workbenchDirectory?(reportDeliverySettings??createReportDeliverySettings(db,{clock,templates:reportFixturePolish?.templates})):null;
+  const manualMaterial=localRelease?(kind,day)=>makeManualReportMaterial(reports,kind,day,
+    reportSettings.templateFor(kind==='daily'||kind==='day'?'daily':'weekly'),period=>manualDailyNotes(db,reports,period)):null;
+  const reportBody=workbenchDirectory?createReportBodyUpdate(db,reports,
+    {manual:manualMaterial?{material:manualMaterial,signature:materialSignature,render:renderManualReport}:undefined}):null;
+  const manualReport=localRelease?createWorkbenchManualReport({reports,body:reportBody,material:manualMaterial,models:modelSettings,
+    templates:reportSettings,clock}):null;
   const reportCandidates=workbenchDirectory&&notificationSimulation?createReportCandidateWorker(db,{clock,polish:reportFixturePolish,templateFor:reportSettings.templateFor}):null;
   let activeUploads=0;
   const withAttachments=(body,session,writeTask,existingId)=>{
@@ -313,6 +320,18 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
           });
         }
         return send(200,{settings:notificationSettings.read(),reports:reportSettings.read(),reportDeliveryMode:reportDeliverySimulation?'simulation':'off',mode:notificationSimulation?'simulation':'off',...(liveNotifications?{livePush:liveNotifications.view()}:{})});
+      }
+      if(manualReport&&pathname==='/api/reports/manual-ai'){
+        if(req.method!=='POST'||searchParams.size)fail(400,'必须手动确认报告生成操作');
+        return send(200,await manualReport.execute(token,await readBody(req,4096),port));
+      }
+      if(manualReport&&pathname==='/api/reports/template'){
+        if(req.method!=='POST'||searchParams.size)fail(400,'必须手动保存模板');
+        const {kind,template,expectedRevision}=await readBody(req,20000);
+        if(!['day','week'].includes(kind)||typeof template!=='string'||!reportHeadings(template).length)
+          fail(400,'模板至少需要一个栏目标题，例如「一、售前项目支撑」。');
+        const {revision,...options}=reportSettings.read();
+        return send(200,reportSettings.save({...options,[kind==='day'?'dailyTemplate':'weeklyTemplate']:template,expectedRevision}));
       }
       if(pathname==='/api/reports/candidate'&&reportCandidates) {
         if(req.method==='GET')return send(200,reportCandidates.inspect({kind:searchParams.get('kind'),day:searchParams.get('day')??undefined}));

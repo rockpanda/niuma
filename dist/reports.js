@@ -152,6 +152,82 @@ async function actSqliteCandidate(action) {
   }
 }
 const allowSqliteUndo=entry=>entry.canUndo&&!entry.updatingBody&&!entry.saving&&!entry.conflict&&entry.text===entry.stored;
+function applySqliteBodyResult(entry,before,{report,canUndo,state,materials}) {
+  entry.revision=report?.revision??0;entry.stored=report?.body??"";entry.canUndo=Boolean(canUndo);
+  if(entry.text===before)entry.text=entry.stored;
+  if(materials)entry.materials=materials;
+  if(sqliteReportActive(entry))reportState.text=entry.text;
+  const msg=typeof isLocalDesktopLaunch==="function"&&isLocalDesktopLaunch()?"已按模板更新正文，保留人工文字，未发布。":"已更新正文，保留人工文字，未发送。";
+  entry.bodyNotice=({updated:msg,unchanged:typeof isLocalDesktopLaunch==="function"&&isLocalDesktopLaunch()?"素材与模板未变，正文未改。":"素材与上次一致，正文未改。",empty:"本期没有工作素材，正文未改。",undone:"已恢复上次更新前的正文。"})[state]??"";
+}
+async function openSqliteReportGeneration() {
+  const entry=sqliteReportEntry();
+  if(!entry.loaded||entry.updatingBody||entry.conflict)return;
+  if(!entry.savePending&&entry.text===entry.stored)entry.error="";
+  await saveSqliteReport(entry);
+  if(!sqliteReportActive(entry)||entry.error||entry.text!==entry.stored)return;
+  const revision=entry.revision,request={kind:entry.type,day:entry.day,expectedRevision:revision};
+  const unchanged=()=>sqliteReportActive(entry)&&entry.revision===revision&&entry.text===entry.stored;
+  const target="/api/reports/manual-ai";
+  modal("更新正文",'<p class="settings-note" id="report-generation-status" role="status">正在读取本期素材和写作模板…</p>');
+  const initial=$("report-generation-status");
+  let plan;
+  try{plan=await workbenchSqliteRequest(target,{action:"prepare",...request});}
+  catch(error){if(initial?.isConnected)initial.textContent=error.message;return;}
+  if(!initial?.isConnected||!unchanged())return;
+  modal("更新正文",'<form class="collab-form" id="report-generation-form">'+
+    '<p class="settings-note">本期有 '+esc(String(plan.count))+' 条素材。更新只替换自动生成的汇总段落，保留手写文字。</p>'+
+    '<details><summary>查看或编辑本期模板</summary>'+field("写作模板",'<textarea id="report-update-template" rows="10" maxlength="4000">'+esc(plan.template)+'</textarea>')+
+    '<button class="secondary" type="button" id="report-update-save-template">保存模板</button></details>'+
+    (plan.ai?'<details><summary>查看会发送给 AI 的素材</summary><p class="settings-note">目标：'+esc(plan.destination.label)+'（'+esc(plan.destination.host)+'）。只有点击下方 AI 生成按钮才发送素材。</p>'+
+      field("本次素材",'<textarea rows="10" readonly>'+esc(plan.material)+'</textarea>')+'</details>':
+      '<p class="settings-note">本次可在本机按模板整理，不会向模型发送数据。</p>')+
+    '<p class="settings-note" id="report-generation-status" role="status"></p><div class="modal-foot">'+
+    '<button class="secondary" type="button" id="report-update-local">仅按模板更新</button>'+
+    (plan.ai?'<button class="primary" type="button" id="report-update-ai">发送上述素材并生成 AI 草稿</button>':'')+'</div></form>');
+  const status=$("report-generation-status");
+  $("report-update-save-template").onclick=async event=>{
+    const button=event.currentTarget;
+    button.disabled=true;
+    try {
+      await workbenchSqliteRequest("/api/reports/template",{kind:entry.type,template:$("report-update-template").value,expectedRevision:plan.templateRevision});
+      if(status.isConnected){await openSqliteReportGeneration();toast("模板已保存");}
+    }catch(error){if(status.isConnected)status.textContent=error.message;}
+    finally{button.disabled=false;}
+  };
+  $("report-update-local").onclick=()=>{
+    if(!unchanged()){status.textContent="草稿有变化，请重新打开更新窗口。";return;}
+    dialog.close();void changeSqliteReportBody("refresh");
+  };
+  if(!$("report-update-ai"))return;
+  $("report-update-ai").onclick=async event=>{
+    if(!unchanged()){status.textContent="草稿有变化，请重新打开更新窗口。";return;}
+    const button=event.currentTarget;
+    button.disabled=true;$("report-update-local").disabled=true;$("report-update-save-template").disabled=true;
+    status.textContent="正在生成 AI 草稿…";
+    let result;
+    try{result=await workbenchSqliteRequest(target,{action:"generate",token:plan.token});}
+    catch(error){if(status.isConnected){status.textContent=error.message+" 原正文未改。";$("report-update-local").disabled=false;$("report-update-save-template").disabled=false;}return;}
+    if(!status.isConnected||!unchanged())return;
+    modal("核对 AI 草稿",'<form class="collab-form" id="report-apply-form">'+
+      field("AI 生成内容",'<textarea rows="14" readonly>'+esc(result.text)+'</textarea>')+
+      '<p class="settings-note" id="report-generation-status" role="status">核对后再应用，不会直接发布或推送。</p>'+
+      '<div class="modal-foot"><button type="button" class="secondary" id="report-ai-cancel-preview">关闭</button><button class="primary" type="submit">应用到正文</button></div></form>');
+    $("report-ai-cancel-preview").onclick=()=>dialog.close();
+    $("report-apply-form").onsubmit=async ev=>{
+      ev.preventDefault();
+      const state=$("report-generation-status"),button=ev.submitter;
+      if(!unchanged()){state.textContent="草稿有变化，请重新生成。";return;}
+      button.disabled=true;
+      try{
+        const done=await workbenchSqliteRequest(target,{action:"apply",token:plan.token});
+        applySqliteBodyResult(entry,entry.text,done);
+        dialog.close();if(sqliteReportActive(entry))renderPanel();
+      }catch(error){if(state.isConnected)state.textContent=error.message;}
+      finally{button.disabled=false;}
+    };
+  };
+}
 async function changeSqliteReportBody(action) {
   const entry=sqliteReportEntry();
   if(!entry.loaded||entry.updatingBody||entry.conflict||(action==="undo"&&!allowSqliteUndo(entry)))return;
@@ -168,11 +244,7 @@ async function changeSqliteReportBody(action) {
     const before=entry.text;
     const {report,canUndo,state,materials}=await workbenchSqliteRequest("/api/reports/body-update",
       {kind:entry.type,day:entry.day,expectedRevision:entry.revision,action});
-    entry.revision=report?.revision??0;entry.stored=report?.body??"";entry.canUndo=Boolean(canUndo);
-    if(entry.text===before) entry.text=entry.stored;
-    if(materials)entry.materials=materials;
-    if(sqliteReportActive(entry))reportState.text=entry.text;
-    entry.bodyNotice=({updated:"已更新正文，保留人工文字，未发送。",unchanged:"素材与上次一致，正文未改。",empty:"本期没有工作素材，正文未改。",undone:"已恢复上次更新前的正文。"})[state]??"";
+    applySqliteBodyResult(entry,before,{report,canUndo,state,materials});
   } catch(error) {
     if(error.status===409){entry.conflict=true;entry.error="报告已在其他页面修改，未覆盖服务器。";}
     else entry.bodyNotice=error.message||"更新未完成，请先核对当前草稿。";
@@ -1475,7 +1547,7 @@ document.addEventListener("click",async event=>{
   if(button?.id==="weekly-update") return updateReportData();
   if(view!=="reports"||!button) return;
   if(sqliteReporting()&&button.id.startsWith("report-candidate-")) return actSqliteCandidate(button.id.slice("report-candidate-".length));
-  if(sqliteReporting()&&button.id==="report-week-generate") return changeSqliteReportBody("refresh");
+  if(sqliteReporting()&&button.id==="report-week-generate") return typeof isLocalDesktopLaunch==="function"&&isLocalDesktopLaunch()?openSqliteReportGeneration():changeSqliteReportBody("refresh");
   if(sqliteReporting()&&button.id==="report-body-undo") return changeSqliteReportBody("undo");
   if(sqliteReporting()&&button.id==="report-save-draft") {const entry=sqliteReportEntry();clearTimeout(entry.timer);return void saveSqliteReport(entry);}
   if(sqliteReporting()&&(button.dataset.reportEdit||button.dataset.reportAi||

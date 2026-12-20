@@ -93,6 +93,10 @@ function setWorkbenchConnection(state) {
 }
 function arrangeWorkbenchUtilities() {
   const settings=$("settings"),brand=document.querySelector(".sidebar .brand");
+  if(isLocalDesktopLaunch()){
+    const version=$("sidebar-version"), status=$("sidebar-connection");
+    if(version&&status&&version.parentElement!==status)status.append(version);
+  }
   if(settings&&brand&&settings.parentElement!==brand) {
     settings.title="个人设置";
     settings.removeAttribute("aria-describedby");

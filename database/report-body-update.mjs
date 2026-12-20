@@ -2,14 +2,14 @@ import {reportMaterialFrame,renderReportCandidate} from './report-candidate-work
 import {inTransaction} from './sqlite.mjs';
 
 const fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
-export function createReportBodyUpdate(db,reports) {
+export function createReportBodyUpdate(db,reports,{manual}={}) {
   const byReport=db.prepare('SELECT * FROM report_body_history WHERE report_id=?');
   const persist=db.prepare(`INSERT INTO report_body_history(report_id,generated_block,prior_block,prior_body,applied_revision) VALUES(?,?,?,?,?)
     ON CONFLICT(report_id) DO UPDATE SET generated_block=excluded.generated_block,prior_block=excluded.prior_block,
       prior_body=excluded.prior_body,applied_revision=excluded.applied_revision`);
   const canUndo=report=>Boolean(report&&byReport.get(report.id)?.applied_revision===report.revision);
 
-  function update({kind,day,expectedRevision,action}={}) {
+  function update({kind,day,expectedRevision,action}={},prepared) {
     if(!Number.isSafeInteger(expectedRevision)||expectedRevision<0||!['refresh','undo'].includes(action)) fail(400,'无效的报告正文操作');
     return inTransaction(db,()=>{
       const previous=reports.getReport(kind,day), revision=previous?.revision??0, before=previous?.body??'';
@@ -23,10 +23,14 @@ export function createReportBodyUpdate(db,reports) {
         else persist.run(report.id,history.prior_block,null,null,null);
         return {report,canUndo:false,state:'undone'};
       }
-      const materials=reports.getMaterials(kind,day), data=reportMaterialFrame(materials);
-      if(!data.items.length)return {report:previous,canUndo:canUndo(previous),state:'empty',materials};
+      const materials=reports.getMaterials(kind,day), data=manual?.material(kind,day)??reportMaterialFrame(materials);
+      if(!data.items.length&&!data.reviews?.length&&!data.dailyNotes?.length)return {report:previous,canUndo:canUndo(previous),state:'empty',materials};
       if(data.items.length>500||JSON.stringify(data).length>150000)fail(413,'本期素材过多，正文未改动。');
-      const block='【本期工作汇总】\n'+renderReportCandidate(data)+'\n【工作汇总结束】';
+      if(prepared&&manual.signature(data)!==prepared.signature)fail(409,'模板或素材已变化，请重新生成；正文未改动。');
+      const rendered=prepared?.body??(manual?manual.render(data):renderReportCandidate(data));
+      if(!rendered.trim())fail(422,'模板需要至少一个可用的业务栏目，正文未改。');
+      const title=(data.kind==='weekly'?'周报':'日报')+'｜'+data.start+(data.start!==data.end?' 至 '+data.end:'');
+      const block='【本期工作汇总】\n'+(manual?title+'\n\n':'')+rendered+'\n【工作汇总结束】';
       let body;
       if(previousBlock===null)body=before+(before?'\n\n':'')+block;
       else {

@@ -10,7 +10,7 @@ function stat(path){try{return lstatSync(path);}catch(e){if(e.code==='ENOENT')re
 export function createWorkbenchModelSettings(workspace,{fetcher=fetch}={}) {
   const dir=join(workspace,'model-settings');
   const path=join(dir,'report-ai.json');
-  let service,testing=false,activePort;
+  let service,testing=false,activePort,revision=0;
   function localConfig(create=false) {
     const home=stat(workspace);
     if(!home?.isDirectory()||home.isSymbolicLink())fail(409,'模型设置仅能用在独立工作区');
@@ -22,17 +22,28 @@ export function createWorkbenchModelSettings(workspace,{fetcher=fetch}={}) {
     return service??=createModelSettings({dir,env:{},base:new URL('http://127.0.0.1'),fetcher:async(url,options)=>{
       const target=new URL(url);
       const port=Number(target.port||(target.protocol==='https:'?443:80));
-      if([4177,64034,64035,64142,64144,64146,64148,activePort].includes(port))throw Error('不使用已有罗盘或测试工作台作为模型接口');
+      if([4177,64034,64035,64142,64144,64146,64148,65432,activePort].includes(port))throw Error('不使用已有罗盘或测试工作台作为模型接口');
       const response=await fetcher(url,{...options,redirect:'error'});
       return {ok:response.ok,json:()=>boundedModelJson(response)};
     }});
   }
   const status=()=>({...localConfig().status(true),isolatedSettings:true,automaticUse:false});
+  const reportTarget=kind=>{
+    const target=localConfig().explicit(kind,true);
+    return target?{...target,target:revision+':'+target.target}:null;
+  };
   return {
-    status,
+    status,reportTarget,
+    async writeManualReport(kind,target,serverPort,input){
+      if(testing)fail(422,'模型正在处理另一项请求，请稍后再试。');
+      if(!['daily','weekly'].includes(kind)||!target||reportTarget(kind)?.target!==target)fail(422,'写作模型配置已变化，未发送素材。');
+      testing=true;activePort=serverPort;
+      try{return await localConfig().service(kind).writeWorkReport(input);}
+      finally{testing=false;activePort=undefined;}
+    },
     save(payload){
       if(!payload||typeof payload!=='object'||Array.isArray(payload))fail(400,'模型设置无效');
-      localConfig(true).save(payload,true);return status();
+      localConfig(true).save(payload,true);revision++;return status();
     },
     async test(input,serverPort){
       if(testing)fail(409,'另一项模型测试尚未结束');
