@@ -42,6 +42,7 @@ export function createReportCandidateWorker(db,{clock=Date.now,polish,timeoutMs=
   const reports=createReportService(db,{clock}),jobs=createJobService(db,{clock,leaseMs,retryMs,maxAttempts:2});
   const get=db.prepare('SELECT * FROM report_candidates WHERE kind=? AND period_start=?');
   const getById=db.prepare('SELECT * FROM report_candidates WHERE id=?');
+  const modelVerified=id=>Boolean(db.prepare("SELECT 1 FROM audit_logs WHERE id=? AND operation='report_candidate_model_validated' AND entity_id=?").get('report-candidate-model:'+id,id));
   const inputs=(kind,day)=>{
     const data=reportMaterialFrame(reports.getMaterials(kind,day));
     return {data,key:data.kind+':'+data.start,materialKey:digest(data),revision:reports.getReport(data.kind,data.start)?.revision??0};
@@ -50,26 +51,32 @@ export function createReportCandidateWorker(db,{clock=Date.now,polish,timeoutMs=
     baseRevision:row.base_revision,state:row.state,body:row.body,createdAt:row.created_at,
     stale:row.state==='ready'&&(row.material_key!==current.materialKey||row.base_revision!==current.revision)}:null;
 
-  async function generate({kind,day}={}) {
+  async function generate({kind,day,refreshStale=false}={}) {
     // A single automatic candidate per period, regardless of repeated timer ticks.
     const start=inTransaction(db,()=>{
       const current=inputs(kind,day);
       const row=get.get(current.data.kind,current.data.start);
-      if(row)return {state:row.state,candidate:asCandidate(row,current)};
+      const previous=reports.getReport(current.data.kind,current.data.start);
+      const refresh=Boolean(row&&refreshStale&&polish&&row.state==='ready'&&
+        (row.material_key!==current.materialKey||!modelVerified(row.id))&&row.base_revision===current.revision&&!previous?.body.trim());
+      // A single additional scheduled refresh is allowed for a ready candidate
+      // whose evidence changed; adopted/discarded/manual drafts cannot be replaced.
+      if(row&&!refresh)return {state:row.state,candidate:asCandidate(row,current)};
       if(!current.data.items.length)return {state:'empty',candidate:null};
       if(current.data.items.length>200||JSON.stringify(current.data).length>40000)return {state:'too-large',candidate:null};
-      const job=jobs.enqueue({kind:kindOfJob,key:current.key});
+      const key=current.key+(refresh?':delivery-refresh':'');
+      const job=jobs.enqueue({kind:kindOfJob,key});
       // A remote polish may have been accepted before a crashed worker saved
       // the result. Never call it again after an expired unconfirmed lease.
       if(polish&&job.state==='running'&&job.leaseUntil<=clock()) {
         jobs.cancel(job.id,'GENERATION_UNCONFIRMED');
         return {state:'cancelled',candidate:null};
       }
-      const lease=jobs.claim({kind:kindOfJob,key:current.key});
+      const lease=jobs.claim({kind:kindOfJob,key});
       if(!lease)return {state:jobs.get(job.id)?.state??job.state,candidate:null};
-      return {current,lease};
+      return {current,lease,replaces:refresh?row.id:null};
     });
-    const {current,lease}=start;
+    const {current,lease,replaces}=start;
     if(!lease)return start;
     let timer,response;
     try {
@@ -94,9 +101,17 @@ export function createReportCandidateWorker(db,{clock=Date.now,polish,timeoutMs=
       }
       if(!jobs.complete(lease))return {state:'lease-changed',candidate:null};
       const now=inputs(current.data.kind,current.data.start);
+      if(replaces){
+        const old=getById.get(replaces);
+        if(!old||old.state!=='ready'||now.materialKey!==current.materialKey||now.revision!==current.revision)
+          return {state:'cancelled',candidate:null};
+        db.prepare('DELETE FROM report_candidates WHERE id=?').run(replaces);
+      }
       const id=randomUUID();
       db.prepare('INSERT INTO report_candidates VALUES(?,?,?,?,?,?,?,?,?,?)')
         .run(id,current.data.kind,current.data.start,current.data.end,current.materialKey,current.revision,'ready',response.body.trim(),lease.id,clock());
+      if(polish)db.prepare("INSERT INTO audit_logs VALUES(?, 'report_candidate_model_validated', 'report_candidate', ?, ?, NULL)")
+        .run('report-candidate-model:'+id,id,clock());
       return {state:'ready',candidate:asCandidate(getById.get(id),now)};
     });
   }
@@ -132,5 +147,27 @@ export function createReportCandidateWorker(db,{clock=Date.now,polish,timeoutMs=
       return asCandidate(getById.get(id),inputs(row.kind,row.period_start));
     });
   }
-  return {generate,read,inspect,decide};
+  // Delivery is distinct from preview/adoption. Verify the exact same material
+  // and revision even if the candidate was already adopted. Never send a local
+  // fallback or overwrite a manual draft.
+  function deliveryPayload({id,adopt=false}={}) {
+    return inTransaction(db,()=>{
+      const row=getById.get(id);
+      if(!row||row.state==='discarded')return {state:'discarded'};
+      if(!modelVerified(id))
+        return {state:'model-unverified'};
+      const current=inputs(row.kind,row.period_start);
+      if(current.materialKey!==row.material_key)return {state:'stale'};
+      if(!cleanBody(row.body)||row.body.length>1970)return {state:'invalid-body'};
+      const previous=reports.getReport(row.kind,row.period_start);
+      if(row.state==='adopted'){
+        if(previous?.revision!==row.base_revision+1||previous.body!==row.body)return {state:'draft-changed'};
+      }else{
+        if(current.revision!==row.base_revision||previous?.body.trim())return {state:'draft-changed'};
+        if(adopt)decide({id,action:'adopt',expectedRevision:current.revision});
+      }
+      return {state:'ready',body:row.body};
+    });
+  }
+  return {generate,read,inspect,decide,deliveryPayload};
 }

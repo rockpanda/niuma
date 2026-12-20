@@ -216,3 +216,50 @@ test('合成配置从实际 CLI 启动加载，并按对应模型生成模板候
   assert.equal(used.filter(model=>model==='test-default').length,1);
   assert.equal(used.filter(model=>model==='test-weekly').length,1);
 });
+
+test('真实 CLI 在周日 22:01 用合成 HTTP 模型自动落稿并生成周报与日报模拟回执',async t=>{
+  const calls=[];
+  const model=await listen(t,createServer(async(req,res)=>{
+    const wire=await json(req),input=JSON.parse(wire.messages.at(-1).content);
+    calls.push(wire.model);
+    const sections=[{name:'售前项目支撑',items:input.projectNames.map(project=>({project,summary:'核对合成环境部署范围。'}))}];
+    response(res,200,openai(JSON.stringify({sections})));
+  }));
+  const dir=await mkdtemp(join(tmpdir(),'niuma-delivery-cli-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const loader=join(dir,'clock.mjs');
+  await writeFile(loader,`const Original=Date;globalThis.Date=class extends Original{
+    constructor(...args){super(...(args.length?args:['2026-12-20T22:01:00+08:00']));}
+    static now(){return Original.parse('2026-12-20T22:01:00+08:00');}
+  };`);
+  const cli=fileURLToPath(new URL('../database/preview-server.mjs',import.meta.url));
+  const denied=spawnSync(process.execPath,[cli,'--demo','--ui','workbench','--simulate-notifications','--simulate-report-delivery'],{encoding:'utf8',timeout:4000});
+  assert.equal(denied.status,1);assert.match(denied.stderr,/模拟模型/);
+  const probe=createServer();probe.listen(0,'127.0.0.1');await once(probe,'listening');
+  const port=probe.address().port;await new Promise(resolve=>probe.close(resolve));
+  const child=spawn(process.execPath,['--import',loader,cli,'--demo','--ui','workbench','--simulate-notifications',
+    '--simulate-report-delivery','--simulate-daily-report','--fixture-report-model',model+'/v1','--port',String(port)],
+    {env:{PATH:process.env.PATH,NIUMA_PREVIEW_KEY:key},stdio:['ignore','pipe','pipe']});
+  t.after(async()=>{if(child.exitCode===null&&child.signalCode===null){const exited=once(child,'exit');child.kill('SIGTERM');await exited;}});
+  await new Promise((resolve,reject)=>{
+    let log='',timer=setTimeout(()=>reject(Error('启动超时')),5000);
+    child.stdout.on('data',chunk=>{log+=chunk;if(log.includes('隔离预览')){clearTimeout(timer);resolve();}});
+    child.once('exit',()=>{clearTimeout(timer);reject(Error('启动失败'));});
+  });
+  const origin='http://127.0.0.1:'+port;
+  const login=await fetch(origin+'/api/session',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({key})});
+  const cookie=login.headers.get('set-cookie').split(';')[0];
+  const get=async path=>(await fetch(origin+path,{headers:{cookie}})).json();
+  let receipts;
+  for(let tries=0;tries<50;tries++){
+    receipts=(await get('/api/operations')).items;
+    if(receipts.filter(r=>['weekly-report','daily-report'].includes(r.kind)&&r.state==='sent').length===2)break;
+    await new Promise(resolve=>setTimeout(resolve,50));
+  }
+  assert.equal(receipts.filter(r=>['weekly-report','daily-report'].includes(r.kind)&&r.state==='sent'&&r.channel==='simulation').length,2);
+  assert.equal(receipts.filter(r=>r.kind==='daily-brief').length,0);
+  for(const kind of ['weekly','daily']){
+    const snapshot=await get('/api/workspace?kind='+kind+'&day='+day);
+    assert.match(snapshot.report.draft.body,/核对合成环境部署范围/);
+  }
+  assert.equal(calls.length,2);
+});

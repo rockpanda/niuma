@@ -160,7 +160,7 @@ function isProjectFollowup(candidate) {
   return projectFollowup.test(candidate)&&!/(?:^|[\s:：])(?:我|你|他|她|我们|他们|如果|关于|据说|昨天|前天|上周)(?=\S)|(?:说|反馈称|表示|建议|计划|刚刚|正在|正在进行|已|过了|做过|需要吗|什么时候|怎么样|进展如何|供参考|纪要|记录|通知|周报)/u.test(candidate);
 }
 
-function classifyMessage(text,options) {
+export function classifyMessage(text,options) {
   const draft=parseImMessage(text,options);
   const clean=text.normalize('NFKC').trim();
   const explicit=/^(?:#待办(?:\s|:)|(?:请帮我|帮我|请|帮忙)?(?:记个待办|建个任务|新建任务|记录任务))/.test(clean);
@@ -244,6 +244,16 @@ export function verifyImSuggestion(text,created,output) {
   return {title,date,time:reminder?'':time,remindAt:reminder&&time?date+'T'+time:'',period:fuzzyPeriod};
 }
 
+// Shared automatic admission gate: a model cannot supply a new action, date or
+// a completion that is not grounded in the incoming message.
+export function verifyAutomaticImSuggestion(text,created,output) {
+  if(!aiCandidate(text)||output?.intent!=='task'||output?.confidence!=='high'||
+    /(?:还没定|没定下来|不确定|可能要|有可能|待定|尚未确定|的话|视情况|条件允许)|[吗么呢][。!！]*$/.test(text.trim()))return null;
+  const draft=verifyImSuggestion(text,created,output);
+  const mentionsDay=[...text.normalize('NFKC').matchAll(dates)].length>0;
+  return draft&&(!mentionsDay||draft.date||draft.remindAt)?draft:null;
+}
+
 function readDraft(body) {
   const title=typeof body.title==='string'?body.title.trim():'';
   const {date='',time='',remindAt=''}=body;
@@ -268,7 +278,7 @@ const messageGroups={inbox:['review'],tasks:['ready','imported'],archive:['archi
 const transitions={ready:'review',imported:'ready'};
 const malformed=value=>typeof value!=='string'||value.length>256||!value.trim();
 
-function aiCandidate(text) {
+export function aiCandidate(text) {
   const value=text.normalize('NFKC').trim();
   return value.length>=4&&value.length<=1500&&!/[\r\n；;？?]|https?:\/\//i.test(value)&&
     !/^(?:#转发|转发[:：])|(?:不要|不用|取消|暂不|已完成|已经|完成了|如果|是否|或者)/.test(value)&&
@@ -295,7 +305,7 @@ function workLogIdentity(draft) {
   return JSON.stringify([draft.title.normalize('NFKC').replace(/\s+/gu,'').trim(),draft.date,draft.time,
     draft.remindAt,draft.completedDate??'']);
 }
-function datedWorkLog(text,reference) {
+export function datedWorkLog(text,reference) {
   if(typeof text!=='string'||!Number.isFinite(reference.getTime())||
     /[?？]|https?:\/\/|^(?:#转发|转发[:：])|(?:不要|不用|取消|计划|考虑|待定|如果|是否|或者)/.test(text)) return null;
   const normalized=text.normalize('NFKC').trim();

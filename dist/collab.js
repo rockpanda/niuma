@@ -45,6 +45,7 @@ async function sqliteIntakeApi(path,body) {
     const result=await request("/api/meetings/update",{...payload,expectedRevision:revision});
     return sqliteHearingRecord(result.meeting);
   }
+  if(route==="hearing/model-summary"&&body!==undefined) return request("/api/meetings/model-summary",body);
   if(route==="hearing/records/delete"&&body!==undefined) return request("/api/meetings/delete",{id:body.id,expectedRevision:body.revision});
   if(route==="im/inbox"&&body===undefined&&!args.has("pending")) {
     const {items,counts,page,pages,total,months}=await request(url("messages",{page:args.get("page")||"1",q:args.get("q")||"",

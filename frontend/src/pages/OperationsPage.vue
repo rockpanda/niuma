@@ -4,6 +4,7 @@ import { RouterLink,useRoute,useRouter } from 'vue-router'
 import { api } from '../api/client'
 import type { OperationsPage as OperationsResult } from '../api/types'
 import { useWorkspace } from '../stores/workspace'
+import {operationLabel,operationReasons} from '../composables/operationLabels'
 import { today,formatDateTime } from '../composables/dates'
 import { queryString } from '../composables/useIntakePage'
 import EmptyState from '../components/EmptyState.vue'
@@ -50,7 +51,7 @@ onBeforeUnmount(()=>{seq++})
       <p v-if="error" role="alert" class="workspace-notice is-error">{{ error }}</p>
       <p v-else-if="loading&&!result" class="muted" role="status">正在读取运行记录…</p>
       <EmptyState v-else-if="result&&!result.items.length" :title="kind==='jobs'?'暂无自动化作业':'暂无通知回执'" detail="真实渠道发送与调度配置仍待正式联调。" />
-      <div class="operation-list"><article v-for="row in result?.items??[]" :key="row.id" class="source-task-row"><div><strong>{{ row.channel==='weixin'?'微信':row.channel==='dingtalk'?'钉钉':row.channel??row.kind }}</strong><div class="task-meta"><span>{{ labels[row.state]??row.state }}</span><span>尝试 {{ row.attempt }} 次</span><span v-if="row.attemptedAt||row.runAfter">{{ formatDateTime(row.attemptedAt??row.runAfter) }}</span></div></div><span v-if="row.failureCode" class="muted">{{ row.failureCode }}</span></article></div>
+      <div class="operation-list"><article v-for="row in result?.items??[]" :key="row.id" class="source-task-row"><div><strong>{{ operationLabel(row) }}</strong><div class="task-meta"><span>{{ row.channel==='simulation'&&row.state==='sent'?'模拟受理':labels[row.state]??row.state }}</span><span>尝试 {{ row.attempt }} 次</span><span v-if="row.attemptedAt||row.runAfter">{{ formatDateTime(row.attemptedAt??row.runAfter) }}</span></div></div><span v-if="row.failureCode" class="muted">{{ operationReasons[row.failureCode]??row.failureCode }}</span></article></div>
       <PaginationBar v-if="result" :page="result.page" :pages="result.pages" :total="result.total" @change="router.replace({query:{kind,page:String($event)}})" />
     </section>
   </section>

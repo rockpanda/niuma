@@ -5,6 +5,7 @@ import {createTaskService} from './task-service.mjs';
 import {createTaskReminderService} from './task-reminder-service.mjs';
 import {createReportService} from './report-service.mjs';
 import {inTransaction} from './sqlite.mjs';
+import {performNotificationDelivery} from './notification-delivery.mjs';
 
 const minute=60000, day=1440*minute, zone=480*minute;
 const sha=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -128,32 +129,6 @@ export function createNotificationScheduler(db,{binding,send,clock=Date.now,poli
       return {lease,receipt:reserved};
     });
   }
-  async function perform(plan,body,{lease,receipt}) {
-    const controller=new AbortController();
-    let timer,result;
-    try {
-      result=await Promise.race([
-        Promise.resolve().then(()=>send({id:receipt.id,attempt:receipt.attempt,type:plan.type,text:body},controller.signal)),
-        new Promise(resolve=>{timer=setTimeout(()=>{controller.abort();resolve({outcome:'unknown'});},deliveryTimeoutMs);})
-      ]);
-    } catch {result={outcome:'unknown'};}
-    finally {clearTimeout(timer);}
-    const outcome=result?.outcome;
-    const code=typeof result?.code==='string'&&/^[A-Z0-9_]{1,48}$/.test(result.code)?result.code:'SEND_FAILED';
-    const providerReceipt=typeof result?.receipt==='string'&&/^[a-zA-Z0-9_-]{1,120}$/.test(result.receipt)?result.receipt:null;
-    inTransaction(db,()=>{
-      if(outcome==='sent') {
-        jobs.settleNotification({id:receipt.id,attempt:receipt.attempt,outcome,receipt:providerReceipt});
-        jobs.complete(lease);
-      } else if(outcome==='failed') {
-        jobs.settleNotification({id:receipt.id,attempt:receipt.attempt,outcome,code});
-        jobs.fail({...lease,code,retryable:result.retryable===true});
-      } else {
-        jobs.settleNotification({id:receipt.id,attempt:receipt.attempt,outcome:'unknown',code:'DELIVERY_UNKNOWN'});
-        jobs.fail({...lease,code:'DELIVERY_UNKNOWN',retryable:false});
-      }
-    });
-  }
   async function tick() {
     if(ticking)return {busy:true,sentAttempts:0};
     ticking=true;let attempts=0;
@@ -167,7 +142,7 @@ export function createNotificationScheduler(db,{binding,send,clock=Date.now,poli
         const body=latest.body(), reserved=reserve(latest);
         if(!reserved)continue;
         attempts++;
-        await perform(latest,body,reserved);
+        await performNotificationDelivery(db,{jobs,send,type:latest.type,body,...reserved,deliveryTimeoutMs});
       }
       return {busy:false,sentAttempts:attempts};
     } finally {ticking=false;}

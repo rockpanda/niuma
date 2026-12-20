@@ -67,3 +67,48 @@ test('看板归类不碰显式取消归属、私人、归档或歧义，撤销�
  assert.equal(s.get(untouched.id).projectId,null);
  assert.equal(s.get(uniquely.id).projectId,customer.id);
 });
+
+test('未分配归类可用明确听记上下文，同时保留跨项目会议和人工选择',async t=>{
+ const {db,post}=await fixture(t);
+ const catalog=createCatalogService(db,{clock}),tasks=createTaskService(db,{clock});
+ const one=catalog.createProject({name:'示例航空',aliases:'示航'});
+ catalog.createProject({name:'示例银行',aliases:'示银'});
+ db.prepare('INSERT INTO meetings(id,source_key,title,summary) VALUES(?,?,?,?)').run('a','a-key','示航部署会议','确认迁移窗口；整理上线清单');
+ db.prepare('INSERT INTO meetings(id,source_key,title,summary) VALUES(?,?,?,?)').run('b','b-key','示航与示银交流','确认验收清单；两个客户均需核对');
+ const make=(title,source,manualProjectChoice=false)=>tasks.create({title,manualProjectChoice,
+   source:{kind:'hearing',scope:'fixture',id:source,itemKey:title}});
+ const related=make('整理上线清单','a');
+ const ambiguous=make('确认验收清单','b');
+ const unsupported=make('核对磁盘','a');
+ const manual=make('确认迁移窗口','a',true);
+ const response=await post('board/assign-unassigned',{});
+ assert.equal(response.status,200);
+ const result=await response.json();
+ assert.equal(result.assigned,1);
+ assert.equal(tasks.get(related.id).projectId,one.id);
+ for(const task of [ambiguous,unsupported,manual])assert.equal(tasks.get(task.id).projectId,null);
+ assert.equal((await post('board/undo-assignment',{batchId:result.batchId})).status,200);
+ assert.equal(tasks.get(related.id).projectId,null);
+});
+
+test('AI 项目建议必须有唯一共享证据，保留人工修改且可撤回',async t=>{
+ const {createBoardService}=await import('../database/board-service.mjs');
+ const db=openDatabase(':memory:');t.after(()=>db.close());
+ const catalog=createCatalogService(db,{clock}),tasks=createTaskService(db,{clock});
+ const a=catalog.createProject({name:'演示航空',summary:'交付旧环境计费账单归档组件'});
+ const b=catalog.createProject({name:'演示银行',summary:'新环境审计日志分析组件'});
+ const good=tasks.create({title:'验证计费账单归档组件'});
+ const unsupported=tasks.create({title:'写入项目推进计划'});
+ const race=tasks.create({title:'检查审计日志分析组件'});
+ const board=createBoardService(db,{catalog,tasks,clock});
+ const result=await board.assignUnassignedWithModel(async frame=>{
+   assert.equal(frame.tasks.length,3);
+   tasks.update(race.id,{projectId:a.id},{expectedRevision:race.revision,actor:'web'});
+   return {assignments:[{taskId:good.id,projectId:a.id,confidence:'high',evidence:'计费账单归档组件'},
+     {taskId:unsupported.id,projectId:b.id,confidence:'high',evidence:'项目推进计划'},
+     {taskId:race.id,projectId:b.id,confidence:'high',evidence:'审计日志分析组件'}]};
+ });
+ assert.equal(result.assigned,1);assert.equal(tasks.get(good.id).projectId,a.id);
+ assert.equal(tasks.get(unsupported.id).projectId,null);assert.equal(tasks.get(race.id).projectId,a.id);
+ board.undoAssignment(result.batchId);assert.equal(tasks.get(good.id).projectId,null);assert.equal(tasks.get(race.id).projectId,a.id);
+});

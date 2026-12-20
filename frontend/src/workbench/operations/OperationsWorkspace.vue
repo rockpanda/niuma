@@ -4,12 +4,12 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { OperationsPage, TaskStatus } from '../../api/types'
 import EmptyState from '../../components/EmptyState.vue'
 import StatusBadge from '../../components/StatusBadge.vue'
+import {operationLabel,operationReasons as reasons} from '../../composables/operationLabels'
 import {formatDateTime} from '../../composables/dates'
 type DueTask={id:string;number?:number;title:string;status:TaskStatus;date:string;time:string;late:boolean}
 const props=defineProps<{tasks:DueTask[];load:(kind:'notifications'|'jobs',page:number)=>Promise<OperationsPage>;mark?:(id:string)=>Promise<unknown>}>()
 const kind=ref<'notifications'|'jobs'>('notifications'), page=ref(1), result=ref<OperationsPage|null>(null), error=ref(''), loading=ref(false)
 const labels:Record<string,string>={queued:'待执行',running:'执行中',succeeded:'成功',sent:'已发送',unknown:'送达未确认',failed:'失败',cancelled:'已取消'}
-const reasons:Record<string,string>={DELIVERY_UNKNOWN:'回执不明确，未重发',STALE_SCHEDULE:'任务已变更、已结束或超过提醒时段',HISTORICAL_RECEIPT:'已有历史回执，未补发',ALREADY_ACCEPTED:'已有受理回执，未重发',SEND_FAILED:'通道明确拒绝'}
 const historic:Record<string,string>={applied:'已核对',rejected:'未执行',pending:'待核对',orphan:'缺关联',superseded:'已有后续状态',conflict:'状态冲突',unsupported:'格式不支持',accepted:'微信已受理',unknown:'送达未确认',failed:'未发送成功'}
 const history=computed(()=>result.value?.legacyWechat)
 const showRead=ref(false), reminderLimit=ref(8), saving=ref(""), markError=ref("")
@@ -70,7 +70,7 @@ watch(()=>props.tasks.length,()=>{visible.value=Math.max(8,Math.min(visible.valu
       <p v-if="error" role="alert" class="operations-error">读取运行记录失败：{{ error }}<span v-if="result">（下方为上次结果）</span></p>
       <p v-else-if="loading&&!result" role="status" class="muted">正在读取运行记录…</p>
       <EmptyState v-else-if="result&&!result.items.length" :title="kind==='jobs'?'暂无自动化作业':'暂无通知回执'" detail="真实渠道与定时调度仍待正式联调。"/>
-      <article v-for="row in result?.items??[]" :key="row.id" class="operations-record"><div><strong>{{ row.channel==='weixin'?'微信':row.channel==='dingtalk'?'钉钉':row.channel==='simulation'?'模拟通道':row.kind==='notification-dispatch'?'通知调度':row.channel??row.kind }}</strong><div class="task-meta"><span class="operation-state" :data-state="row.state">{{ row.channel==='simulation'&&row.state==='sent'?'模拟受理':labels[row.state]??row.state }}</span><span>尝试 {{ row.attempt }} 次</span><time v-if="row.attemptedAt||row.runAfter">{{ formatDateTime(row.attemptedAt??row.runAfter) }}</time></div></div><span v-if="row.failureCode" class="muted">{{ reasons[row.failureCode]??row.failureCode }}</span></article>
+      <article v-for="row in result?.items??[]" :key="row.id" class="operations-record"><div><strong>{{ operationLabel(row) }}</strong><div class="task-meta"><span class="operation-state" :data-state="row.state">{{ row.channel==='simulation'&&row.state==='sent'?'模拟受理':labels[row.state]??row.state }}</span><span>尝试 {{ row.attempt }} 次</span><time v-if="row.attemptedAt||row.runAfter">{{ formatDateTime(row.attemptedAt??row.runAfter) }}</time></div></div><span v-if="row.failureCode" class="muted">{{ reasons[row.failureCode]??row.failureCode }}</span></article>
       <footer v-if="result&&result.pages>1" class="operations-pagination"><button class="secondary" :disabled="loading||result.page<=1" @click="move(result.page-1)">上一页</button><span>{{ result.page }} / {{ result.pages }}</span><button class="secondary" :disabled="loading||result.page>=result.pages" @click="move(result.page+1)">下一页</button></footer>
     </section>
     <section v-if="history&&(Object.keys(history.commands).length||Object.keys(history.outbound).length)" class="operations-panel"><h2>旧版微信历史</h2><p class="muted">历史回执仅供核对，不会重复发送。</p><div v-for="[name,counts] in ([['任务指令',history.commands],['发送凭证',history.outbound]] as const)" :key="name" class="operations-counts"><strong>{{ name }}</strong><span v-for="(count,state) in counts" :key="state">{{ historic[state]??state }} <b>{{ count }}</b></span></div></section>

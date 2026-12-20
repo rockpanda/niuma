@@ -13,7 +13,10 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
 import {openDatabase} from './sqlite.mjs';
 import {createReportCandidateWorker} from './report-candidate-worker.mjs';
-import {createFixtureReportPolisher,createFixtureReportRouter} from './report-model-fixture.mjs';
+import {createHearingSummaryService} from './hearing-summary-service.mjs';
+import {createIntakeAutomation} from './intake-automation.mjs';
+import {createFixtureReportPolisher,createFixtureReportRouter,createFixtureImAssistant,createFixtureProjectAssistant,createFixtureHearingAssistant} from './report-model-fixture.mjs';
+import {createReportDeliveryScheduler} from './report-delivery-scheduler.mjs';
 import {createReportCandidateScheduler} from './report-candidate-scheduler.mjs';
 import {createNotificationSettings} from './notification-settings.mjs';
 import {createNotificationScheduler} from './notification-scheduler.mjs';
@@ -94,10 +97,12 @@ async function readAttachment(req) {
   return Buffer.concat(chunks,size);
 }
 
-export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,workbenchDirectory,workspaceDirectory,hearingImportToken,hearingFixture=false,notificationSimulation=false,reportFixturePolish}={}) {
+export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,workbenchDirectory,workspaceDirectory,hearingImportToken,hearingFixture=false,notificationSimulation=false,reportFixturePolish,imFixture=false,imFixtureAssist,projectFixtureAssist,hearingFixtureAssist}={}) {
   if(typeof key!=='string'||key.length<12||key.length>256) throw Error('请设置 12–256 字符的 NIUMA_PREVIEW_KEY');
   if(frontendDirectory&&workbenchDirectory) throw Error('前端模式不能叠加');
   if(reportFixturePolish!==undefined&&(!workbenchDirectory||!notificationSimulation||typeof reportFixturePolish!=='function')) throw Error('模型联调仅允许在原界面模拟工作区使用');
+  if([projectFixtureAssist,hearingFixtureAssist].some(assist=>assist!==undefined&&(!workbenchDirectory||!notificationSimulation||typeof assist!=='function')))throw Error('模型联调仅允许在合成工作区使用');
+  if((imFixture||imFixtureAssist!==undefined)&&(!workbenchDirectory||!notificationSimulation||!imFixture))throw Error('消息接收模拟仅允许在合成工作区使用');
   if(hearingFixture&&(!workbenchDirectory||hearingImportToken===undefined)||workbenchDirectory&&!hearingFixture&&hearingImportToken!==undefined) throw Error('原界面听记测试需要显式启用并设置独立凭据');
   const assets=previewAssets(frontendDirectory,workbenchDirectory);
   const assetHeaders=workbenchDirectory?{...headers,'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"}:headers;
@@ -106,6 +111,9 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
   const reportBody=workbenchDirectory?createReportBodyUpdate(db,reports):null;
   const reminders=createTaskReminderService(db,tasks,{clock});
   const intake=createIntakeService(db,{clock});
+  const hearingSummary=hearingFixtureAssist?createHearingSummaryService(db,{clock,assist:hearingFixtureAssist}):null;
+  const meetingView=row=>({...row,...(hearingSummary?{aiSummary:{label:'本机模拟模型',target:'fixture-hearing'}}:{})});
+  const imAutomation=imFixture?createIntakeAutomation(db,{clock,assist:imFixtureAssist}):null;
   const organizer=createOrganizer(db,{tasks,catalog,clock}),filtersService=createFilterService(db,{clock});
   const board=createBoardService(db,{tasks,catalog,clock});
   const attachmentService=workbenchDirectory&&workspaceDirectory?createAttachmentService(db,{tasks,workspaceDirectory,clock}):null;
@@ -161,6 +169,13 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
       }
       const token=(req.headers.cookie??'').match(/(?:^|;\s*)niuma_preview=([\w-]{43})(?:;|$)/u)?.[1];
       if(!sessions.has(token)) fail(401,'请先解锁预览');
+      if(pathname==='/api/fixture/im/receive'&&imAutomation) {
+        if(req.method!=='POST'||searchParams.size)fail(400,'无效的模拟接收请求');
+        const event=await readBody(req,8192);
+        if(!event||Object.keys(event).some(key=>!['kind','id','body','forwarded'].includes(key)))fail(400,'只允许模拟消息字段');
+        const result=await imAutomation.receive({...event,scope:'isolated-im-receiver'});
+        return send(200,{state:result.state,tasks:(result.tasks??(result.task?[result.task]:[])).map(t=>({id:t.id,number:t.number,status:t.status})),...(result.command?{command:result.command}:{})});
+      }
       if(pathname==='/api/settings/notifications'&&notificationSettings) {
         if(searchParams.size)fail(400,'通知设置不接受查询参数');
         const settings=req.method==='GET'?notificationSettings.read():notificationSettings.save(await readBody(req,2048));
@@ -196,7 +211,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
         if(pathname==='/api/organizer') return send(200,organizer.list());
         const page=searchParams.get('page')??1, q=searchParams.get('q')??'', id=searchParams.get('id')??'';
         if(pathname==='/api/meetings') return send(200,intake.listMeetings({q,page,month:searchParams.get('month')??''}));
-        if(pathname==='/api/meetings/detail') return send(200,intake.getMeeting(id));
+        if(pathname==='/api/meetings/detail') return send(200,meetingView(intake.getMeeting(id)));
         if(pathname==='/api/messages') return send(200,intake.listMessages({q,page,month:searchParams.get('month')??'',channel:searchParams.get('channel')??'',group:searchParams.get('group')??'pending'}));
         if(pathname==='/api/messages/detail') return send(200,intake.getMessage(id));
         if(pathname==='/api/reviews') {
@@ -263,7 +278,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
         }
         if(pathname==='/api/board/tasks') return send(201,{task:board.quickCreate(body)});
         if(pathname==='/api/board/stage') return send(200,{task:tasks.moveBoardStage(id,body.status,{expectedRevision,actor:'web'})});
-        if(pathname==='/api/board/assign-unassigned') return send(200,board.assignUnassigned());
+        if(pathname==='/api/board/assign-unassigned') return send(200,projectFixtureAssist?await board.assignUnassignedWithModel(projectFixtureAssist):board.assignUnassigned());
         if(pathname==='/api/board/undo-assignment') return send(200,board.undoAssignment(body.batchId));
         if(pathname==='/api/tasks/update') return send(200,{task:withAttachments(body,token,()=>tasks.update(id,patch,{expectedRevision,actor:'web'}),id)});
         if(pathname==='/api/tasks/transition') return send(200,{task:tasks.transition(id,action,{expectedRevision,result,actor:'web'})});
@@ -272,7 +287,8 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
         if(pathname==='/api/reports/body-update'&&reportBody) return send(200,reportBody.update(body));
         if(pathname==='/api/reports/save') return send(200,{report:reports.saveReport({kind:body.kind,day:body.day,body:body.body,expectedRevision})});
         if(pathname==='/api/reviews/save') return send(200,{review:reports.saveReview(body)});
-        if(pathname==='/api/meetings/update') return send(200,{meeting:intake.updateMeeting(body)});
+        if(pathname==='/api/meetings/model-summary'&&hearingSummary)return send(200,await hearingSummary.summarize(body));
+        if(pathname==='/api/meetings/update') return send(200,{meeting:meetingView(intake.updateMeeting(body))});
         if(pathname==='/api/meetings/delete') return send(200,intake.deleteMeeting(body));
         if(pathname==='/api/meetings/task') return send(201,{task:withAttachments(body,token,()=>intake.createMeetingTask(body))});
         if(pathname==='/api/messages/convert') return send(201,{task:intake.convertMessage(body)});
@@ -297,12 +313,13 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
   server.closeEventStreams=events.close;
   server.once('close',events.close);
   if(attachmentService)server.once('close',attachmentService.close);
+  server.tickIntakeAutomation=()=>imAutomation?.tick();
   return server;
 }
 
 function cli() {
-  const {values}=parseArgs({options:{demo:{type:'boolean'},workspace:{type:'string'},port:{type:'string',default:'64130'},ui:{type:'string',default:'classic'},open:{type:'boolean'},'simulate-notifications':{type:'boolean'},'fixture-hearing-import':{type:'boolean'},'fixture-report-model':{type:'string'},'fixture-report-format':{type:'string'},'fixture-report-config':{type:'string'},help:{type:'boolean'}}});
-  if(values.help) {console.log('用法：node database/preview-server.mjs (--demo | --workspace <迁移结果目录>) [--port 64130] [--ui classic|vue|workbench] [--simulate-notifications｜--fixture-hearing-import，各仅限 demo workbench] [--fixture-report-model http://127.0.0.1:<port>/v1 --fixture-report-format openai|anthropic | --fixture-report-config <合成配置JSON>]');return;}
+  const {values}=parseArgs({options:{demo:{type:'boolean'},workspace:{type:'string'},port:{type:'string',default:'64130'},ui:{type:'string',default:'classic'},open:{type:'boolean'},'simulate-notifications':{type:'boolean'},'fixture-im-import':{type:'boolean'},'simulate-report-delivery':{type:'boolean'},'simulate-daily-report':{type:'boolean'},'fixture-hearing-import':{type:'boolean'},'fixture-report-model':{type:'string'},'fixture-report-format':{type:'string'},'fixture-report-config':{type:'string'},help:{type:'boolean'}}});
+  if(values.help) {console.log('用法：node database/preview-server.mjs (--demo | --workspace <迁移结果目录>) [--port 64130] [--ui classic|vue|workbench] [--simulate-notifications｜--fixture-hearing-import，各仅限 demo workbench] [--fixture-im-import] [--simulate-report-delivery [--simulate-daily-report]] [--fixture-report-model http://127.0.0.1:<port>/v1 --fixture-report-format openai|anthropic | --fixture-report-config <合成配置JSON>]');return;}
   if(Boolean(values.demo)===Boolean(values.workspace)) throw Error('必须且只能选择 --demo 或 --workspace <迁移结果目录>');
   const simulation=values['simulate-notifications']===true;
   if(simulation&&(!values.demo||values.ui!=='workbench'))throw Error('模拟调度只允许在合成数据的原界面联调版中运行');
@@ -322,7 +339,9 @@ function cli() {
   if((fixture!==undefined||fixtureFormat!==undefined||fixtureConfig!==undefined)&&(!simulation||!fixture&&!fixtureConfig||
     fixtureConfig!==undefined&&(fixture!==undefined||fixtureFormat!==undefined)))
     throw Error('报告模型联调需要显式指定本机模拟地址并启用合成数据调度（单地址与合成配置二选一）');
-  let reportFixturePolish;
+  const imFixture=values['fixture-im-import']===true;
+  if(imFixture&&!simulation)throw Error('消息接收模拟需要显式启用合成工作区调度');
+  let reportFixturePolish,imFixtureAssist,projectFixtureAssist,hearingFixtureAssist;
   if(fixtureConfig!==undefined) {
     let config;
     try {
@@ -331,7 +350,13 @@ function cli() {
       config=JSON.parse(readFileSync(fixtureConfig,'utf8'));
     }catch{throw Error('无法读取合成模型配置，请使用不超过 64 KB 的独立 JSON 文件');}
     reportFixturePolish=createFixtureReportRouter(config,{excludedPort:port});
+    if(imFixture)imFixtureAssist=createFixtureImAssistant(config,{excludedPort:port});
+    projectFixtureAssist=createFixtureProjectAssistant(config,{excludedPort:port});
+    hearingFixtureAssist=createFixtureHearingAssistant(config,{excludedPort:port});
   }else if(fixture!==undefined)reportFixturePolish=createFixtureReportPolisher(fixture,{format:fixtureFormat,excludedPort:port});
+  const reportDelivery=values['simulate-report-delivery']===true,dailyDelivery=values['simulate-daily-report']===true;
+  if(dailyDelivery&&!reportDelivery||reportDelivery&&(!simulation||!reportFixturePolish))
+    throw Error('报告发送模拟需要合成数据调度和明确的模拟模型，日报发送须先启用周报发送模拟');
   const path=values.demo?mkdtempSync(join(tmpdir(),'niuma-v13-demo-')):realpathSync(values.workspace);
   const dbPath=join(path,'workspace.sqlite');
   if(!values.demo) {
@@ -360,18 +385,25 @@ function cli() {
       adapters.acceptDraft({kind:'weixin',scope:'demo',id:'demo-message',body:'请跟进测试环境的迁移排期。'});
       adapters.acceptDraft({kind:'dingtalk',scope:'demo',id:'demo-message-2',body:'整理测试方案',draft:{title:'整理测试方案',projectId:project.id,dueDate:date}});
     }
-    const server=createPreviewServer({db,key,frontendDirectory,workbenchDirectory,workspaceDirectory:path,notificationSimulation:simulation,reportFixturePolish,hearingFixture,hearingImportToken});
+    const server=createPreviewServer({db,key,frontendDirectory,workbenchDirectory,workspaceDirectory:path,notificationSimulation:simulation,reportFixturePolish,imFixture,imFixtureAssist,projectFixtureAssist,hearingFixtureAssist,hearingFixture,hearingImportToken});
     server.once('close',clean);
     server.once('error',error=>{clean();console.error(error.code==='EADDRINUSE'?'预览端口已占用':'预览服务无法启动');process.exitCode=1;});
-    const scheduler=simulation?createNotificationScheduler(db,{binding:{channel:'simulation',ref:'demo-only'},
-      readPolicy:createNotificationSettings(db).schedulerPolicy,
-      send:async ({id})=>({outcome:'sent',receipt:'sim-'+id})}):null;
-    const candidateScheduler=simulation?createReportCandidateScheduler({worker:createReportCandidateWorker(db,{polish:reportFixturePolish})}):null;
+    const send=async ({id})=>({outcome:'sent',receipt:'sim-'+id});
+    const binding={channel:'simulation',ref:'demo-only'};
+    const readSettings=createNotificationSettings(db).schedulerPolicy;
+    const scheduler=simulation?createNotificationScheduler(db,{binding,
+      readPolicy:()=>{const policy=readSettings();return {...policy,...(dailyDelivery?{dailyBriefTime:null}:{})};},send}):null;
+    const worker=simulation?createReportCandidateWorker(db,{polish:reportFixturePolish}):null;
+    const candidateScheduler=simulation?createReportCandidateScheduler({worker,dailyTime:dailyDelivery?null:'22:00',weeklyTime:reportDelivery?null:'22:00'}):null;
+    const deliveryScheduler=reportDelivery?createReportDeliveryScheduler(db,{worker,binding,send,
+      readPolicy:()=>{const {enabled,enabledSince}=readSettings();return {enabled,enabledSince,weeklyTime:'22:00',dailyTime:dailyDelivery?'22:00':null};}}):null;
     const tick=()=>{
-      if(scheduler&&!activeTick)activeTick=Promise.allSettled([scheduler.tick(),candidateScheduler.tick()])
+      if(scheduler&&!activeTick)activeTick=Promise.allSettled([scheduler.tick(),candidateScheduler.tick(),...(deliveryScheduler?[deliveryScheduler.tick()]:[Promise.resolve()]),server.tickIntakeAutomation()])
         .then(results=>{
           if(results[0].status==='rejected')console.error('模拟通知调度运行失败');
           if(results[1].status==='rejected')console.error('模拟候选稿调度运行失败');
+          if(results[2]?.status==='rejected')console.error('模拟报告发送调度运行失败');
+          if(results[3]?.status==='rejected')console.error('模拟消息补判调度运行失败');
         }).finally(()=>{activeTick=null;});
     };
     for(const signal of ['SIGINT','SIGTERM']) process.once(signal,async()=>{
@@ -382,7 +414,7 @@ function cli() {
     server.listen(port,'127.0.0.1',()=>{
       console.log('牛马罗盘 v1.3.0 隔离预览：http://127.0.0.1:'+port);
       if(generated)console.log('临时预览口令：'+key);
-      if(scheduler){console.log('后台通知和候选稿模拟已启用（不访问任何外部渠道）');tick();timer=setInterval(tick,5000);}
+      if(scheduler){console.log('后台通知和候选稿模拟已启用（不访问任何外部渠道）');if(reportDelivery)console.log('报告送达模拟已启用，周日 22:00'+(dailyDelivery?'；每日 22:00':'')+'（北京时间）');tick();timer=setInterval(tick,5000);}
       if(values.open&&workbenchDirectory&&process.platform==='darwin') {
         const browser=spawn('/usr/bin/open',['http://127.0.0.1:'+port+'/'],{stdio:'ignore'});
         browser.on('error',()=>{});
