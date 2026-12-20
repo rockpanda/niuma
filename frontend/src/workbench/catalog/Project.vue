@@ -14,6 +14,7 @@ defineProps<{model:ProjectModel}>()
     <dl class="project-facts"><div><dt>负责人</dt><dd>{{ model.item.owner||'未设置' }}</dd></div><div><dt>计划开始</dt><dd>{{ model.item.startDate||'未设置' }}</dd></div><div><dt>计划完成</dt><dd>{{ model.item.dueDate||'未设置' }}</dd></div></dl>
     <p v-if="model.item.summary" class="workspace-summary">{{ model.item.summary }}</p>
     <button type="button" class="project-progress-link" data-project-metric="allTasks" :aria-pressed="model.showingAll"><ProgressBar :model="model.progress"/><span class="project-progress-hint">{{ model.showingAll?'收起全部任务 ':'查看全部任务 ' }}<Glyph name="right"/></span></button>
+    <button type="button" class="secondary project-task-create" id="project-task-add"><Glyph name="plus"/>添加项目任务</button>
   </section>
   <Metrics :items="model.metrics" :detail="model.detail"/>
   <TaskGroups :groups="model.groups"/>

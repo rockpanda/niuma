@@ -512,7 +512,7 @@ function projectOverview(p,useVue=false) {
     '</dd></div><div><dt>计划完成</dt><dd>'+esc(p.dueDate||"未设置")+'</dd></div></dl>'+
     (p.summary?'<p class="workspace-summary">'+esc(p.summary)+'</p>':"")+
     '<button type="button" class="project-progress-link" data-project-metric="allTasks" aria-pressed="'+
-    (shown===slices.allTasks)+'">'+progressBar(progress)+'<span class="project-progress-hint">'+(shown===slices.allTasks?"收起全部任务 ":"查看全部任务 ")+icon("right")+'</span></button></section>'+
+    (shown===slices.allTasks)+'">'+progressBar(progress)+'<span class="project-progress-hint">'+(shown===slices.allTasks?"收起全部任务 ":"查看全部任务 ")+icon("right")+'</span></button><button type="button" class="secondary project-task-create" id="project-task-add">'+icon("plus")+'添加项目任务</button></section>'+
     tail+
     (archivedLists.length?'<section class="tool-tile project-section workspace-unassigned"><h3>归档任务所在清单</h3><div class="tool-controls workspace-tabs">'+
       archivedLists.map(id=>'<button class="secondary"'+attr("data-view","list:"+id)+'>'+esc(listName(id))+'</button>').join("")+'</div></section>':"");
@@ -1820,7 +1820,7 @@ document.addEventListener("click",event=>{
     const project=currentProject()??projectFor(boardProject);
     if(project) projectEditor(project);
   }
-  if(b.id==="project-task-add") taskEditor();
+  if(b.id==="project-task-add") {const project=currentProject();if(project)taskEditor(null,{projectId:project.id});}
   if(b.id==="template-add") editTemplate();
   if(b.id==="week-prev"||b.id==="week-next"||b.id==="week-current") {
     weekDay=b.id==="week-current"?"":addDays(weekDay||currentDay(),b.id==="week-prev"?-7:7);

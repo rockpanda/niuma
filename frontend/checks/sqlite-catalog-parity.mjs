@@ -16,6 +16,12 @@ export async function checkSqliteCatalog(evaluate,poll,{clickVisible,setWidth,fi
   await action("document.querySelector('#board-project-edit').click();const f=document.querySelector('#project-form');f.elements.owner.value='修改后负责人';f.requestSubmit()")
   await poll(()=>evaluate("!document.querySelector('#dialog').open&&document.querySelector('.project-facts dd')?.textContent==='修改后负责人'"))
   assert.equal(await evaluate("workbenchSqliteRequest('/api/workspace').then(w=>w.projects.find(row=>row.name==='合成联调项目').owner)"),'修改后负责人')
+  await clickVisible('.project-profile #project-task-add')
+  const taskTitle='项目详情就地新建任务'
+  assert.equal(await evaluate("document.querySelector('#task-form')?.elements.projectId?.value"),project.id)
+  await action(`const f=document.querySelector('#task-form');f.elements.title.value=${JSON.stringify(taskTitle)};f.requestSubmit()`)
+  const created=await poll(()=>evaluate(`workbenchSqliteRequest('/api/workspace').then(w=>w.tasks.find(t=>t.title===${JSON.stringify(taskTitle)}))`),'new contextual project task')
+  assert.equal(created.projectId,project.id)
   const [target,other]=fixtureTasks(project.id)
   await evaluate('refreshWorkbenchSqlite()')
   for(const width of [1360,390]){
