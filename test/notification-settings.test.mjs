@@ -60,7 +60,7 @@ test('旧 Schema 004 快照保持可读，升级不会启用通道，设置随�
   }finally{db.close();}
   assert.deepEqual(verifyPreviewRecovery(previous),prior);
   const manifest=await snapshotPreviewWorkspace(source,saved);
-  assert.equal(manifest.schemaVersion,5);assert.equal(manifest.counts.notification_settings,1);
+  assert.equal(manifest.schemaVersion,6);assert.equal(manifest.counts.notification_settings,1);
   await restorePreviewWorkspace(saved,restored);
   const copy=openPreviewWorkspace(restored);
   try{assert.deepEqual(createNotificationSettings(copy).read(),{...notificationDefaults,enabled:false,clock:'21:56',revision:1});}finally{copy.close();}

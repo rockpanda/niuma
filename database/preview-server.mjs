@@ -12,6 +12,7 @@ import {tmpdir} from 'node:os';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
 import {openDatabase} from './sqlite.mjs';
+import {createReportCandidateWorker} from './report-candidate-worker.mjs';
 import {createNotificationSettings} from './notification-settings.mjs';
 import {createNotificationScheduler} from './notification-scheduler.mjs';
 import {createTaskReminderService} from './task-reminder-service.mjs';
@@ -104,6 +105,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
   const board=createBoardService(db,{tasks,catalog,clock});
   const attachmentService=workbenchDirectory&&workspaceDirectory?createAttachmentService(db,{tasks,workspaceDirectory,clock}):null;
   const notificationSettings=workbenchDirectory?createNotificationSettings(db,{clock}):null;
+  const reportCandidates=workbenchDirectory&&notificationSimulation?createReportCandidateWorker(db,{clock}):null;
   let activeUploads=0;
   const withAttachments=(body,session,writeTask,existingId)=>{
     if(!Object.hasOwn(body,'attachments'))return writeTask();
@@ -158,6 +160,13 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
         if(searchParams.size)fail(400,'通知设置不接受查询参数');
         const settings=req.method==='GET'?notificationSettings.read():notificationSettings.save(await readBody(req,2048));
         return send(200,{settings,mode:notificationSimulation?'simulation':'off'});
+      }
+      if(pathname==='/api/reports/candidate'&&reportCandidates) {
+        if(req.method==='GET')return send(200,{candidate:reportCandidates.read({kind:searchParams.get('kind'),day:searchParams.get('day')??undefined})});
+        if(searchParams.size)fail(400,'报告候选写入不接受查询参数');
+        const body=await readBody(req,4096);
+        if(body.action==='generate')return send(200,await reportCandidates.generate({kind:body.kind,day:body.day}));
+        return send(200,{candidate:reportCandidates.decide(body)});
       }
       if(pathname==='/api/events'&&req.method==='GET') return events.subscribe(req,res,token,headers);
       if(pathname==='/api/attachments/stage'&&req.method==='POST') {

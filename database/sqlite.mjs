@@ -10,7 +10,8 @@ export const migrations = Object.freeze([
   readMigration(2, '002-workflow-records'),
   readMigration(3, '003-organizer'),
   readMigration(4, '004-saved-filters'),
-  readMigration(5, '005-notification-settings')
+  readMigration(5, '005-notification-settings'),
+  readMigration(6, '006-report-candidates')
 ]);
 const digest = text => createHash('sha256').update(text, 'utf8').digest('hex');
 const ledgerSql = `CREATE TABLE IF NOT EXISTS schema_migrations (
