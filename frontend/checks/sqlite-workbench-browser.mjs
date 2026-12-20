@@ -322,6 +322,33 @@ try {
   await clickVisible('[data-task="'+b.id+'"]');
   await poll(()=>evaluate("document.querySelector('#task-form')?.elements.title.value==="+JSON.stringify(b.title)),'open focused task editor');
   await evaluate("document.querySelector('#dialog').close()");
+  db.prepare("INSERT INTO messages(id,channel,source_scope,source_id,received_at,body,state) VALUES(?,?,'legacy-v1.2.3',?,?,?,'ready')")
+    .run('fixture-reconcile','weixin','fixture-unresolved',Date.now(),'待对账合成消息原文');
+  await evaluate("navigate('im');showImGroup('tasks',1,"+JSON.stringify(compoundId)+")");
+  await clickVisible('#im-archive');
+  await clickVisible('[data-im-group="archive"]');
+  await clickVisible('[data-im-select="'+compoundId+'"]');
+  await clickVisible('#im-delete-archive');
+  await clickVisible('#im-cancel-delete');
+  assert.equal(db.prepare('SELECT deleted_at FROM messages WHERE id=?').get(compoundId).deleted_at,null);
+  await clickVisible('#im-delete-archive');
+  await clickVisible('#im-confirm-delete');
+  await poll(()=>evaluate('!document.querySelector('+JSON.stringify('[data-im-select="'+compoundId+'"]')+')'),'deleted message disappears from archive');
+  assert.deepEqual(db.prepare('SELECT body,state FROM messages WHERE id=?').get(compoundId),Object.assign(Object.create(null),{body:null,state:'deleted'}));
+  assert.equal(intake.acceptDraft({...first,itemKey:'new-key'}).state,'deleted');
+  for(const t of [a,b]) assert.equal(createTaskService(db).get(t.id).number,t.number);
+  await clickVisible('[data-im-group="reconcile"]');
+  await clickVisible('[data-im-select="fixture-reconcile"]');
+  await poll(()=>evaluate("document.querySelector('.im-detail')?.innerText.includes('这里只可查看原文')"),'legacy reconcile record is visible with read-only explanation');
+  assert.ok(await evaluate("document.querySelector('.im-original')?.innerText.includes('待对账合成消息原文')"));
+  assert.ok(await evaluate("!document.querySelector('#im-convert-form,#im-archive,#im-restore,#im-delete-archive,[data-im-task-action]')"));
+  await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:850,deviceScaleFactor:1,mobile:false});
+  await poll(()=>evaluate("document.querySelector('.im-tabs')?.getBoundingClientRect().right<=innerWidth && document.documentElement.scrollWidth===innerWidth"),'four inbox tabs fit at 390px');
+  await clickVisible('#im-back');
+  await clickVisible('[data-im-select="fixture-reconcile"]');
+  await poll(()=>evaluate("document.querySelector('.im-columns')?.classList.contains('im-show-detail')"),'open read-only reconcile detail on narrow screen');
+  await cdp('Emulation.setDeviceMetricsOverride',{width:1360,height:850,deviceScaleFactor:1,mobile:false});
+
   // Historical input shapes with fictional customers. Run the normal receiver
   // and SQLite handoff, not a manually inserted or form-converted task.
   const people={weixin:{bot:'demo-bot',user:'demo-owner'}};
@@ -356,6 +383,9 @@ try {
   await signIn();
   assert.equal((await hearingCall('records',{...meetingInput,idempotencyKey:'fixture-replay-new-key'})).status,410);
   assert.equal((await hearingCall('tasks?id='+external.id)).status,410);
+  assert.equal(createWorkspaceAdapters(db).acceptDraft(second).state,'deleted');
+  assert.equal(db.prepare('SELECT body FROM messages WHERE id=?').get(compoundId).body,null);
+
   assert.ok(await evaluate("data.tasks.some(t=>t.id==='"+done.id+"'&&t.done)"));
   assert.equal(createTaskService(db).get(task.id).number,task.number);
   assert.ok(createTaskService(db).get(task.id).deletedAt);
@@ -371,7 +401,7 @@ try {
   }
   assert.deepEqual(createWorkspaceAdapters(db).acceptLegacyState(people,{scope}).slice(0,2).map(row=>row.task.number),generated.map(t=>t.number));
 
-  console.log('Original Vue workbench ↔ SQLite: auth, task creation/editor/checklist/tags/attachments, board stage, completion to report materials, stale conflict, hearing proofread/link, message conversion, template and note conversion, categories, synthetic WeChat receiver-to-UI with replay and no guessed deadlines, delete and restart persistence passed.');
+  console.log('Original Vue workbench ↔ SQLite: auth, task creation/editor/checklist/tags/attachments, board stage, completion to report materials, stale conflict, hearing proofread/link, message conversion and archive tombstone, read-only reconciliation at 390px, template and note conversion, categories, synthetic WeChat receiver-to-UI with replay and no guessed deadlines, delete and restart persistence passed.');
 } finally {
   socket?.close();
   if(child?.pid&&child.exitCode===null&&child.signalCode===null){const exited=once(child,'exit');child.kill();const force=setTimeout(()=>child.kill('SIGKILL'),2000);try{await exited;}finally{clearTimeout(force);}}

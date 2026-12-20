@@ -215,5 +215,16 @@ export function createIntakeService(db,{clock=Date.now}={}) {
     });
   }
 
-  return {listMeetings,getMeeting,updateMeeting,deleteMeeting,createMeetingTask,listMessages,getMessage,convertMessage,archiveMessage};
+  function deleteArchivedMessage({id,expectedRevision,confirmed=false}={}) {
+    if(confirmed!==true) fail(400,'请确认永久删除归档消息');
+    return inTransaction(db,()=>{
+      const current=requireMessage(id,expectedRevision);
+      if(current.group!=='archived') fail(409,'仅可永久删除已归档消息');
+      // Keep the original unique source tuple so old deliveries cannot create another record or task.
+      db.prepare("UPDATE messages SET body=NULL,state='deleted',deleted_at=? WHERE id=?").run(clock(),id);
+      return {id,deleted:true};
+    });
+  }
+
+  return {listMeetings,getMeeting,updateMeeting,deleteMeeting,createMeetingTask,listMessages,getMessage,convertMessage,archiveMessage,deleteArchivedMessage};
 }

@@ -14,11 +14,11 @@ const collabApi = async (path, body, timeout=30000) => {
   if(!response.ok) throw Object.assign(new Error(result.error??"协作服务暂时不可用"),{status:response.status});
   return result;
 };
-const sqliteImGroups={inbox:"pending",tasks:"task",archive:"archived"};
+const sqliteImGroups={inbox:"pending",tasks:"task",archive:"archived",reconcile:"reconcile"};
 function sqliteImRow(row) {
   const task=row.tasks?.find(task=>task.deletedAt===null)??row.tasks?.[0];
   const text=row.body??row.excerpt??"";
-  const status=({pending:"review",task:"imported",archived:"archived",reconcile:"imported"})[row.group];
+  const status=({pending:"review",task:"imported",archived:"archived",reconcile:"reconcile"})[row.group];
   return {id:row.id,text,status,revision:row.revision,taskId:task?.id,linkedTasks:row.tasks??[],
     source:row.channel,created:row.receivedAt,canRestore:row.canRestore,canArchive:row.canArchive,
     archiveReason:row.group==="archived"?(task?.deletedAt!=null?"task-deleted":task?.status==="done"&&!row.canRestore?"task-completed":null):null,
@@ -49,9 +49,11 @@ async function sqliteIntakeApi(path,body) {
   if(route==="im/inbox"&&body===undefined&&!args.has("pending")) {
     const {items,counts,page,pages,total,months}=await request(url("messages",{page:args.get("page")||"1",q:args.get("q")||"",
       channel:args.get("source")||"",month:args.get("month")||"",group:sqliteImGroups[args.get("group")]??"pending"}));
-    return {items:items.map(sqliteImRow),counts:{inbox:counts.pending,tasks:counts.task,archive:counts.archived},page,pages,total,months,canImport:false,canArchiveImported:true};
+    return {items:items.map(sqliteImRow),counts:{inbox:counts.pending,tasks:counts.task,archive:counts.archived,reconcile:counts.reconcile},page,pages,total,months,canImport:false,canDeleteArchive:true,canArchiveImported:true};
   }
   if(route==="im/task-source"&&body===undefined) return sqliteImRow(await request(url("messages/detail",{id:args.get("id")})));
+  if(route==="im/delete"&&body!==undefined)
+    return request("/api/messages/delete",{id:body.id,expectedRevision:body.revision,confirmed:body.confirmed});
   if(["im/confirm","im/archive","im/restore"].includes(route)&&body!==undefined) {
     const row=imInbox.items.find(row=>row.id===body.id);
     if(!row?.revision) throw Error("请先刷新并打开消息详情");
@@ -494,7 +496,9 @@ const imSources={weixin:"微信机器人",wechat:"微信粘贴",dingtalk:"钉钉
 const imDeviceKey="niuma-im-device-v1";
 const imReceiverKey="niuma-im-receiver-v1";
 const imGroups={tasks:"任务记录",inbox:"待确认",archive:"已归档"};
-const imGroupIcons={inbox:"inbox",tasks:"checkcircle",archive:"archive"};
+const imGroupIcons={inbox:"inbox",tasks:"checkcircle",archive:"archive",reconcile:"search"};
+const visibleImGroups=counts=>Object.entries(Object.hasOwn(counts,"reconcile")?{...imGroups,reconcile:"待对账"}:imGroups);
+const imReconcileNote="旧版记录尚未与任务或回执核对。这里只可查看原文，不自动补建任务或更改状态。";
 const imInbox={items:[],counts:null,status:"",error:"",canImport:false,group:"tasks",page:1,pages:1,total:0,search:"",searchInput:"",source:"",month:"",months:[],
   selected:"",showDetail:false};
 let imNavCount,imNavRequest,imNavIssued=0,imNavApplied=0;
@@ -855,6 +859,7 @@ function imEmptyState() {
       needsBind?listButton(state==="expired"?"重新扫码":"扫码连接","im-weixin-welcome","chat",true):
         imInbox.counts?.archive?'<button type="button" class="secondary" data-im-group="archive">'+icon("archive")+'查看已归档</button>':"");
   }
+  if(imInbox.group==="reconcile") return imEmptyNotice(icon("search"),"没有待对账消息");
   const archive=imInbox.group==="archive";
   return imEmptyNotice(icon(archive?"archive":"checkcircle"),archive?"还没有归档消息":"还没有任务记录",
     archive?"手动归档，以及完成或删除任务后的来源消息会保存在这里。":"消息转成任务后，可在这里查看任务进度和原文。",
@@ -916,6 +921,7 @@ function imDetail(row) {
     const reason=row.aiPending?(row.aiOutcome==="failed"?"AI 模型调用失败，等待自动重试":"等待 AI 补判"):outcomes[row.aiOutcome];
     action=(reason?'<p class="settings-note im-ai-outcome">'+icon("spark")+esc(reason)+(row.aiPending?"":" · 留待确认")+'</p>':"")+imConversion(row);
   }
+  else if(row.status==="reconcile") action='<p class="settings-note">'+esc(imReconcileNote)+'</p>';
   else if(row.status==="archived") {
     const finished=row.archiveReason==="task-completed",deleted=row.archiveReason==="task-deleted";
     action='<div class="im-result im-archived-result">'+(finished?
@@ -975,7 +981,8 @@ function imInboxVueModel() {
   const filtering=Boolean(search||source||month), wx=imInbox.weixin?.state, archive=group==="archive", inbox=group==="inbox";
   const needsBind=wx==="unbound"||wx==="expired";
   const bind={label:wx==="expired"?"重新扫码":"扫码连接",id:"im-weixin-welcome",icon:"chat",style:"primary tool-button"};
-  const notice=filtering?{icon:"search",title:"没有匹配的消息",detail:"试试其他关键词、月份或消息来源。"}:inbox?
+  const notice=filtering?{icon:"search",title:"没有匹配的消息",detail:"试试其他关键词、月份或消息来源。"}:group==="reconcile"?
+    {icon:"search",title:"没有待对账消息",detail:"旧版待核对的消息会显示在这里。"}:inbox?
     {icon:"chat",title:needsBind?"连接微信机器人":"暂时没有待确认消息",
       detail:needsBind?"扫码后，发给微信 ClawBot 的消息会自动收进来。":wx==="retrying"?"微信暂时断开，罗盘正在重连。":wx?"收到需要核对的消息后，会在这里显示。":typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()?"SQLite 联调不连接外部消息服务。":"重启罗盘服务后即可连接微信机器人。",
       action:needsBind?bind:counts.archive?{group:"archive",label:"查看已归档",icon:"archive"}:undefined}:
@@ -1002,6 +1009,8 @@ function imInboxVueModel() {
       const reason=row.aiPending?(row.aiOutcome==="failed"?"AI 模型调用失败，等待自动重试":"等待 AI 补判"):outcomes[row.aiOutcome];
       detail={...base,mode:"review",reason:reason?reason+(row.aiPending?"":" · 留待确认"):"",
         draft:{...(imEdits.get(row.id)??row.draft)},actions:[{label:"归档",id:"im-archive",icon:"archive"}]};
+    } else if(row.status==="reconcile") {
+      detail={...base,mode:"archive",caption:imReconcileNote,statusIcon:"search",actions:[]};
     } else if(row.status==="archived") {
       const finished=row.archiveReason==="task-completed",deleted=row.archiveReason==="task-deleted",actions=[];
       if(finished) actions.push(task?{kind:"locate",label:"查看已完成任务",icon:"right"}:{kind:"search",label:"按标题查找任务"});
@@ -1026,7 +1035,7 @@ function imInboxVueModel() {
     }
   }
   return {intro,loading:false,notice,outbound:imInbox.weixin?.outbound,group,selected,rows,showDetail,detail,page,pages,
-    tabs:Object.entries(imGroups).map(([id,label])=>({id,label,icon:imGroupIcons[id],count:counts[id]})),
+    tabs:visibleImGroups(counts).map(([id,label])=>({id,label,icon:imGroupIcons[id],count:counts[id]})),
     search:counts[group]||filtering?{source,month,query:searchInput,
       months:[["","全部月份"],...[...new Set(month?[...months,month]:months)].sort().reverse().map(m=>[m,m.slice(0,4)+" 年 "+Number(m.slice(5))+" 月"])],
       sources:[["","全部来源"],["weixin",imSources.weixin],["dingtalk",imSources.dingtalk]],
@@ -1052,7 +1061,7 @@ function imInboxPanel() {
     imInbox.weixin?.outbound?listButton("发到微信","im-weixin-compose","chat",true):"");
   const row=items.find(item=>item.id===selected)??items[0];
   return heading+'<div class="im-workbench"><div class="im-toolbar"><div class="im-tabs" role="group" aria-label="消息分类">'+
-    Object.entries(imGroups).map(([id,label])=>'<button type="button"'+attr("data-im-group",id)+
+    visibleImGroups(counts).map(([id,label])=>'<button type="button"'+attr("data-im-group",id)+
       ' aria-pressed="'+(id===group)+'"><span class="im-tab-icon">'+icon(imGroupIcons[id])+'</span>'+
       '<span class="im-tab-label">'+label+'</span><small'+attr("data-empty",counts[id]===0?"true":null)+
       attr("data-attention",id==="inbox"&&counts[id]>0?"true":null)+'>'+counts[id]+'</small></button>').join("")+'</div>'+
@@ -1761,13 +1770,15 @@ document.addEventListener("click",event=>{
   if(button.id==="im-delete-archive") {
     const row=imInbox.items.find(item=>item.id===imInbox.selected&&item.status==="archived");
     if(!row||!imInbox.canDeleteArchive) return;
+    const sqlite=typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite();
+    if(sqlite&&!row.revision) return toast("请刷新并打开消息详情后再试");
     modal("删除归档消息",'<p>删除后无法恢复。此操作只删除这条收件记录，不影响任务、周报或聊天原文。</p>'+
       '<div class="modal-foot"><button type="button" class="secondary" id="im-cancel-delete">取消</button>'+
       '<button type="button" class="secondary danger" id="im-confirm-delete">永久删除</button></div>');
     $("im-cancel-delete").onclick=()=>dialog.close();
     $("im-cancel-delete").focus();
     $("im-confirm-delete").onclick=e=>void runCollabAction(e.currentTarget,async()=>{
-      await collabApi("im/delete",{id:row.id});
+      await collabApi("im/delete",sqlite?{id:row.id,revision:row.revision,confirmed:true}:{id:row.id});
       imEdits.delete(row.id);
       dialog.close();
       await showImGroup("archive",imInbox.page);

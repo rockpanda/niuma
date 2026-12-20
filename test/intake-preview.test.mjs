@@ -82,6 +82,31 @@ test('消息确认、任务状态归档、复开、重放及旧数据对账边�
   assert.equal(intake.convertMessage({id:legacy.id,expectedRevision:intake.getMessage(legacy.id).revision,draft:draft('老消息新任务')}).status,'todo');
 });
 
+test('永久删除只接受已归档的当前修订，墓碑不复活也不删除关联任务',gate,t=>{
+  const [{openDatabase},{createIntakeService},{createWorkspaceAdapters},{createTaskService}]=runtime;
+  const db=openDatabase(':memory:');t.after(()=>db.close());
+  const intake=createIntakeService(db,{clock}),adapters=createWorkspaceAdapters(db,{clock}),tasks=createTaskService(db,{clock});
+  const source={kind:'weixin',scope:'demo',id:'synthetic-wire',body:'仅测试消息正文',draft:draft('留存任务')};
+  const task=adapters.acceptDraft(source).task;
+  const {id}=db.prepare('SELECT id FROM messages').get();
+  const active=intake.getMessage(id);
+  assert.throws(()=>intake.deleteArchivedMessage({id,expectedRevision:active.revision,confirmed:true}),{status:409});
+  const archived=intake.archiveMessage({id,expectedRevision:active.revision});
+  assert.throws(()=>intake.deleteArchivedMessage({id,expectedRevision:active.revision,confirmed:true}),{status:409});
+  assert.throws(()=>intake.deleteArchivedMessage({id,expectedRevision:archived.revision}),{status:400});
+  assert.deepEqual(intake.deleteArchivedMessage({id,expectedRevision:archived.revision,confirmed:true}),{id,deleted:true});
+  const saved=db.prepare('SELECT * FROM messages').get();
+  assert.deepEqual([saved.id,saved.channel,saved.source_scope,saved.source_id,saved.body,saved.state,saved.deleted_at],
+    [id,'weixin','demo','synthetic-wire',null,'deleted',clock()]);
+  assert.throws(()=>intake.getMessage(id),{status:404});
+  assert.throws(()=>intake.archiveMessage({id,expectedRevision:archived.revision,restore:true}),{status:404});
+  assert.deepEqual(intake.listMessages({group:'archived',q:'仅测试消息正文'}).counts,{pending:0,task:0,archived:0,reconcile:0});
+  for(const itemKey of ['original','new-candidate']) assert.equal(adapters.acceptDraft({...source,itemKey}).state,'deleted');
+  assert.equal(tasks.get(task.id).number,task.number);
+  assert.equal(tasks.get(task.id).deletedAt,null);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM task_sources WHERE task_id=?').get(task.id).n,1);
+});
+
 test('HTTP 实时流授权及外部 SQLite 连接提交通知，运行记录不公开内部凭据',gate,async t=>{
   const [{openDatabase},,,{createTaskService},{createPreviewServer},{createJobService}]=runtime;
   const directory=mkdtempSync(join(tmpdir(),'niuma-events-')),path=join(directory,'test.sqlite');

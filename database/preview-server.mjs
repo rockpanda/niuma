@@ -277,6 +277,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
         if(pathname==='/api/meetings/task') return send(201,{task:withAttachments(body,token,()=>intake.createMeetingTask(body))});
         if(pathname==='/api/messages/convert') return send(201,{task:intake.convertMessage(body)});
         if(pathname==='/api/messages/archive') return send(200,{message:intake.archiveMessage(body)});
+        if(pathname==='/api/messages/delete') return send(200,intake.deleteArchivedMessage(body));
         if(pathname==='/api/projects/create') return send(201,{project:catalog.createProject(body)});
         if(pathname==='/api/projects/update') return send(200,{project:catalog.updateProject(id,patch)});
         if(pathname==='/api/lists/create') return send(201,{list:catalog.createList({name:body.name,color:body.color})});

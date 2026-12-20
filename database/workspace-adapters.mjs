@@ -64,6 +64,9 @@ export function createWorkspaceAdapters(db, options={}) {
       if(kind==='hearing'&&recordId&&!record) return {state:'reconcile'};
       const sourceId=record?.id??id;
       const ref={kind,scope,id:sourceId,itemKey};
+      const existing=findMessage.get(kind,scope,id);
+      const legacy=findMessage.get(kind,legacyScope,id);
+      if(legacyDelete.get(legacyScope,id)||existing?.deleted_at!=null||legacy?.deleted_at!=null) return {state:'deleted'};
       const migrated=catalog.findSource({...ref,scope:legacyScope})||
         (kind==='hearing'&&idempotencyKey?catalog.findSource({...ref,scope:legacyScope,itemKey:idempotencyKey}):null);
       const stored=catalog.findSource(ref)??migrated;
@@ -73,9 +76,6 @@ export function createWorkspaceAdapters(db, options={}) {
         const prior=meetingTasks.all(record.id,record.source_key).find(row=>cleanTitle(row.title)===cleanTitle(draft.title));
         if(prior) return prior.deleted_at!==null?{state:'deleted'}:{state:'duplicate',task:tasks.get(prior.id)};
       }
-      const existing=findMessage.get(kind,scope,id);
-      const legacy=findMessage.get(kind,legacyScope,id);
-      if(legacyDelete.get(legacyScope,id)||existing?.deleted_at!=null||legacy?.deleted_at!=null) return {state:'deleted'};
       for(const row of [existing,legacy]) {
         if(!row) continue;
         if(row.state.startsWith('archived')) return {state:'archived'};
