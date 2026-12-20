@@ -36,6 +36,15 @@ try {
   assertHeader(empty,"日报 / 周报","report")
   assert.match(empty,/report-split-grid/);assert.match(empty,/本期暂无工作素材/);assert.match(empty,/empty-mark/);assert.match(empty,/id="report-save-draft"[^>]*disabled/)
   assert.ok(empty.indexOf('工作素材')<empty.indexOf('报告草稿'));assert.doesNotMatch(empty,/id="report-write-step"|id="report-review-step"|id="report-week-send"/)
+  assert.doesNotMatch(empty,/report-candidate-card/)
+  const candidate={state:'ready',body:'候选正文 <不解析为 HTML>',stale:false,busy:false,canAdopt:true,canGenerate:false,notice:'',guard:'采用到空白草稿'}
+  const ready=await render(reports,{model:{...base,candidate}})
+  assert.match(ready,/模拟候选稿/);assert.match(ready,/候选正文 &lt;不解析为 HTML&gt;/);assert.match(ready,/id="report-candidate-adopt"/)
+  assert.doesNotMatch(ready,/id="report-candidate-adopt"[^>]*disabled/)
+  const stale=await render(reports,{model:{...base,candidate:{...candidate,stale:true,canAdopt:false,guard:'素材已变化'}}})
+  assert.match(stale,/候选已过期/);assert.match(stale,/id="report-candidate-adopt"[^>]*disabled/)
+  const manual=await render(reports,{model:{...base,text:'人工稿',candidate:{...candidate,canAdopt:false,guard:'已有人工正文'}}})
+  assert.match(manual,/id="report-candidate-adopt"[^>]*disabled/);assert.match(manual,/已有人工正文/)
   const row={id:'fixture',taskId:'task',number:6,title:'【跟进引导】合成任务',original:'合成任务',source:['任务'],tone:'waiting',status:'等反馈',dueDate:'2027-01-29',date:'2026-12-20',merged:[]}
   const group={id:'presales',glyph:'flag',title:'售前项目支撑',count:1,rows:[row],page:0,pages:1,first:0}
   const populated=await render(reports,{model:{...base,kind:'week',end:'2026-12-26',text:'合成正文',hasText:true,included:1,tasks:1,categories:[group],group,saveDisabled:false}})

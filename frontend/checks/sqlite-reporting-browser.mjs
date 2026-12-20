@@ -19,7 +19,7 @@ const start = async (handler) => {
 }
 const db=openDatabase(':memory:')
 const secret='synthetic-report-browser-preview-key'
-const server=createPreviewServer({db,key:secret,workbenchDirectory:fileURLToPath(new URL('../../dist/',import.meta.url))})
+const server=createPreviewServer({db,key:secret,notificationSimulation:true,workbenchDirectory:fileURLToPath(new URL('../../dist/',import.meta.url))})
 server.listen(0,'127.0.0.1')
 await once(server,'listening')
 const backend='http://127.0.0.1:'+server.address().port
@@ -113,6 +113,14 @@ try {
   await poll(()=>evaluate("!document.querySelector('#report-text')?.readOnly"))
   assert.equal(await evaluate("document.querySelector('#report-week-generate')?.textContent.includes('更新正文')"),true)
   assert.equal(await evaluate("document.querySelector('#report-week-send')===null"),true)
+  await poll(()=>evaluate("document.querySelector('#report-candidate-generate')?.disabled===false"))
+  await evaluate("document.querySelector('#report-candidate-generate').click()")
+  await poll(()=>evaluate("document.querySelector('#report-candidate-text')?.value.includes('SQLite 联调项目')"))
+  assert.equal(await evaluate("document.querySelector('#report-text').value"),'')
+  await evaluate("document.querySelector('#report-candidate-adopt').click()")
+  await poll(()=>evaluate("document.querySelector('#report-text')?.value.includes('SQLite 联调任务')"))
+  assert.equal((await api('/api/reports/candidate?kind=daily&day='+day)).state,'adopted')
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM notifications').get().n,0)
   await setInput('#report-text','SQLite 日报手写正文')
   await poll(()=>evaluate("document.querySelector('#weekly-save-status')?.textContent==='已保存到 SQLite'"))
   let daily=await api('/api/workspace?kind=daily&day='+day)
@@ -133,6 +141,17 @@ try {
   await poll(()=>evaluate("document.querySelector('#report-text')&&!document.querySelector('#report-text').readOnly"))
   await setInput('#report-text','SQLite 周报手写正文')
   await poll(()=>evaluate("document.querySelector('#weekly-save-status')?.textContent==='已保存到 SQLite'"))
+  // Background generation leaves the manual draft untouched.
+  assert.equal((await api('/api/reports/candidate',{action:'generate',kind:'weekly',day})).state,'ready')
+  await evaluate("document.querySelector('#report-candidate-refresh').click()")
+  await poll(()=>evaluate("document.querySelector('#report-candidate-text')?.value.includes('SQLite 联调任务')"))
+  assert.equal(await evaluate("document.querySelector('#report-candidate-adopt')?.disabled"),true)
+  await viewport(390)
+  await poll(()=>evaluate("document.querySelector('.report-candidate-card').getBoundingClientRect().width>0"))
+  assert.equal(await evaluate("document.querySelector('.report-candidate-card').scrollWidth<=document.querySelector('.report-candidate-card').clientWidth+1"),true)
+  await viewport(1360)
+  await evaluate("document.querySelector('#report-candidate-discard').click()")
+  await poll(()=>evaluate("document.querySelector('.report-candidate-header')?.textContent.includes('已忽略')"))
   const weekly=await api('/api/workspace?kind=weekly&day='+day)
   assert.equal(weekly.report.draft.body,'SQLite 周报手写正文')
   assert.equal(weekly.report.materials.items[0].taskId,task.task.id)
@@ -170,7 +189,7 @@ try {
   process.stdout.write('SQLite reporting browser: daily/weekly summaries, saved drafts, conflicts, daily/project review, no production data or send.\n')
 } finally {
   socket?.close()
-  if (child.pid && child.exitCode === null) {
+  if (child.pid && child.exitCode === null && child.signalCode === null) {
     const ended = once(child, 'exit')
     child.kill()
     await ended
@@ -188,6 +207,7 @@ async function poll(check) {
   let last
   while (Date.now() < deadline) {
     if (startupError) throw startupError
+    if(child.exitCode!==null||child.signalCode!==null)throw Error("Chrome exited before workbench: "+(child.signalCode??child.exitCode))
     try { const result = await check(); if (result) return result } catch (error) { last = error }
     await new Promise(resolve => setTimeout(resolve, 80))
   }

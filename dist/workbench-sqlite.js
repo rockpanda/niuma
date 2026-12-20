@@ -96,6 +96,10 @@ function observeWorkbenchConnection() {
   if(workbenchConnectionStream||typeof EventSource==="undefined")return;
   const stream=new EventSource("/api/events");workbenchConnectionStream=stream;
   stream.addEventListener("ready",()=>setWorkbenchConnection("connected"));
+  stream.addEventListener("changed",()=>{
+    if(view==="reports"&&!dialog.open&&typeof loadSqliteReport==="function"&&sqliteReportEntry().candidateStatus&&!sqliteReportEntry().candidateBusy)
+      void loadSqliteReport();
+  });
   stream.onerror=()=>setWorkbenchConnection("offline");
 }
 async function refreshWorkbenchSqlite() {

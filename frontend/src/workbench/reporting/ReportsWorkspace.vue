@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import type { ReportModel } from './types'
 import ReportEntry from './ReportEntry.vue'
+import ReportCandidate from './ReportCandidate.vue'
 import ReportingIcon from './ReportingIcon.vue'
 import EmptyState from '../../components/EmptyState.vue'
 import PageHeading from '../core/PageHeading.vue'
@@ -74,6 +75,7 @@ const kinds=[['day','日报'],['week','周报']] as const
     </section>
     <section v-if="model.writing||model.sqlite" class="report-writing weekly-editor" :aria-label="label+'正文'">
       <header v-if="model.sqlite" class="report-draft-heading"><h2>报告草稿</h2><span id="weekly-save-status" role="status">{{ model.saveStatus }}</span></header>
+      <ReportCandidate v-if="model.candidate" :model="model.candidate"/>
       <label v-if="model.sqlite" for="report-text" class="report-draft-label">报告正文</label>
       <div class="report-body-update"><span id="report-body-notice" role="status">{{ model.bodyNotice }}</span><button type="button" class="secondary" id="report-body-undo" :hidden="!model.canUndo">撤回上次更新</button></div>
       <textarea id="report-text" aria-label="报告正文" :placeholder="model.sqlite?'整理本期工作内容…':'点击「生成'+label+'」，按模板整理'+(model.kind==='day'?'当日':'本周')+'工作。生成后可直接修改。'" rows="14" :value="model.text" :readonly="model.bodyReadOnly"/>

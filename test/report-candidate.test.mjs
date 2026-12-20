@@ -32,13 +32,18 @@ test('周报候选只取已核素材，周内去重，明确采纳才写稿且�
     assert.doesNotMatch(JSON.stringify(frame),/个人家宴|PRIVATE_DESCRIPTION_SHOULD_NOT_LEAVE/);
     return {state:'ok',body:'本周完成启动检查，部署仍在进行中。'};
   }});
+  assert.deepEqual(worker.inspect({kind:'weekly',day}),{state:'idle',candidate:null});
+  assert.equal(worker.inspect({kind:'daily',day:'2026-12-01'}).state,'empty');
+  assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM automation_jobs').get().n,0);
   const {candidate}=await worker.generate({kind:'weekly',day});
+  assert.equal(worker.inspect({kind:'weekly',day}).candidate.id,candidate.id);
   assert.equal(candidate.periodStart,'2026-12-14');assert.equal(calls,1);
   assert.equal((await worker.generate({kind:'weekly',day:'2026-12-19'})).candidate.id,candidate.id);
   assert.equal(calls,1);
   assert.equal(f.reports.getReport('weekly',day),null);
   assert.equal(worker.decide({id:candidate.id,action:'adopt',expectedRevision:0}).state,'adopted');
   assert.equal(f.reports.getReport('weekly',day).body,candidate.body);
+  assert.equal(worker.inspect({kind:'weekly',day}).state,'adopted');
   assert.throws(()=>worker.decide({id:candidate.id,action:'adopt',expectedRevision:1}),{status:409});
   assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM notifications').get().n,0);
 });
@@ -60,6 +65,7 @@ test('已租用时不重复调用；超时、进程掉线不重试；明确拒�
   const pending=worker.generate({kind:'daily',day});
   assert.equal((await worker.generate({kind:'daily',day})).state,'running');
   assert.equal((await pending).state,'failed');
+  assert.equal(worker.inspect({kind:'daily',day}).errorCode,'GENERATION_UNCONFIRMED');
   assert.equal((await worker.generate({kind:'daily',day})).state,'failed');
   const jobs=createJobService(f.db,{clock:f.clock});
   jobs.enqueue({kind:'report-candidate',key:'weekly:2026-12-14'});
@@ -93,6 +99,9 @@ test('模拟工作台需本机授权才允许生成候选，普通接口无此�
       assert.equal((await post(path,{action:'generate',kind:'daily',day})).status,401);
       const login=await post('/api/session',{key});
       const cookie=login.headers.get('set-cookie').split(';')[0];
+      const snapshot=await (await fetch(origin+'/api/workspace?kind=daily&day='+day,{headers:{cookie}})).json();
+      assert.equal(Object.hasOwn(snapshot.report,'candidateStatus'),enabled);
+      if(enabled)assert.equal(snapshot.report.candidateStatus.state,'idle');
       const generated=await post(path,{action:'generate',kind:'daily',day},cookie);
       assert.equal(generated.status,enabled?200:404);
       if(!enabled) continue;
@@ -101,7 +110,11 @@ test('模拟工作台需本机授权才允许生成候选，普通接口无此�
       const reread=await fetch(origin+path+'?kind=daily&day='+day,{headers:{cookie}});
       assert.equal((await reread.json()).candidate.id,row.id);
       assert.equal(f.reports.getReport('daily',day),null);
-      assert.equal((await post(path,{action:'adopt',id:row.id,expectedRevision:0},cookie)).status,200);
+      const adopted=await post(path,{action:'adopt',id:row.id,expectedRevision:0},cookie);
+      assert.equal(adopted.status,200);
+      const result=await adopted.json();
+      assert.equal(result.report.body,row.body);assert.equal(result.report.revision,1);
+      assert.equal(result.state,'adopted');
       assert.equal(f.reports.getReport('daily',day).body,row.body);
     }finally{server.closeAllConnections();await new Promise(r=>server.close(r));}
   }

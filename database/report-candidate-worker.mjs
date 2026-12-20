@@ -104,6 +104,14 @@ export function createReportCandidateWorker(db,{clock=Date.now,polish,timeoutMs=
     const current=inputs(kind,day);
     return asCandidate(get.get(current.data.kind,current.data.start),current);
   }
+  function inspect({kind,day}={}) {
+    const current=inputs(kind,day);
+    const candidate=asCandidate(get.get(current.data.kind,current.data.start),current);
+    if(candidate)return {state:candidate.state,candidate};
+    const job=db.prepare('SELECT state,last_error_code FROM automation_jobs WHERE kind=? AND idempotency_key=?').get(kindOfJob,current.key);
+    if(job)return {state:job.state,candidate:null,errorCode:job.last_error_code??null};
+    return {state:!current.data.items.length?'empty':current.data.items.length>200||JSON.stringify(current.data).length>40000?'too-large':'idle',candidate:null};
+  }
   function decide({id,action,expectedRevision}={}) {
     if(typeof id!=='string'||id.length>240||!['adopt','discard'].includes(action))throw error(400,'无效的报告候选操作');
     return inTransaction(db,()=>{
@@ -124,5 +132,5 @@ export function createReportCandidateWorker(db,{clock=Date.now,polish,timeoutMs=
       return asCandidate(getById.get(id),inputs(row.kind,row.period_start));
     });
   }
-  return {generate,read,decide};
+  return {generate,read,inspect,decide};
 }

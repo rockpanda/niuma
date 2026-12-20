@@ -167,11 +167,12 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
         return send(200,{settings,mode:notificationSimulation?'simulation':'off'});
       }
       if(pathname==='/api/reports/candidate'&&reportCandidates) {
-        if(req.method==='GET')return send(200,{candidate:reportCandidates.read({kind:searchParams.get('kind'),day:searchParams.get('day')??undefined})});
+        if(req.method==='GET')return send(200,reportCandidates.inspect({kind:searchParams.get('kind'),day:searchParams.get('day')??undefined}));
         if(searchParams.size)fail(400,'报告候选写入不接受查询参数');
         const body=await readBody(req,4096);
         if(body.action==='generate')return send(200,await reportCandidates.generate({kind:body.kind,day:body.day}));
-        return send(200,{candidate:reportCandidates.decide(body)});
+        const candidate=reportCandidates.decide(body);
+        return send(200,{state:candidate.state,candidate,...(body.action==='adopt'?{report:reports.getReport(candidate.kind,candidate.periodStart)}:{})});
       }
       if(pathname==='/api/events'&&req.method==='GET') return events.subscribe(req,res,token,headers);
       if(pathname==='/api/attachments/stage'&&req.method==='POST') {
@@ -231,7 +232,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
         const taskAttachments=workbenchDirectory?db.prepare(`SELECT a.task_id AS taskId,a.id,a.name,a.mime AS type,a.byte_length AS size
           FROM attachments a JOIN tasks t ON t.id=a.task_id WHERE t.deleted_at IS NULL ORDER BY a.task_id,a.id`).all():undefined;
         return send(200,{tasks:tasks.list({includeClosed:true}), projects:catalog.listProjects(),lists:catalog.listLists({includeArchived:Boolean(workbenchDirectory)}),taskOrigins,taskActivities,taskAttachments,taskReminders,
-          attachmentFiles:Boolean(attachmentService),organizer:workbenchDirectory?organizer.list():undefined, savedFilters:workbenchDirectory?filtersService.list():undefined, legacyLayout:readLegacyLayoutPreference(db), report:{draft,materials,...(reportBody?{canUndo:reportBody.canUndo(draft)}:{})}, reviews:reports.listReviews({from:materials.periodStart,to:materials.periodEnd}),
+          attachmentFiles:Boolean(attachmentService),organizer:workbenchDirectory?organizer.list():undefined, savedFilters:workbenchDirectory?filtersService.list():undefined, legacyLayout:readLegacyLayoutPreference(db), report:{draft,materials,...(reportBody?{canUndo:reportBody.canUndo(draft)}:{}),...(reportCandidates?{candidateStatus:reportCandidates.inspect({kind,day})}:{})}, reviews:reports.listReviews({from:materials.periodStart,to:materials.periodEnd}),
           kind:materials.kind,day});
       }
       if(req.method==='POST') {
