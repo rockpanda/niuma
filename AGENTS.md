@@ -7,6 +7,7 @@
 - 牛马罗盘是本地优先的个人智能工作台，核心流程是 AI 听记、微信/钉钉消息 → 任务与项目 → 日报、周报、复盘 → 提醒。
 - 稳定基线为 v1.2.3（标签 `1.2.3`）。v1.3.0 重构基础位于 `refactor/v1.3.0`，原界面 SQLite 联调接续分支为 `integration/workbench-sqlite`；在该分支继续原位迁移时，以 [原界面联调说明](preview/WORKBENCH-SQLITE.md) 和工程路线的最新交接记录为准。可从 [预览说明](preview/README.md) 启动，正式迁移和真实通道联调待完成。
 - macOS 独立本地正式版的默认地址固定为 `http://127.0.0.1:65432/`，由 `database/desktop-local-release.mjs` 统一定义。测试版 64146、旧版 64034 和现有数据目录不随本地正式版变更。
+- 用户首选桌面「启动牛马罗盘.command」。后续本机更新用 `desktop/macos/install-local-launcher.sh` 安装已校验的发布产物，只切换 launcher 程序指针；不要求重新解压或更换 App。不要擅自启动、重启进程或修改工作区。
 - v1.3.0 当前使用 Node.js 24+ 自带 `node:sqlite`。新业务服务位于 `database/`，经典预览界面位于 `preview/`，Vue 工程位于 `frontend/`；旧版启动入口仍由 `server.mjs` 和 `dist/` 提供。切换前以 [迁移与对账](docs/V1.3.0-MIGRATION.md) 和工程路线为接续依据。
 - 现有 Mac 本机入口 127.0.0.1:64034、桌面启动方式、原有数据与备份恢复能力都属于兼容性范围。私网同步、设备身份和协作权限边界见 [COLLABORATION-ROADMAP.md](COLLABORATION-ROADMAP.md)。
 - 版本变更同步网页版本、服务版本、离线缓存、macOS Info.plist 和 CHANGELOG.md，检查安装包自检。

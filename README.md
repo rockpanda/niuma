@@ -15,6 +15,12 @@ v1.3.0 已实现事务化任务、项目和清单、来源去重、日报周报�
 
 仅提供已验收的本地工作流。macOS 包可用 `NIUMA_LOCAL_RELEASE=1 bash desktop/macos/build-rc.sh` 加输出目录及本机运行时参数构建。使用独立 App 身份、固定的 65432 回环端口和新工作区，不自动读取、升级或取代旧版或测试版。新版微信与企业钉钉由本人配置并明确确认旧端停止后才能启用；默认不接收或自动外发。通过本机模拟握手、入库、去重、暂停恢复验证，真实账号由用户验收。千问自动同步、业务 AI 自动运行等未包含。本机分发包未经 Apple 公证。
 
+### Mac 固定启动文件
+
+已安装的桌面「启动牛马罗盘.command」会打开同一个 65432 工作区。更新工具只切换程序版本，不碰数据、备份或账号设置。首次从 App 换到启动文件时先退出原 App。以后有更新，点同一个文件即可：已经运行旧命令版时会先正常停下它并启动新版本。Terminal 服务运行时可关闭浏览器；退出服务请在启动终端按 Control-C。
+
+维护者从已验证的 ARM64 ZIP 安装：`bash desktop/macos/install-local-launcher.sh <本地版.zip> <SHA256>`。不需要重新安装 Mac App，也不需要另装 Node.js。
+
 ### 正式测试候选 v1.3.0-rc.6
 
 下载 macOS Universal 桌面候选版，解压双击「牛马罗盘测试版.app」，已内置 Node.js 24。独立端口 64146，独立应用标识与数据保存在 `~/Library/Application Support/牛马罗盘测试版/workspace`，不影响原版。详细说明见 [候选版说明](preview/RC-RELEASE.md)。源码联调也可双击 `preview/启动测试版.command`，需 Node.js 24+，使用解压目录的 `data-rc1/` 数据。

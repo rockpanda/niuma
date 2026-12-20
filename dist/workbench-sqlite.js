@@ -223,7 +223,7 @@ async function importDesktopBackup(file) {
 function isLocalDesktopLaunch() {return document.body?.dataset?.niumaLocalLaunch==="true";}
 function openWorkbenchSqliteLogin() {
   if(isLocalDesktopLaunch()){
-    modal("从罗盘应用打开工作台",'<p class="settings-note">请点 Mac 菜单栏的罗盘图标，再选「打开工作台」，不需要输入口令。</p>');
+    modal("从罗盘应用打开工作台",'<p class="settings-note">请重新点「启动牛马罗盘」，或从 Mac 菜单栏的罗盘图标打开工作台。不需要输入口令。</p>');
     return;
   }
   modal("解锁牛马罗盘联调",'<form id="workbench-sqlite-unlock" class="collab-form">'+

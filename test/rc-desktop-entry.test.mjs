@@ -187,3 +187,12 @@ test('正式听记接收独立授权、会话隔离、幂等回读并支持撤�
   assert.equal((await send(settings,{action:'revoke',confirmed:true},owner)).status,200);
   assert.equal((await inbound(rootApi+'receiver',next)).status,401);
 });
+
+test('固定启动文件沿用正式版会话，并支持重开、停止和恢复数据',()=>{
+  const entry=fileURLToPath(new URL('../database/local-command-entry.mjs',import.meta.url));
+  const run=spawnSync(process.execPath,[entry,'--self-test'],{
+    env:{...process.env,NIUMA_LOCAL_GENERATION:'1.3.9-abcdef123456'},encoding:'utf8',timeout:15000
+  });
+  assert.equal(run.status,0,run.stderr);
+  assert.match(run.stdout,/启动文件自检通过/);
+});
