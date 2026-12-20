@@ -473,6 +473,46 @@ try {
   }
   assert.deepEqual(createWorkspaceAdapters(db).acceptLegacyState(people,{scope}).slice(0,2).map(row=>row.task.number),generated.map(t=>t.number));
 
+  // Formal mode in a separate disposable workspace: save settings through the
+  // actual form, read them back on the operations page, and verify hidden placeholders.
+  await stop();
+  db.close();
+  const formalRoot=await mkdtemp(join(root,'formal-'));
+  db=openDatabase(join(formalRoot,'test.sqlite'));
+  const formalList=createCatalogService(db).createList({name:'正式版合成清单'});
+  createTaskService(db).create({title:'正式版合成任务',listId:formalList.id});
+  server=createPreviewServer({db,key,workbenchDirectory:folder,workspaceDirectory:formalRoot,localRelease:true});
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/#niuma-open='+server.issueDesktopLaunch()});
+  await poll(()=>evaluate("document.body.dataset.niumaLocalLaunch==='true'&&workbenchSqliteState.authenticated&&data.tasks.length===1"),'formal workspace loads');
+  await evaluate("navigate('all');document.activeElement?.blur()");
+  await poll(()=>evaluate("workbenchConnectionStream?.readyState===1"),'formal change stream connected');
+  const background=createTaskService(db).create({title:'后台同步合成任务'});
+  await poll(()=>evaluate(`Boolean(document.querySelector('[data-task="${background.id}"]'))`),'backend changes reach an already open task page');
+  await evaluate("navigate('operations')");
+  await poll(()=>evaluate("document.querySelector('.operations-plan')?.innerText.includes('每天 22:00')"),'formal default schedule overview');
+  assert.ok(await evaluate("!document.querySelector('.operations-workspace .control-segment,.operations-workspace .empty-mark,#view-run-records')"));
+  await clickVisible('.operations-plan button');
+  await poll(()=>evaluate("document.querySelector('#wechat-reminders-form')"),'operation settings shortcut');
+  assert.ok(await evaluate("!document.querySelector('#wechat-reminders-form [name=weekly],#wechat-reminders-form [name=daily]')"));
+  await evaluate("(()=>{const f=document.querySelector('#wechat-reminders-form');f.elements.clock.value='19:25';f.elements.first.value='12';f.elements.second.value='1';f.requestSubmit();})()");
+  await poll(()=>evaluate("document.querySelector('#wechat-reminders-status')?.innerText.includes('已保存')"),'formal plan save');
+  const plan=await evaluate("workbenchSqliteRequest('/api/operations').then(x=>({plan:x.notificationPlan,state:x.livePush.state}))");
+  assert.equal(plan.plan.clock,'19:25');
+  assert.equal(plan.plan.first,12);
+  assert.equal(plan.state,'off');
+  const rejected=await evaluate(`workbenchSqliteRequest('/api/settings/notifications',{reports:{}}).then(()=>0,e=>e.status)`);
+  assert.equal(rejected,400);
+  await evaluate("document.querySelector('#dialog').close();navigate('all');navigate('operations')");
+  await poll(()=>evaluate("document.querySelector('.operations-plan')?.innerText.includes('每天 19:25')&&document.querySelector('.operations-plan')?.innerText.includes('提前 12、1 小时')"),'saved schedule visible and still not enabled');
+  await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:800,deviceScaleFactor:1,mobile:false});
+  await poll(()=>evaluate("document.querySelector('.operations-plan').getBoundingClientRect().right<=innerWidth && document.documentElement.scrollWidth===innerWidth"),'reminder layout fits at 390px');
+  await evaluate("settings()");
+  assert.ok(await evaluate("!document.querySelector('#settings-form [name=name]')"));
+  await evaluate("document.querySelector('#dialog').close();openListManagement('active')");
+  assert.ok(await evaluate("document.querySelector('[data-list-action=archive]')&&!document.querySelector('[data-list-action=transfer],[data-list-action=remove]')"));
+  console.log('Formal operations: saved reminders visible, weekly/daily report controls absent, no real push enabled, compact 390px, dead controls absent.');
   console.log('Original Vue workbench ↔ SQLite: auth, task creation/editor/checklist/tags/attachments, board stage, completion to report materials, stale conflict, hearing proofread/link, message conversion and archive tombstone, three inbox groups at 390px and hidden history preserved, template and note conversion, categories, synthetic WeChat receiver-to-UI with replay and no guessed deadlines, delete and restart persistence passed.');
 } finally {
   socket?.close();

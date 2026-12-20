@@ -17,10 +17,10 @@ defineProps<{ model: PersonalSettingsModel }>()
         </div>
         <div class="personal-settings-body" id="personal-settings-body">
           <section id="personal-pane-workspace" aria-label="工作区偏好" :hidden="model.section !== 'workspace'">
-            <h3>工作区偏好</h3><p class="personal-pane-intro">调整工作区名称和今日页的显示。</p>
+            <h3>工作区偏好</h3><p class="personal-pane-intro">{{ model.localDesktop ? '调整今日页的显示。' : '调整工作区名称和今日页的显示。' }}</p>
             <div class="personal-settings-panel">
               <form id="settings-form" novalidate>
-                <label class="personal-setting-row personal-workspace-name"><span>工作区名称</span><input name="name" required maxlength="30" :value="model.draft.name"></label>
+                <label v-if="!model.localDesktop" class="personal-setting-row personal-workspace-name"><span>工作区名称</span><input name="name" required maxlength="30" :value="model.draft.name"></label>
                 <label class="personal-setting-row personal-toggle"><span>显示任务统计</span><input type="checkbox" role="switch" name="metrics" :checked="model.draft.showMetrics"><span class="personal-switch" aria-hidden="true"></span></label>
                 <label class="personal-setting-row personal-toggle"><span>在今日页显示日历和交付节点</span><input type="checkbox" role="switch" name="sidebar" :checked="model.draft.showSidebar"><span class="personal-switch" aria-hidden="true"></span></label>
               </form>

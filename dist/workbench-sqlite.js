@@ -103,12 +103,33 @@ function arrangeWorkbenchUtilities() {
     brand.append(settings);
   }
 }
-let workbenchConnectionStream;
+let workbenchConnectionStream,sqliteWorkspaceRefreshTimer,sqliteWorkspacePointerDown=false;
+const sqliteLiveTaskViews=new Set(["today","upcoming","inbox","all","done","date","week","month","timeline","board","matrix"]);
+function canRefreshSqliteTaskView(current=view) {
+  const active=document.activeElement;
+  return current===view&&(sqliteLiveTaskViews.has(view)||view.startsWith("list:")||view.startsWith("project:"))&&
+    !dialog.open&&!document.hidden&&!sqliteWorkspacePointerDown&&!(typeof draggedCard!=="undefined"&&draggedCard)&&
+    (!active||active===document.body||active===document.documentElement)&&
+    workbenchSqliteState.authenticated&&!workbenchSqliteState.busy&&!workbenchSqliteState.request;
+}
+function queueSqliteTaskRefresh(wait=160) {
+  if(sqliteWorkspaceRefreshTimer!==undefined) return;
+  sqliteWorkspaceRefreshTimer=setTimeout(async()=>{
+    sqliteWorkspaceRefreshTimer=undefined;
+    if(!workbenchSqliteState.authenticated||!workbenchConnectionStream) return;
+    if(!canRefreshSqliteTaskView()) return queueSqliteTaskRefresh(700);
+    if(await refreshWorkbenchSqlite({backgroundView:view})===null) queueSqliteTaskRefresh(700);
+  },wait);
+}
+document.addEventListener("pointerdown",()=>{sqliteWorkspacePointerDown=true;},true);
+for(const event of ["pointerup","pointercancel","dragend"]) document.addEventListener(event,()=>{sqliteWorkspacePointerDown=false;},true);
+globalThis.addEventListener?.("blur",()=>{sqliteWorkspacePointerDown=false;});
 function observeWorkbenchConnection() {
   if(workbenchConnectionStream||typeof EventSource==="undefined")return;
   const stream=new EventSource("/api/events");workbenchConnectionStream=stream;
   stream.addEventListener("ready",()=>setWorkbenchConnection("connected"));
   stream.addEventListener("changed",()=>{
+    queueSqliteTaskRefresh();
     if(view==="reports"&&!dialog.open&&typeof loadSqliteReport==="function"&&sqliteReportEntry().candidateStatus&&!sqliteReportEntry().candidateBusy)
       void loadSqliteReport();
   });
@@ -120,8 +141,9 @@ function sqliteWorkbenchProjection() {
   return JSON.stringify([data.lists,data.projects,data.tasks,data.sqliteReminders,data.customFilters,
     data.taskTemplates,data.notes,data.noteCategories,workbenchSqliteState.attachmentFiles]);
 }
-async function refreshWorkbenchSqlite() {
+async function refreshWorkbenchSqlite({backgroundView}={}) {
   if(!isWorkbenchSqlite()) return false;
+  if(backgroundView!==undefined&&!canRefreshSqliteTaskView(backgroundView)) return null;
   if(workbenchSqliteState.request) {
     try {await workbenchSqliteState.request;} catch {return false;}
     return refreshWorkbenchSqlite();
@@ -130,6 +152,12 @@ async function refreshWorkbenchSqlite() {
   workbenchSqliteState.request=request;
   try {
     const snapshot=await request;
+    // If interaction started in flight, preserve form values and original focus.
+    // This request itself is not a competing refresh.
+    if(backgroundView!==undefined){
+      workbenchSqliteState.request=null;
+      if(!canRefreshSqliteTaskView(backgroundView)) return null;
+    }
     const first=!workbenchSqliteState.authenticated;
     const before=first?null:sqliteWorkbenchProjection();
     applyWorkbenchSqlite(snapshot);

@@ -1346,7 +1346,7 @@ function settings(draft=data.settings,section="workspace") {
     modal("个人设置","");
     const target=$("dialog-body").querySelector(".modal");
     ui.mountPersonalSettings(target,{
-      section,tabs,draft,routes:Object.fromEntries(Object.entries(routes).map(([group,rows])=>[group,rows.map(([id,label])=>[id,label])]))
+      section,tabs,draft,localDesktop,routes:Object.fromEntries(Object.entries(routes).map(([group,rows])=>[group,rows.map(([id,label])=>[id,label])]))
     });
     personalSettingsMount={ui,target};
   } else {
@@ -1363,9 +1363,9 @@ function settings(draft=data.settings,section="workspace") {
     modal("个人设置",'<div id="personal-settings-frame"><div class="personal-settings-shell"><div role="tablist" aria-label="设置分类" class="personal-settings-nav">'+menu+
       '</div><div class="personal-settings-main" role="tabpanel" id="personal-settings-pane"'+attr("aria-labelledby",tabId(section))+'>'+
       '<div class="personal-settings-subnav" id="personal-settings-subnav"'+(routes[section].length>1?"":" hidden")+'>'+subnav+'</div><div class="personal-settings-body" id="personal-settings-body">'+
-      panel("workspace","工作区偏好","调整工作区名称和今日页的显示。")+'<form id="settings-form" novalidate>'+
-      '<label class="personal-setting-row personal-workspace-name"><span>工作区名称</span>'+
-      '<input name="name" required maxlength="30"'+attr("value",draft.name)+'></label>'+
+      panel("workspace","工作区偏好",localDesktop?"调整今日页的显示。":"调整工作区名称和今日页的显示。")+'<form id="settings-form" novalidate>'+
+      (localDesktop?"":'<label class="personal-setting-row personal-workspace-name"><span>工作区名称</span>'+
+      '<input name="name" required maxlength="30"'+attr("value",draft.name)+'></label>')+
       toggle("metrics","显示任务统计",draft.showMetrics)+
       toggle("sidebar","在今日页显示日历和交付节点",draft.showSidebar)+'</form></div></section>'+
       panel("backup","本地备份","用 JSON 文件迁移或恢复工作区。")+
@@ -1379,7 +1379,7 @@ function settings(draft=data.settings,section="workspace") {
   const form=$("settings-form");
   const read=()=>{
     const {name,metrics,sidebar}=form.elements;
-    return {name:name.value,showMetrics:metrics.checked,showSidebar:sidebar.checked};
+    return {name:name?.value??s.name,showMetrics:metrics.checked,showSidebar:sidebar.checked};
   };
   const subview=$("personal-settings-subview");
   function select(id,focus=false,which=selected[id]) {

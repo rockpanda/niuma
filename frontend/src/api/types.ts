@@ -191,4 +191,4 @@ export interface OperationRow {
   failureCode:string|null
 }
 export type ScheduledReminder={id:string;taskId:string;number:number;title:string;kind:"task"|"step";at:number;readAt:number|null}
-export type OperationsPage=Page<OperationRow>&{reminders?:ScheduledReminder[];schedulerMode?:"off"|"simulation"|"local";livePush?:{enabled:boolean;bound:boolean;ready:boolean;channel:"weixin";state:"off"|"waiting"|"live"|"unavailable"};kind:'notifications'|'jobs';counts:Record<string,number>;legacyWechat?:{commands:Record<string,number>;outbound:Record<string,number>}}
+export type OperationsPage=Page<OperationRow>&{reminders?:ScheduledReminder[];schedulerMode?:"off"|"simulation"|"local";notificationPlan?:{enabled:boolean;deadline:boolean;first:number;second:number;brief:boolean;clock:string};livePush?:{enabled:boolean;bound:boolean;ready:boolean;channel:"weixin";state:"off"|"waiting"|"live"|"unavailable"};kind:'notifications'|'jobs';counts:Record<string,number>;legacyWechat?:{commands:Record<string,number>;outbound:Record<string,number>}}

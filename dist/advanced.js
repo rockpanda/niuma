@@ -284,6 +284,7 @@ function listManagement() {
       '<button type="button" class="secondary"'+attr("id","list-layout-"+id)+attr("data-list-layout",id)+
       attr("aria-pressed",String(listLayout===id))+'>'+icon(glyph)+label+'</button>').join("")+'</div>';
   const action=(id,label,l)=>{
+    if(typeof isLocalDesktopLaunch==="function"&&isLocalDesktopLaunch()&&["transfer","remove"].includes(id))return "";
     const dangerous=id==="remove";
     return '<button type="button" class="list-menu-action'+(dangerous?' list-menu-destructive':'')+'" data-list-action="'+id+'"'+
       attr("data-list-id",l.id)+'>'+icon(dangerous?"trash":id)+'<span>'+label+'</span></button>';
@@ -346,7 +347,7 @@ function catalogListsModel() {
         ["edit","编辑"],...(total?[["transfer","转移任务"]]:[]),
         ...(l.archivedAt?[["restore","恢复使用"],["remove","永久删除"]]:[["archive","归档"]])
       ];
-      return {id:l.id,name:l.name,color:l.color,deleted:Boolean(l.deletedAt),date,open,done,controls};
+      return {id:l.id,name:l.name,color:l.color,deleted:Boolean(l.deletedAt),date,open,done,controls:typeof isLocalDesktopLaunch==="function"&&isLocalDesktopLaunch()?controls.filter(([id])=>id!=="transfer"&&id!=="remove"):controls};
     })};
 }
 function catalogProject(p) {
@@ -1537,7 +1538,7 @@ function renderPanel() {
   $("metrics").hidden=true;
   if(view==="operations"&&typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) {
     node.replaceChildren();
-    globalThis.NiumaBoardUI?.renderOperations?.(node,{load:(kind,page)=>workbenchSqliteRequest("/api/operations?"+new URLSearchParams({kind,page:String(page)})),mark:async id=>{await workbenchSqliteRequest("/api/task-reminders/read",{id});void refreshWorkbenchSqlite();}});
+    globalThis.NiumaBoardUI?.renderOperations?.(node,{localDesktop:typeof isLocalDesktopLaunch==="function"&&isLocalDesktopLaunch(),settings:()=>openWechatReminders(),load:(kind,page)=>workbenchSqliteRequest("/api/operations?"+new URLSearchParams({kind,page:String(page)})),mark:async id=>{await workbenchSqliteRequest("/api/task-reminders/read",{id});void refreshWorkbenchSqlite();}});
     mountedOperations=node;return true;
   }
   if(view==="board"&&boardList&&boardList!=="*"&&(!listFor(boardList)||listState(listFor(boardList))!=="active")) boardList="*";

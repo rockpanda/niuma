@@ -9,7 +9,7 @@ const weekdays = ['周日','周一','周二','周三','周四','周五','周六'
   </template>
   <form v-else id="wechat-reminders-form" class="collab-form">
     <p v-if="model.previewMode === 'simulation'" class="settings-note">北京时间。当前仅模拟调度，不会发送微信或钉钉。</p>
-    <p v-else-if="model.previewMode === 'off'" class="settings-note">{{ model.localDesktop ? '规则按北京时间保存。消息接收在「消息接入」单独管理。' : '北京时间。这里保存联调规则，当前实例未运行调度，不会发送微信或钉钉。' }}</p>
+    <p v-else-if="model.previewMode === 'off'" class="settings-note">{{ model.localDesktop ? '按北京时间配置任务提醒和每日简报。罗盘需保持运行；消息接收另在「消息接入」管理。' : '北京时间。这里保存联调规则，当前实例未运行调度，不会发送微信或钉钉。' }}</p>
     <p v-else class="settings-note">按北京时间发给已绑定的本人微信。{{ model.backgroundIntake ? 'Mac 服务运行时，新听记和明确的消息待办会自动入库。' : 'Mac 服务在线时可用已同步的素材发送。' }}</p>
     <label v-if="model.localDesktop && model.livePush" class="toggle-field"><input type="checkbox" name="livePush" :checked="model.livePush.enabled && model.livePush.state !== 'unavailable'">向本人微信实际推送任务提醒和每日简报</label>
     <label class="toggle-field"><input type="checkbox" name="enabled" :checked="model.enabled">{{ model.previewMode ? '启用通知规则' : '开启微信自动通知' }}</label>

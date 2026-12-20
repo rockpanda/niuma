@@ -1263,12 +1263,12 @@ function openWechatReminders(back) {
   if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) {
     const path="/api/settings/notifications";
     const localDesktop=typeof isLocalDesktopLaunch==="function"&&isLocalDesktopLaunch();
-    const message=(mode,live)=>mode==="simulation"?"后台仅写模拟回执。":localDesktop?
-      ({live:"已开启本人微信定时推送。",waiting:"已授权推送，等待本人微信连接就绪。",unavailable:"微信绑定已变更，请重新确认推送。"}[live?.state]??"微信定时推送未开启。"):"调度未开启，规则只保存在联调库。";
+    const message=(mode,live,settings)=>mode==="simulation"?"后台仅写模拟回执。":localDesktop?
+      (!settings.enabled?"通知规则已停用，不会按计划推送。":({live:"已开启本人微信定时推送。",waiting:"已授权推送，等待本人微信连接就绪。",unavailable:"微信绑定已变更，请重新确认推送。"}[live?.state]??"计划已保存，微信定时推送未开启。")):"调度未开启，规则只保存在联调库。";
     function renderPreview({settings,mode,reports,reportDeliveryMode,livePush},notice="") {
       if(!active())return;
       mount({failed:false,back:Boolean(back),...settings,previewMode:mode,localDesktop,livePush,backgroundIntake:false,
-        weeklyDay:reports.weeklyDay,reports:["daily","weekly"].map(kind=>({kind,label:kind==="daily"?"日报":"周报",enabled:reports[kind],clock:reports[kind+"Clock"],template:reports[kind+"Template"],status:reportDeliveryMode==="simulation"?"仅模拟发送":"已保存规则，本实例不自动发送"})),status:notice+message(mode,livePush)});
+        weeklyDay:reports.weeklyDay,reports:["daily","weekly"].map(kind=>({kind,label:kind==="daily"?"日报":"周报",enabled:reports[kind],clock:reports[kind+"Clock"],template:reports[kind+"Template"],status:reportDeliveryMode==="simulation"?"仅模拟发送":"已保存规则，本实例不自动发送"})),status:notice+message(mode,livePush,settings)});
       if(back) $("wechat-notification-back").onclick=back;
       const form=$("wechat-reminders-form"), status=$("wechat-reminders-status");
       form.onsubmit=async event=>{

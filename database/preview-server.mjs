@@ -314,6 +314,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
         if(searchParams.size)fail(400,'通知设置不接受查询参数');
         if(req.method==='POST'){
           const {reports,...settings}=await readBody(req,64000);
+          if(localRelease&&reports!==undefined)fail(400,'本版本未启用定时 AI 报告，请只保存微信提醒计划。');
           inTransaction(db,()=>{
             notificationSettings.save(settings);
             if(reports!==undefined)reportSettings.save(reports);
@@ -383,7 +384,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
           const size=8,pages=Math.max(1,Math.ceil(rows.length/size)),actual=Math.min(requested,pages);
           return send(200,{items:rows.slice((actual-1)*size,actual*size),page:actual,pages,total:rows.length});
         }
-        if(pathname==='/api/operations') return send(200,{...getPreviewOperations(db,{kind:searchParams.get('kind')??'notifications',page,includeLegacyWechat:!localRelease}),...(workbenchDirectory?{reminders:reminders.list(),schedulerMode:notificationSimulation?'simulation':liveNotifications?'local':'off',...(liveNotifications?{livePush:liveNotifications.view()}: {})}: {})});
+        if(pathname==='/api/operations') return send(200,{...getPreviewOperations(db,{kind:searchParams.get('kind')??'notifications',page,includeLegacyWechat:!localRelease}),...(workbenchDirectory?{reminders:reminders.list(),schedulerMode:notificationSimulation?'simulation':liveNotifications?'local':'off',...(liveNotifications?{livePush:liveNotifications.view(),notificationPlan:notificationSettings.read()}: {})}: {})});
       }
       if(pathname==='/api/workspace'&&req.method==='GET') {
         const kind=searchParams.get('kind')??'daily';

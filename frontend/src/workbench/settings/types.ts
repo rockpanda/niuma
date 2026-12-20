@@ -1,6 +1,7 @@
 export type SettingsSection = 'workspace' | 'notify' | 'ai' | 'backup'
 export type SettingsGlyph = 'panels' | 'bell' | 'spark' | 'archive' | 'download' | 'left' | 'right' | 'chat' | 'bolt' | 'checkcircle' | 'gear' | 'restore'
 export interface PersonalSettingsModel {
+  localDesktop?: boolean
   section: SettingsSection
   tabs: [id: SettingsSection, label: string, glyph: SettingsGlyph][]
   routes: Record<SettingsSection, [id: string, label: string][]>
