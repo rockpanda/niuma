@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { createServer, request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { createCollabServer } from '../../server.mjs'
 import { createPreviewServer } from '../../database/preview-server.mjs'
 import { openDatabase } from '../../database/sqlite.mjs'
@@ -18,7 +19,7 @@ const start = async (handler) => {
 }
 const db=openDatabase(':memory:')
 const secret='synthetic-report-browser-preview-key'
-const server=createPreviewServer({db,key:secret})
+const server=createPreviewServer({db,key:secret,workbenchDirectory:fileURLToPath(new URL('../../dist/',import.meta.url))})
 server.listen(0,'127.0.0.1')
 await once(server,'listening')
 const backend='http://127.0.0.1:'+server.address().port
@@ -110,13 +111,20 @@ try {
   };await workbenchSqliteRequest('/api/session',{key:${JSON.stringify(secret)}});data.projects=[${JSON.stringify(project)}];navigate('reports')})()`)
   const setInput=(selector,value)=>evaluate(`(()=>{const input=document.querySelector(${JSON.stringify(selector)});input.value=${JSON.stringify(value)};input.dispatchEvent(new Event('input',{bubbles:true}));})()`)
   await poll(()=>evaluate("!document.querySelector('#report-text')?.readOnly"))
-  assert.equal(await evaluate("document.querySelector('#report-week-generate')===null"),true)
+  assert.equal(await evaluate("document.querySelector('#report-week-generate')?.textContent.includes('更新正文')"),true)
   assert.equal(await evaluate("document.querySelector('#report-week-send')===null"),true)
   await setInput('#report-text','SQLite 日报手写正文')
   await poll(()=>evaluate("document.querySelector('#weekly-save-status')?.textContent==='已保存到 SQLite'"))
   let daily=await api('/api/workspace?kind=daily&day='+day)
   assert.equal(daily.report.draft.body,'SQLite 日报手写正文')
   assert.equal(daily.report.materials.items[0].taskId,task.task.id)
+  await evaluate("document.querySelector('#report-week-generate').click()")
+  await poll(()=>evaluate("document.querySelector('#report-text')?.value.includes('【本期工作汇总】')"))
+  assert.match((await api('/api/workspace?kind=daily&day='+day)).report.draft.body,/^SQLite 日报手写正文[\s\S]*SQLite 联调任务/)
+  await evaluate("document.querySelector('#report-body-undo').click()")
+  await poll(()=>evaluate("document.querySelector('#report-text')?.value==='SQLite 日报手写正文'"))
+  assert.equal((await api('/api/workspace?kind=daily&day='+day)).report.draft.body,'SQLite 日报手写正文')
+
   assert.equal(await evaluate("Boolean(document.querySelector('.report-split-grid #report-text')&&document.querySelector('.report-split-grid .report-review'))"),true)
   await poll(()=>evaluate("document.querySelector('.report-review')?.textContent.includes('SQLite 联调任务')"))
   await evaluate("document.querySelector('#weekly-update').click()")

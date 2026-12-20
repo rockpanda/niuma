@@ -21,6 +21,7 @@ import {createTaskReminderService} from './task-reminder-service.mjs';
 import {createTaskService} from './task-service.mjs';
 import {createCatalogService} from './catalog-service.mjs';
 import {createReportService} from './report-service.mjs';
+import {createReportBodyUpdate} from './report-body-update.mjs';
 import {openPreviewWorkspace} from './preview-mcp.mjs';
 import {createIntakeService} from './intake-service.mjs';
 import {createPreviewEvents} from './preview-events.mjs';
@@ -102,6 +103,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
   const assetHeaders=workbenchDirectory?{...headers,'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"}:headers;
   const hearingImport=createPreviewHearingImport(db,{token:hearingImportToken,ownerKey:key,clock});
   const tasks=createTaskService(db,{clock}), catalog=createCatalogService(db,{clock}), reports=createReportService(db,{clock});
+  const reportBody=workbenchDirectory?createReportBodyUpdate(db,reports):null;
   const reminders=createTaskReminderService(db,tasks,{clock});
   const intake=createIntakeService(db,{clock});
   const organizer=createOrganizer(db,{tasks,catalog,clock}),filtersService=createFilterService(db,{clock});
@@ -218,7 +220,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
       if(pathname==='/api/workspace'&&req.method==='GET') {
         const kind=searchParams.get('kind')??'daily';
         const day=searchParams.get('day')||new Date(now+28800000).toISOString().slice(0,10);
-        const materials=reports.getMaterials(kind,day);
+        const materials=reports.getMaterials(kind,day),draft=reports.getReport(kind,day);
         const taskOrigins=workbenchDirectory?db.prepare(`SELECT DISTINCT s.task_id AS taskId,m.id AS hearingRecordId,m.title AS hearingRecordTitle
           FROM task_sources s JOIN meetings m ON m.id=s.source_id JOIN tasks t ON t.id=s.task_id
           WHERE s.source_kind='hearing' AND t.deleted_at IS NULL AND m.deleted_at IS NULL ORDER BY s.task_id,m.id`).all():undefined;
@@ -229,7 +231,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
         const taskAttachments=workbenchDirectory?db.prepare(`SELECT a.task_id AS taskId,a.id,a.name,a.mime AS type,a.byte_length AS size
           FROM attachments a JOIN tasks t ON t.id=a.task_id WHERE t.deleted_at IS NULL ORDER BY a.task_id,a.id`).all():undefined;
         return send(200,{tasks:tasks.list({includeClosed:true}), projects:catalog.listProjects(),lists:catalog.listLists({includeArchived:Boolean(workbenchDirectory)}),taskOrigins,taskActivities,taskAttachments,taskReminders,
-          attachmentFiles:Boolean(attachmentService),organizer:workbenchDirectory?organizer.list():undefined, savedFilters:workbenchDirectory?filtersService.list():undefined, legacyLayout:readLegacyLayoutPreference(db), report:{draft:reports.getReport(kind,day),materials}, reviews:reports.listReviews({from:materials.periodStart,to:materials.periodEnd}),
+          attachmentFiles:Boolean(attachmentService),organizer:workbenchDirectory?organizer.list():undefined, savedFilters:workbenchDirectory?filtersService.list():undefined, legacyLayout:readLegacyLayoutPreference(db), report:{draft,materials,...(reportBody?{canUndo:reportBody.canUndo(draft)}:{})}, reviews:reports.listReviews({from:materials.periodStart,to:materials.periodEnd}),
           kind:materials.kind,day});
       }
       if(req.method==='POST') {
@@ -266,6 +268,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
         if(pathname==='/api/tasks/transition') return send(200,{task:tasks.transition(id,action,{expectedRevision,result,actor:'web'})});
         if(pathname==='/api/tasks/checklist') return send(200,{task:tasks.setStep(id,body.stepId,body.done,{expectedRevision,actor:'web'})});
         if(pathname==='/api/tasks/progress') return send(200,{task:tasks.recordProgress(id,text,{expectedRevision,actor:'web'})});
+        if(pathname==='/api/reports/body-update'&&reportBody) return send(200,reportBody.update(body));
         if(pathname==='/api/reports/save') return send(200,{report:reports.saveReport({kind:body.kind,day:body.day,body:body.body,expectedRevision})});
         if(pathname==='/api/reviews/save') return send(200,{review:reports.saveReview(body)});
         if(pathname==='/api/meetings/update') return send(200,{meeting:intake.updateMeeting(body)});

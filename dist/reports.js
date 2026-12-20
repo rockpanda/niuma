@@ -33,7 +33,7 @@ const sqliteReportDrafts=new Map();
 let sqliteReportSequence=0;
 function sqliteReportEntry(type=reportState.type,day=reportState.day) {
   const id=reportKey(type,day);
-  if(!sqliteReportDrafts.has(id)) sqliteReportDrafts.set(id,{id,type,day,text:"",stored:"",revision:0,loaded:false,error:"",saving:false,timer:0,materials:null,reviews:[]});
+  if(!sqliteReportDrafts.has(id)) sqliteReportDrafts.set(id,{id,type,day,text:"",stored:"",revision:0,loaded:false,error:"",saving:false,updatingBody:false,canUndo:false,bodyNotice:"",timer:0,materials:null,reviews:[]});
   return sqliteReportDrafts.get(id);
 }
 const sqliteReportActive=entry=>view==="reports"&&entry.id===reportKey(reportState.type,reportState.day);
@@ -41,21 +41,27 @@ function sqliteReportStatus(entry) {
   return entry.error||(entry.saving?"正在保存…":!entry.loaded?"正在读取 SQLite 草稿…":
     entry.text!==entry.stored?"等待保存…":entry.revision?"已保存到 SQLite":"待填写");
 }
-async function saveSqliteReport(entry) {
-  entry.timer=0;
+function saveSqliteReport(entry) {
+  clearTimeout(entry.timer);entry.timer=0;
+  if(entry.savePending) return entry.savePending;
+  if(!entry.loaded||entry.conflict||entry.text===entry.stored) return Promise.resolve();
+  entry.savePending=persistSqliteReport(entry).finally(()=>{entry.savePending=null;});
+  return entry.savePending;
+}
+async function persistSqliteReport(entry) {
   if(!entry.loaded||entry.saving||entry.conflict||entry.text===entry.stored) return;
   entry.saving=true;entry.error="";
   const text=entry.text,expectedRevision=entry.revision;
   if(sqliteReportActive(entry)) refreshReportWriting();
   try {
     const {report}=await workbenchSqliteRequest("/api/reports/save",{kind:entry.type,day:entry.day,body:text,expectedRevision});
-    entry.revision=report.revision;entry.stored=report.body;
+    entry.revision=report.revision;entry.stored=report.body;entry.canUndo=false;
   } catch(error) {
     entry.conflict=error.status===409||/已修改/.test(error.message);
     entry.error=entry.conflict?"报告已在其他页面修改。当前文字已保留，请先复制再重新打开，未覆盖服务器。":error.message||"SQLite 草稿保存失败，当前文字已保留";
   } finally {
     entry.saving=false;
-    if(!entry.error&&entry.text!==entry.stored) scheduleSqliteReport(entry);
+    if(!entry.error&&!entry.updatingBody&&entry.text!==entry.stored) scheduleSqliteReport(entry);
     if(sqliteReportActive(entry)) refreshReportWriting();
   }
 }
@@ -72,8 +78,8 @@ async function loadSqliteReport({materialsOnly=false}={}) {
     if(ticket!==sqliteReportSequence||!sqliteReportActive(entry)) return;
     entry.materials=report.materials;
     entry.reviews=reviews.filter(row=>row.kind==="daily").map(row=>({day:row.occurredOn,...row.body}));
-    if(!materialsOnly&&!entry.saving&&!entry.timer&&entry.text===entry.stored&&!entry.conflict) {
-      entry.revision=report.draft?.revision??0;
+    if(!materialsOnly&&!entry.saving&&!entry.updatingBody&&!entry.timer&&entry.text===entry.stored&&!entry.conflict&&(report.draft?.revision??0)>=entry.revision) {
+      entry.revision=report.draft?.revision??0;entry.canUndo=Boolean(report.canUndo);
       entry.stored=entry.text=report.draft?.body??"";
       reportState.text=entry.text;
     }
@@ -86,6 +92,40 @@ async function loadSqliteReport({materialsOnly=false}={}) {
       const focused=document.activeElement?.id;
       if(focused==="report-text"&&entry.loaded&&!$("report-text").readOnly&&$("report-text").value===entry.text) refreshReportWriting();
       else {renderPanel();if(focused?.startsWith("report-")) $(focused)?.focus();}
+    }
+  }
+}
+const allowSqliteUndo=entry=>entry.canUndo&&!entry.updatingBody&&!entry.saving&&!entry.conflict&&entry.text===entry.stored;
+async function changeSqliteReportBody(action) {
+  const entry=sqliteReportEntry();
+  if(!entry.loaded||entry.updatingBody||entry.conflict||(action==="undo"&&!allowSqliteUndo(entry)))return;
+  entry.updatingBody=true;entry.bodyNotice="";
+  if(!entry.savePending&&entry.text===entry.stored)entry.error="";
+  refreshReportWriting();
+  try {
+    if(action==="refresh") {
+      // Flush recent typing before the revision-checked update. No model call is
+      // made here, so only lock the textarea during a local SQLite operation.
+      await saveSqliteReport(entry);
+      if(entry.error||entry.text!==entry.stored) return;
+    }
+    const before=entry.text;
+    const {report,canUndo,state,materials}=await workbenchSqliteRequest("/api/reports/body-update",
+      {kind:entry.type,day:entry.day,expectedRevision:entry.revision,action});
+    entry.revision=report?.revision??0;entry.stored=report?.body??"";entry.canUndo=Boolean(canUndo);
+    if(entry.text===before) entry.text=entry.stored;
+    if(materials)entry.materials=materials;
+    if(sqliteReportActive(entry))reportState.text=entry.text;
+    entry.bodyNotice=({updated:"已更新正文，保留人工文字，未发送。",unchanged:"素材与上次一致，正文未改。",empty:"本期没有工作素材，正文未改。",undone:"已恢复上次更新前的正文。"})[state]??"";
+  } catch(error) {
+    if(error.status===409){entry.conflict=true;entry.error="报告已在其他页面修改，未覆盖服务器。";}
+    else entry.bodyNotice=error.message||"更新未完成，请先核对当前草稿。";
+  } finally {
+    entry.updatingBody=false;
+    if(sqliteReportActive(entry)){
+      const focused=document.activeElement?.id;
+      renderPanel();
+      if(focused?.startsWith("report-")) ($(focused)?.hidden?$("report-week-generate"):$(focused))?.focus();
     }
   }
 }
@@ -727,11 +767,11 @@ function reportWorkspaceModel() {
   const entry=sqliteReporting()?sqliteReportEntry(type,day):null;
   return {kind:type,day,start,end,min:calendarMin,isCurrent:reportKey(type,day)===reportKey(type,currentDay()),
     hearingNotice:reportHearingSyncNotice,updateNotice:weeklyUpdateNotice,writing:reportState.phase==="write",text:reportState.text,
-    bodyNotice:reportBodyNoticeText(review),hasText,generating:Boolean(reportBodyJob),
-    generationLabel:reportBodyJob?.id===reportBodyKey()?"正在更新…":hasText?"更新正文":"生成"+reportNames[type],
-    sqlite:Boolean(entry),bodyReadOnly:entry?!entry.loaded:false,saveStatus:entry?sqliteReportStatus(entry):"",saveDisabled:entry?entry.saving||entry.conflict||entry.text===entry.stored:false,
+    bodyNotice:entry?entry.bodyNotice:reportBodyNoticeText(review),hasText,generating:entry?entry.updatingBody:Boolean(reportBodyJob),
+    generationLabel:entry?(entry.updatingBody?"正在更新…":"更新正文"):reportBodyJob?.id===reportBodyKey()?"正在更新…":hasText?"更新正文":"生成"+reportNames[type],
+    sqlite:Boolean(entry),bodyReadOnly:entry?!entry.loaded||entry.updatingBody:false,saveStatus:entry?sqliteReportStatus(entry):"",saveDisabled:entry?entry.saving||entry.conflict||entry.text===entry.stored:false,bodyUpdateDisabled:entry?!entry.loaded||entry.updatingBody||entry.conflict:false,
     integrationNote:entry?(entry.error||"素材自动汇总；AI 生成与微信发送待正式联调。"):"",
-    canUndo:reportCanUndo(),updating:weeklyUpdating,canSaveSupplement:type==="day"&&Boolean(reportState.extras.length),
+    canUndo:entry?allowSqliteUndo(entry):reportCanUndo(),updating:weeklyUpdating,canSaveSupplement:type==="day"&&Boolean(reportState.extras.length),
     included:included.length,tasks:tasks.length,done:tasks.filter(row=>row.status==="已完成").length,excluded:omitted.length,categories,group};
 }
 function reportsPanel() {
@@ -917,7 +957,13 @@ function refreshReportWriting(saved=true) {
     if(status) status.textContent=sqliteReportStatus(entry);
     const copy=$("copy-report");
     if(copy) {copy.hidden=false;copy.disabled=!reportState.text.trim();}
-    const save=$("report-save-draft");if(save)save.disabled=!entry.loaded||entry.saving||entry.conflict||entry.text===entry.stored;
+    const save=$("report-save-draft");if(save)save.disabled=!entry.loaded||entry.saving||entry.updatingBody||entry.conflict||entry.text===entry.stored;
+    const editor=$("report-text");if(editor)editor.readOnly=!entry.loaded||entry.updatingBody;
+    const update=$("report-week-generate");if(update){
+      update.disabled=!entry.loaded||entry.updatingBody||entry.conflict;
+      update.querySelector("span").textContent=entry.updatingBody?"正在更新…":"更新正文";
+    }
+    const undo=$("report-body-undo");if(undo)undo.hidden=!allowSqliteUndo(entry);
     return;
   }
   const hasText=Boolean(reportState.text.trim());
@@ -1357,6 +1403,8 @@ document.addEventListener("click",async event=>{
   const button=event.target.closest("button");
   if(button?.id==="weekly-update") return updateReportData();
   if(view!=="reports"||!button) return;
+  if(sqliteReporting()&&button.id==="report-week-generate") return changeSqliteReportBody("refresh");
+  if(sqliteReporting()&&button.id==="report-body-undo") return changeSqliteReportBody("undo");
   if(sqliteReporting()&&button.id==="report-save-draft") {const entry=sqliteReportEntry();clearTimeout(entry.timer);return void saveSqliteReport(entry);}
   if(sqliteReporting()&&(button.dataset.reportEdit||button.dataset.reportAi||
     ["report-body-undo","report-week-generate","report-week-send","report-add","report-confirm","report-ai-connect","report-ai-recheck","report-ai-review"].includes(button.id))) return;

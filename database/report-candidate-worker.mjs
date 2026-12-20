@@ -13,7 +13,7 @@ const sourceStatus=row=>row.completedInPeriod?'本期完成':row.closedInPeriod?
 
 // Only current-period activities and completed/created/planned tasks enter
 // this candidate. Do not send raw transcript/source IDs, task descriptions or prior drafts to the model.
-function frame(material) {
+export function reportMaterialFrame(material) {
   return {kind:material.kind,start:material.periodStart,end:material.periodEnd,
     items:material.items.map(row=>({number:row.number,title:singleLine(row.title,160),
       project:singleLine(row.projectName,80)||'未分配项目',status:sourceStatus(row),when:row.occurredOn,
@@ -43,7 +43,7 @@ export function createReportCandidateWorker(db,{clock=Date.now,polish,timeoutMs=
   const get=db.prepare('SELECT * FROM report_candidates WHERE kind=? AND period_start=?');
   const getById=db.prepare('SELECT * FROM report_candidates WHERE id=?');
   const inputs=(kind,day)=>{
-    const data=frame(reports.getMaterials(kind,day));
+    const data=reportMaterialFrame(reports.getMaterials(kind,day));
     return {data,key:data.kind+':'+data.start,materialKey:digest(data),revision:reports.getReport(data.kind,data.start)?.revision??0};
   };
   const asCandidate=(row,current)=>row?{id:row.id,kind:row.kind,periodStart:row.period_start,periodEnd:row.period_end,
