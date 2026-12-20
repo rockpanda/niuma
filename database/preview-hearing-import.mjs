@@ -23,6 +23,8 @@ export function createPreviewHearingImport(db,{token,ownerKey,clock=Date.now,sco
   const getReceipt=db.prepare('SELECT entity_id,detail_json FROM audit_logs WHERE id=? AND operation=?');
   const putReceipt=db.prepare('INSERT INTO audit_logs(id,operation,entity_type,entity_id,occurred_at,detail_json) VALUES(?,?,?,?,?,?)');
   const findEntityReceipt=db.prepare('SELECT detail_json FROM audit_logs WHERE operation=? AND entity_type=? AND entity_id=? LIMIT 1');
+  const findRecordSource=db.prepare(`SELECT entity_id FROM audit_logs WHERE operation=? AND entity_type='meeting'
+    AND json_extract(detail_json,'$.originalSource')=? LIMIT 1`);
   const guard=(req,port)=>{
     if([64034,64035,4177].includes(port)||req.headers.origin!==undefined||req.headers.cookie!==undefined||
       Object.keys(req.headers).some(name=>name.startsWith('sec-fetch-'))) fail(403,'仅允许独立预览中的服务端导入');
@@ -71,7 +73,12 @@ export function createPreviewHearingImport(db,{token,ownerKey,clock=Date.now,sco
         return result(kind,receipt.entity_id,200);
       }
       let imported;
-      if(kind==='record') imported=adapter.acceptMeetingRecord({id:randomUUID(),key:b.idempotencyKey,...input});
+      const originalSource=kind==='record'&&input.sourceUrl?hash(input.sourceUrl):null;
+      if(kind==='record') {
+        // A user can replace the display link without losing the import identity.
+        const prior=originalSource&&findRecordSource.get(receiptOperation,originalSource);
+        imported=prior?{state:'duplicate',recordId:prior.entity_id}:adapter.acceptMeetingRecord({id:randomUUID(),key:b.idempotencyKey,...input});
+      }
       else {
         const notes=[input.assignee&&'负责人：'+input.assignee,input.sourceRef&&'听记来源：'+input.sourceRef,input.notes].filter(Boolean).join('\n');
         imported=adapter.acceptDraft({kind:'hearing',scope:'preview-hearing-import-v1',id:input.recordId||receiptId,recordId:input.recordId||undefined,
@@ -82,7 +89,7 @@ export function createPreviewHearingImport(db,{token,ownerKey,clock=Date.now,sco
       const id=kind==='record'?imported.recordId:imported.task?.id;
       if(!id||!['created','duplicate'].includes(imported.state)) fail(409,'来源需要对账，未创建记录');
       if(scoped&&imported.state==='duplicate'&&!findEntityReceipt.get(receiptOperation,kind==='record'?'meeting':'task',id)) fail(409,'来源需要对账，未接管已有记录');
-      putReceipt.run(receiptId,receiptOperation,kind==='record'?'meeting':'task',id,clock(),JSON.stringify({payload,recordId:input.recordId||null}));
+      putReceipt.run(receiptId,receiptOperation,kind==='record'?'meeting':'task',id,clock(),JSON.stringify({payload,recordId:input.recordId||null,originalSource}));
       return result(kind,id,imported.state==='created'?201:200);
     });
   }

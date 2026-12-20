@@ -11,7 +11,7 @@ const normalizeTitle=title=>String(title??'').normalize('NFKC').replace(/\s+/gu,
 const validId=value=>typeof value==='string'&&value.trim()&&value.length<=240;
 const sourceIdentity=value=>typeof value==='string'&&URL.canParse(value)?new URL(value).href:'';
 const safeUrl=value=>{
-  if(!value||!URL.canParse(value)) return null;
+  if(typeof value!=='string'||!value||value.length>2048||!URL.canParse(value)) return null;
   const url=new URL(value);
   return ['http:','https:'].includes(url.protocol)&&!url.username&&!url.password?url.href:null;
 };
@@ -106,11 +106,17 @@ export function createIntakeService(db,{clock=Date.now}={}) {
       sourceUrl:safeUrl(row.source_url),revision:sha([row.title,row.summary,row.source_url]),tasks:linkedMeeting(row).map(taskShape)};
   }
   function updateMeeting({id,title,summary,sourceUrl,expectedRevision}={}) {
-    if(typeof title!=='string'||!title.trim()||title.length>240||typeof summary!=='string'||summary.length>80000||(sourceUrl===undefined&&!summary.trim())||(sourceUrl!==undefined&&!safeUrl(sourceUrl))) fail(400,'请填写纪要标题与正文');
+    const sourceOnly=title===undefined&&summary===undefined&&sourceUrl!==undefined;
+    const source=safeUrl(sourceUrl);
+    if(sourceUrl!==undefined&&!source) fail(400,'请输入有效的 HTTP 或 HTTPS 原文链接');
+    if(!sourceOnly&&(typeof title!=='string'||!title.trim()||title.length>240||typeof summary!=='string'||summary.length>80000||!summary.trim())) fail(400,'请填写纪要标题与正文');
     return inTransaction(db,()=>{
       const current=getMeeting(id);
       if(current.revision!==expectedRevision) fail(409,'纪要已更新，请刷新后再核对');
-      db.prepare('UPDATE meetings SET title=?,summary=?,source_url=coalesce(?,source_url) WHERE id=?').run(title.trim(),summary.trim(),safeUrl(sourceUrl),id);
+      if(source&&source!==current.sourceUrl&&db.prepare('SELECT source_url FROM meetings WHERE id<>? AND source_url IS NOT NULL').all(id)
+        .some(row=>sourceIdentity(row.source_url)===source)) fail(409,'该原文链接已关联另一条纪要，请核对后再保存');
+      if(sourceOnly) db.prepare('UPDATE meetings SET source_url=? WHERE id=?').run(source,id);
+      else db.prepare('UPDATE meetings SET title=?,summary=?,source_url=coalesce(?,source_url) WHERE id=?').run(title.trim(),summary.trim(),source,id);
       return getMeeting(id);
     });
   }

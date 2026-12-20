@@ -12,7 +12,7 @@ export interface HearingModel {
   search:string;month:string;months:[string,string][];results:HearingResults
   detail?:{title:string; stamp:string; datetime:string; url:string; sourceEdit:string; canEdit:boolean
     intro:Chapter;lead?:Chapter; body:Chapter[]; tasks:{id:string;title:string; status:string;tone:string;meta:string; local?:string;create?:string}[]
-    answer?:HearingAnswer; draft:string;model?:string;presets:{mode:string;label:string;question:string;active:boolean}[]}
+    answer?:HearingAnswer; draft:string;model?:string;localOnly?:boolean;presets:{mode:string;label:string;question:string;active:boolean}[]}
 }
 const inline=(raw:string)=>raw.split(/(\*\*[^*\n]+\*\*)/g).map(text=>/^\*\*/.test(text)?h('strong',text.slice(2,-2)):text)
 function paragraph(text:string) {
@@ -61,6 +61,7 @@ function hearingDetail(m:NonNullable<HearingModel['detail']>) {
       h(EmptyState,{title:'暂无关联任务'})])
   const assistant=h('section',{class:'hearing-assistant','aria-labelledby':'hearing-assistant-title'},[
     h('div',{class:'hearing-assistant-head'},[h('h3',{id:'hearing-assistant-title'},'提炼与问询'),button('收起结果',{class:'hearing-dismiss',id:'hearing-dismiss',hidden:!m.answer,'aria-controls':'hearing-answer'})]),
+    m.localOnly?h('small',{class:'hearing-record-meta'},'本地查找纪要依据，不调用模型。'):null,
     h('div',{class:'hearing-assistant-shortcuts'},m.presets.map(p=>button(p.label,{'data-hearing-assist':p.mode,'data-question':p.question||undefined,'aria-pressed':String(p.active),'aria-controls':'hearing-answer'}))),
     h('form',{id:'hearing-question-form'},[h('input',{id:'hearing-question',name:'question',required:true,maxlength:200,'aria-label':'向当前听记提问',placeholder:'向当前听记提问',value:m.draft}),button('提问',{class:'primary',type:'submit'})]),
     m.model?h('div',{class:'hearing-model-control'},[button('用模型提炼',{class:'secondary',id:'hearing-model-summary'}),h('small','仅发送当前纪要标题与正文给 '+m.model+'，不修改原文。')]):null,
