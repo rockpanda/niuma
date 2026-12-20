@@ -11,10 +11,12 @@ REPO = Path(__file__).resolve().parent.parent
 FALLBACK = '615ba3a0df8085e460882663b81225a7c7cd707c'
 STABLE_REF = 'refs/tags/1.2.3'
 MAIN_EXACT = {
-    'im-intake.mjs', 'AGENTS.md', 'CHANGELOG.md',
+    'im-intake.mjs', 'AGENTS.md', 'CHANGELOG.md', 'README.md',
     'docs/V1.3.0-MIGRATION.md', 'docs/V1.3.0-UI-PARITY.md',
     'preview/ACCEPTANCE-V1.3-V1.5.md', 'preview/WORKBENCH-SQLITE.md',
     'preview/打开前后端联调.command', 'preview/打开后台调度模拟.command',
+    'preview/启动测试版.command', 'preview/RC-RELEASE.md', 'preview/README.md', 'preview/启动预览.command',
+    'preview/index.html', 'preview/app.js', 'preview/style.css', 'test/rc-launch.test.mjs',
     'preview/report-model-probe.mjs',
     'frontend/checks/rollback-runtime.mjs', 'frontend/checks/sqlite-workbench-browser.mjs',
     'frontend/checks/sqlite-reporting-browser.mjs', 'frontend/checks/sqlite-catalog-parity.mjs',
@@ -69,7 +71,7 @@ def write_archive(output, refs):
         base = '' if scope == 'main' else 'rehearsal/' + scope + '/'
         for path, item in entries(commit, scope).items():
             payload[base + path] = item
-    contents = ['# v1.3–v1.5 候选；不含已验收或已上线声明。']
+    contents = ['# 牛马罗盘预发行测试包；不含真实工作区、账号或凭据。']
     contents += [f'# {key}: {ref}' for key, ref in refs.items()]
     contents += [hashlib.sha256(data).hexdigest() + '  ' + path for path, (_, data) in sorted(payload.items())]
     payload['MANIFEST.sha256'] = (0o100644, ('\n'.join(contents)+'\n').encode())
