@@ -790,6 +790,7 @@ dialog{background:#1b1b23;color:var(--text);border:1px solid #494158;border-radi
 .brand{padding-bottom:13px}
 .brand-mark{width:34px;height:34px;border-radius:9px;box-shadow:none}
 .brand-mark svg{width:20px;height:20px}
+img.brand-mark-local{display:block;flex:none;background:none;border-radius:0;box-shadow:none}
 .sidebar-nav{margin-top:9px}
 .module-group>summary{min-height:29px;font-size:11px}
 .sidebar-nav .nav-btn{min-width:0;height:32px;border-radius:7px;gap:9px;margin-bottom:1px}

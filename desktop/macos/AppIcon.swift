@@ -22,7 +22,7 @@ func compassMark(in rect: NSRect, monochrome: NSColor? = nil) {
     sheet.curve(to: NSPoint(x: 30, y: 22), controlPoint1: NSPoint(x: 20, y: 26), controlPoint2: NSPoint(x: 24, y: 22))
     sheet.line(to: NSPoint(x: 59, y: 22))
     sheet.curve(to: NSPoint(x: 69, y: 32), controlPoint1: NSPoint(x: 65, y: 22), controlPoint2: NSPoint(x: 69, y: 26))
-    (monochrome ?? ink(0xF5ECD9)).setStroke()
+    (monochrome ?? ink(0xFFF2DE)).setStroke()
     sheet.lineWidth = 10
     sheet.lineCapStyle = .round
     sheet.stroke()
@@ -36,7 +36,7 @@ func compassMark(in rect: NSRect, monochrome: NSColor? = nil) {
     needle.line(to: NSPoint(x: 47, y: 59))
     needle.curve(to: NSPoint(x: 46, y: 64), controlPoint1: NSPoint(x: 44, y: 60), controlPoint2: NSPoint(x: 43, y: 62))
     needle.close()
-    (monochrome ?? ink(0xFFAA68)).setFill()
+    (monochrome ?? ink(0xFFB675)).setFill()
     needle.fill()
 }
 
@@ -57,7 +57,7 @@ for size in [16, 32, 128, 256, 512] {
             graph.scaleBy(x: CGFloat(pixels) / 1024, y: CGFloat(pixels) / 1024)
             let tile = NSBezierPath(roundedRect: NSRect(x: 86, y: 86, width: 852, height: 852), xRadius: 194, yRadius: 194)
             if localBrand {
-                NSGradient(starting: ink(0x286459), ending: ink(0x163C35))!.draw(in: tile, angle: -65)
+                NSGradient(starting: ink(0x4664DC), ending: ink(0x293892))!.draw(in: tile, angle: -65)
                 compassMark(in: NSRect(x: 180, y: 182, width: 660, height: 660))
                 return true
             }

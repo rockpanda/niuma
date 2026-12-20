@@ -25,7 +25,7 @@ MAIN_EXACT = {
 LEGACY_EXACT = {'server.mjs', 'archive-search.mjs', 'background-intake.mjs', 'harness-gateway.mjs',
                 'harness-token-files.mjs', 'im-intake.mjs', 'integrations.mjs', 'private-sync.mjs',
                 'wechat-reminders.mjs', 'weixin.mjs'}
-SIMPLE_ASSETS = re.compile(r'(?:dist/[\w-]+\.(?:js|html|css)|vendor/(?:LICENSE-Vue\.txt|QRCode/[\w-]+\.(?:js|txt)))', re.ASCII)
+SIMPLE_ASSETS = re.compile(r'(?:dist/[\w-]+\.(?:js|html|css)|dist/compass-mark\.svg|vendor/(?:LICENSE-Vue\.txt|QRCode/[\w-]+\.(?:js|txt)))', re.ASCII)
 DB_ASSETS = re.compile(r'(?:database/[\w-]+\.mjs|database/migrations/\d{3}-[\w-]+\.sql|ai/[\w-]+\.mjs)', re.ASCII)
 
 def git(*args):

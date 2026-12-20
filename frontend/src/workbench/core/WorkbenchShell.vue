@@ -1,11 +1,15 @@
 <script setup lang="ts">
-defineProps<{ version: string }>()
+defineProps<{ version: string; brandLogo?: string }>()
 </script>
 
 <template>
   <div class="shell">
     <aside class="sidebar" aria-label="工作台导航">
-      <div class="brand"><span class="brand-mark" data-icon="panels"></span><div><strong>牛马罗盘</strong></div></div>
+      <div class="brand">
+        <img v-if="brandLogo" class="brand-mark brand-mark-local" :src="brandLogo" width="34" height="34" alt="">
+        <span v-else class="brand-mark" data-icon="panels"></span>
+        <div><strong>牛马罗盘</strong></div>
+      </div>
       <button class="search" id="search-open"><span data-icon="search"></span><span>搜索任务</span><kbd>⌘ K</kbd></button>
       <nav class="sidebar-nav" id="sidebar-navigation" aria-label="功能模块，可上下滚动" tabindex="0">
         <details class="module-group" id="task-module" open>

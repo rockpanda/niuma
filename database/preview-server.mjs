@@ -57,10 +57,17 @@ function previewAssets(frontendDirectory, workbenchDirectory, localRelease=false
     add('/style.css',join(workbenchDirectory,'style.css'),'text/css');
     const page=join(workbenchDirectory,'index.html');
     if(!lstatSync(page).isFile()) throw Error('无效的前端入口');
-    const html=readFileSync(page,'utf8')
+    let html=readFileSync(page,'utf8')
       .replace('<body>','<body data-workbench-sqlite="true" data-hearing-personal="true" data-niuma-desktop="true"'+(localRelease?' data-niuma-local-launch="true"':'')+'>')
       .replace(/(<span class="sidebar-version" id="sidebar-version" title="当前版本">)[^<]+/,(_,label)=>label+(localRelease?'v'+localDesktopRelease.version:'v1.3.0-rc.6'))
       .replace('  <script defer src="app.js"></script>', '  <script defer src="workbench-sqlite.js"></script>\n  <script defer src="app.js"></script>');
+    if(localRelease){
+      add('/compass-mark.svg',join(workbenchDirectory,'compass-mark.svg'),'image/svg+xml');
+      const oldBrand='<span class="brand-mark" data-icon="panels"></span>';
+      if(!html.includes(oldBrand))throw Error('缺少工作台品牌入口');
+      html=html.replace(oldBrand,'<img class="brand-mark brand-mark-local" src="/compass-mark.svg" width="34" height="34" alt="">')
+        .replace('</head>','  <link rel="icon" href="/compass-mark.svg" type="image/svg+xml">\n</head>');
+    }
     if(!html.includes('data-workbench-sqlite')||!html.includes('workbench-sqlite.js')) throw Error('缺少原界面联调入口');
     assets.set('/',{content:html,mime:'text/html'});
     return assets;

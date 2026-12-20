@@ -7,7 +7,9 @@ export function mountOriginalWorkbenchShell() {
   const version = document.querySelector('#sidebar-version')?.textContent?.trim()
   if (!version || !document.querySelector('body > .shell') || document.body.dataset.vueWorkbench === 'true') return
   const template = document.createElement('template')
-  render(h(WorkbenchShell, { version }), template.content as unknown as HTMLElement)
+  const logo = document.querySelector<HTMLImageElement>('.sidebar .brand img.brand-mark-local')
+  const brandLogo = logo?.getAttribute('src') === '/compass-mark.svg' ? '/compass-mark.svg' : undefined
+  render(h(WorkbenchShell, { version, brandLogo }), template.content as unknown as HTMLElement)
   document.body.replaceChildren(template.content)
   document.body.dataset.vueWorkbench = 'true'
 }
