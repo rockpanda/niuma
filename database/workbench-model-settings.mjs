@@ -1,0 +1,46 @@
+// Configuration is independent of the stable workbench. Saving is offline;
+// explicit connection tests send only the existing fixed model-test prompt.
+import {lstatSync,mkdirSync} from 'node:fs';
+import {join} from 'node:path';
+import {createModelSettings} from '../ai/model-settings.mjs';
+import {boundedModelJson} from '../ai/model-protocol.mjs';
+
+const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
+function stat(path){try{return lstatSync(path);}catch(e){if(e.code==='ENOENT')return null;throw e;}}
+export function createWorkbenchModelSettings(workspace,{fetcher=fetch}={}) {
+  const dir=join(workspace,'model-settings');
+  const path=join(dir,'report-ai.json');
+  let service,testing=false,activePort;
+  function localConfig(create=false) {
+    const home=stat(workspace);
+    if(!home?.isDirectory()||home.isSymbolicLink())fail(409,'模型设置仅能用在独立工作区');
+    let folder=stat(dir);
+    if(!folder&&create){mkdirSync(dir,{mode:0o700});folder=stat(dir);}
+    if(folder&&(!folder.isDirectory()||folder.isSymbolicLink()||(folder.mode&0o077)!==0))fail(409,'独立模型配置目录不安全');
+    const file=stat(path);
+    if(file&&(!file.isFile()||file.isSymbolicLink()||file.nlink!==1||(file.mode&0o077)!==0||file.size>1024*1024))fail(409,'独立模型配置文件不安全');
+    return service??=createModelSettings({dir,env:{},base:new URL('http://127.0.0.1'),fetcher:async(url,options)=>{
+      const target=new URL(url);
+      const port=Number(target.port||(target.protocol==='https:'?443:80));
+      if([4177,64034,64035,64142,64144,64146,64148,activePort].includes(port))throw Error('不使用已有罗盘或测试工作台作为模型接口');
+      const response=await fetcher(url,{...options,redirect:'error'});
+      return {ok:response.ok,json:()=>boundedModelJson(response)};
+    }});
+  }
+  const status=()=>({...localConfig().status(true),isolatedSettings:true,automaticUse:false});
+  return {
+    status,
+    save(payload){
+      if(!payload||typeof payload!=='object'||Array.isArray(payload))fail(400,'模型设置无效');
+      localConfig(true).save(payload,true);return status();
+    },
+    async test(input,serverPort){
+      if(testing)fail(409,'另一项模型测试尚未结束');
+      if(!input||typeof input!=='object'||Array.isArray(input)||typeof input.providerId!=='string'||typeof input.model!=='string')
+        fail(400,'请选择要测试的模型');
+      testing=true;activePort=serverPort;
+      try{return await localConfig().test(input);}
+      finally{testing=false;activePort=undefined;}
+    }
+  };
+}

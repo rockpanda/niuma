@@ -9,6 +9,7 @@ const tabs = [['providers','接口管理'],['routing','功能分配']] as const
     <div class="modal-foot"><button type="button" class="secondary" id="report-model-back">返回个人设置</button></div>
   </template>
   <div v-else id="model-settings-editor">
+    <p v-if="model.editor.isolatedSettings" class="report-model-note">独立工作区：可保存接口和手动测试。设置不会自动发送任务、听记或报告。</p>
     <p v-if="model.editor.readError" class="report-model-note">旧配置读取失败，未启用模型。恢复本机配置文件后可继续设置。</p>
     <div class="model-settings-tabs" aria-label="模型设置分类">
       <button v-for="[id, label] in tabs" :key="id" type="button" class="secondary" :data-model-tab="id" :aria-pressed="id === model.editor.view">{{ label }}</button>

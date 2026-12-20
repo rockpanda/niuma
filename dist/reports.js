@@ -1211,7 +1211,7 @@ async function openReportModelSettings(backToSettings) {
       old?.baseUrl.replace(/\/+$/,"")===current.baseUrl.trim().replace(/\/+$/,"");
     return {
       state:"loaded",editor:{
-        view:viewTab,readError:Boolean(saved.readError),removing,line,tone,dirty,saveMessage,
+        view:viewTab,readError:Boolean(saved.readError),isolatedSettings:saved.isolatedSettings===true,removing,line,tone,dirty,saveMessage,
         providers:draft.providers.map(p=>({
           id:p.id,name:p.name||"未命名接口",selected:p.id===selected,default:draft.defaultRoute?.providerId===p.id,
           meta:modelFormats[p.format]+" · "+(verified.has(p.id)?"测试通过":p.hasKey||p.noKey?p.models.length+" 个模型":"待配置")
@@ -1242,6 +1242,7 @@ async function openReportModelSettings(backToSettings) {
     const pane=host?$("personal-settings-body"):null;
     const top=focusTab?0:pane?.scrollTop??0;
     show(vue?modelView():'<div id="model-settings-editor">'+
+      (saved.isolatedSettings?'<p class="report-model-note">独立工作区：可保存接口和手动测试。设置不会自动发送任务、听记或报告。</p>':'')+
       (saved.readError?'<p class="report-model-note">旧配置读取失败，未启用模型。恢复本机配置文件后可继续设置。</p>':'')+
       '<div class="model-settings-tabs" aria-label="模型设置分类">'+[["providers","接口管理"],["routing","功能分配"]]
         .map(([id,label])=>'<button type="button" class="secondary" data-model-tab="'+id+'" aria-pressed="'+(id===viewTab)+'">'+label+'</button>').join("")+'</div>'+

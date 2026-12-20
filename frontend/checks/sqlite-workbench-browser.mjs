@@ -130,6 +130,21 @@ try {
   await cdp('Emulation.setDeviceMetricsOverride',{width:1360,height:850,deviceScaleFactor:1,mobile:false});
   await cdp('Page.navigate',{url:address});
   await signIn();
+  await evaluate("settings(data.settings,'ai')");
+  await clickVisible('#model-provider-add');
+  await evaluate(`(()=>{for(const [id,value] of Object.entries({'model-provider-name':'合成测试接口','model-provider-url':'http://127.0.0.1:65432/v1',
+    'model-provider-key':'synthetic-browser-key','model-provider-models':'fixture-model'})){
+      const el=document.getElementById(id);el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}));
+    }})()`);
+  await clickVisible('#model-make-default');
+  await clickVisible('#model-settings-save');
+  await poll(()=>evaluate("document.querySelector('#model-dirty')?.textContent.includes('设置已保存')"),'save actual SQLite model settings through existing UI');
+  const settings=await evaluate("workbenchSqliteRequest('/api/settings/ai-models')");
+  assert.equal(settings.defaultRoute.model,'fixture-model');
+  assert.equal(settings.automaticUse,false);
+  assert.doesNotMatch(JSON.stringify(settings),/synthetic-browser-key/);
+  await evaluate("document.querySelector('#dialog').close()");
+
   assert.equal(await evaluate("document.body.dataset.vueWorkbench"),'true');
   assert.equal(await evaluate("data.tasks[0].id"),created.id);
   await evaluate("document.querySelector('#sidebar-operations').click()");

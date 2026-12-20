@@ -61,6 +61,7 @@ export interface ModelRouteRow {
 export interface ModelSettingsEditorView {
   view: 'providers' | 'routing'
   readError: boolean
+  isolatedSettings?: boolean
   providers: { id: string; name: string; meta: string; selected: boolean; default: boolean }[]
   current: null | {
     name: string

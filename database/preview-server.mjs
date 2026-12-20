@@ -1,3 +1,4 @@
+import {createWorkbenchModelSettings} from './workbench-model-settings.mjs';
 import {createAttachmentService,ATTACHMENT_LIMIT} from './attachment-service.mjs';
 import {createBoardService} from './board-service.mjs';
 import {createFilterService} from './filter-service.mjs';
@@ -119,6 +120,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
   const organizer=createOrganizer(db,{tasks,catalog,clock}),filtersService=createFilterService(db,{clock});
   const board=createBoardService(db,{tasks,catalog,clock});
   const attachmentService=workbenchDirectory&&workspaceDirectory?createAttachmentService(db,{tasks,workspaceDirectory,clock}):null;
+  const modelSettings=workbenchDirectory&&workspaceDirectory?createWorkbenchModelSettings(workspaceDirectory):null;
   const notificationSettings=workbenchDirectory?createNotificationSettings(db,{clock}):null;
   const reportSettings=workbenchDirectory?(reportDeliverySettings??createReportDeliverySettings(db,{clock,templates:reportFixturePolish?.templates})):null;
   const reportCandidates=workbenchDirectory&&notificationSimulation?createReportCandidateWorker(db,{clock,polish:reportFixturePolish,templateFor:reportSettings.templateFor}):null;
@@ -172,6 +174,15 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
       }
       const token=(req.headers.cookie??'').match(/(?:^|;\s*)niuma_preview=([\w-]{43})(?:;|$)/u)?.[1];
       if(!sessions.has(token)) fail(401,'请先解锁预览');
+      if(pathname==='/api/settings/ai-models'&&modelSettings) {
+        if(searchParams.size)fail(400,'模型设置不接受查询参数');
+        if(req.method==='GET')return send(200,modelSettings.status());
+        return send(200,modelSettings.save(await readBody(req,128*1024)));
+      }
+      if(pathname==='/api/settings/ai-models/test'&&modelSettings) {
+        if(req.method!=='POST'||searchParams.size)fail(400,'模型连接测试需要手动提交');
+        return send(200,await modelSettings.test(await readBody(req,32*1024),port));
+      }
       if(pathname==='/api/fixture/im/receive'&&imAutomation) {
         if(req.method!=='POST'||searchParams.size)fail(400,'无效的模拟接收请求');
         const event=await readBody(req,8192);

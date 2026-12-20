@@ -34,6 +34,9 @@ async function sqliteIntakeApi(path,body) {
   const args=new URLSearchParams(query);
   const url=(api,params)=>"/api/"+api+"?"+new URLSearchParams(params);
   const request=workbenchSqliteRequest;
+  if(route==="reports/ai/settings"&&args.get("schema")==="2") return request("/api/settings/ai-models",body);
+  if(route==="reports/ai/settings/test"&&body!==undefined) return request("/api/settings/ai-models/test",body);
+  if(route==="reports/ai/status"&&body===undefined) return {configured:false};
   if(route==="hearing/records"&&body===undefined) {
     if(args.has("id")) return sqliteHearingRecord(await request(url("meetings/detail",{id:args.get("id")})));
     const reply=await request(url("meetings",{page:args.get("before")||"1",q:args.get("q")||"",month:args.get("from")?new Date(Date.parse(args.get("from"))+86400000).toISOString().slice(0,7):""}));
