@@ -4,6 +4,7 @@ import {lstatSync,readFileSync,mkdirSync,writeFileSync,renameSync,rmSync} from '
 import {join} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {createWeixin} from '../weixin.mjs';
+import {createWorkspaceAdapters} from './workspace-adapters.mjs';
 import {createIntakeAutomation} from './intake-automation.mjs';
 import {createTrustedChannelIntake} from './trusted-channel-intake.mjs';
 
@@ -42,11 +43,18 @@ export function createWorkbenchWeixin(db,{workspace,clock=Date.now,fetcher=fetch
       current=next;
     }
   };
-  const intake=createIntakeAutomation(db,{clock});
+  const intake=createIntakeAutomation(db,{clock}),commands=createWorkspaceAdapters(db,{clock});
+  let outgoing=Promise.resolve();
   const provider=createWeixin({store,fetcher,async receiveBatch(account,messages,signal){
     if(!activeFrom||signal.aborted)return {added:0,context:[]};
+    const replies=[];
+    const expected=deliveryBinding()?.ref;
     const ingest=createTrustedChannelIntake({binding:{channel:'weixin',account:account.user,bot:account.bot},enabledFrom:activeFrom,
-      receive:intake.receive,clock});
+      async receive(event){
+        const result=await intake.receive(event);
+        if(result.state==='command'&&!result.command.suppressDelivery&&expected)replies.push(event);
+        return result;
+      },clock});
     let added=0;const context=[];
     for(const message of messages){
       if(!activeFrom||signal.aborted)break;
@@ -54,7 +62,12 @@ export function createWorkbenchWeixin(db,{workspace,clock=Date.now,fetcher=fetch
       if(result.state!=='ignored')context.push(message);
       if(['created','review','command'].includes(result.state))added++;
     }
-    return {added,context};
+    return {added,context,replies,expected};
+  },async afterReceive({replies,expected},signal){
+    for(const event of replies??[]){
+      if(signal.aborted||deliveryBinding()?.ref!==expected||!deliveryBinding()?.ready)break;
+      await commands.deliverWechatReceipt(event,{send:body=>sendQueued(body,expected,signal)});
+    }
   }});
   const status=()=>activeFrom?provider.status():current.weixin?{state:'paused',outbound:'unbound'}:{state:'unbound',outbound:'unbound'};
   function deliveryBinding(){
@@ -62,6 +75,15 @@ export function createWorkbenchWeixin(db,{workspace,clock=Date.now,fetcher=fetch
     if(!account||typeof account.user!=='string'||typeof account.bot!=='string')return null;
     const ref=createHash('sha256').update(JSON.stringify([account.bot,account.user])).digest('hex');
     return {ref,ready:Boolean(activeFrom&&current.receiveEnabled===true&&status().outbound==='ready')};
+  }
+  function sendQueued(body,expected,signal,requireReady=true){
+    const promise=outgoing.then(()=>{
+      const live=deliveryBinding();
+      if(signal?.aborted||!activeFrom||!live||live.ref!==expected||requireReady&&!live.ready)fail(409,'微信回复连接未就绪');
+      return provider.sendToSelf(body);
+    });
+    outgoing=promise.catch(()=>{});
+    return promise;
   }
   const confirm=body=>{
     if(body?.handoffConfirmed!==true||Object.keys(body).some(key=>key!=='handoffConfirmed'))fail(409,'请先确认连接操作');
@@ -80,10 +102,10 @@ export function createWorkbenchWeixin(db,{workspace,clock=Date.now,fetcher=fetch
   }
   return {
     status,pause,boot,stop,deliveryBinding,
-    sendScheduled(body,expected){
+    sendScheduled(body,expected,signal){
       const target=deliveryBinding();
       if(target?.ref!==expected||!target?.ready)fail(409,'微信推送连接未就绪');
-      return provider.sendToSelf(body);
+      return sendQueued(body,expected,signal);
     },
     async begin(body){
       confirm(body);
@@ -105,6 +127,6 @@ export function createWorkbenchWeixin(db,{workspace,clock=Date.now,fetcher=fetch
     },
     cancel(body){provider.cancel(body?.id);if(!current.weixin)stop();return {ok:true};},
     disconnect(){const state=provider.disconnect();stop();return state;},
-    send(body){if(!activeFrom)fail(409,'请先手动开启接收');return provider.sendToSelf(body);}
+    send(body){if(!activeFrom)fail(409,'请先手动开启接收');return sendQueued(body,deliveryBinding()?.ref,undefined,false);}
   };
 }

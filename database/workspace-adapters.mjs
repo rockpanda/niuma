@@ -220,6 +220,7 @@ export function createWorkspaceAdapters(db, options={}) {
     if(result.suppressDelivery) return {result,delivery:'suppressed'};
     const row=jobs.queueNotification({channel:'weixin',bindingRef:event.scope,scheduleKey:'command:'+hash(event.id)});
     if(row.blocked) return {result,delivery:'suppressed'};
+    if(result.duplicate&&row.attempt>0)return {result,delivery:row.state};
     const lease=jobs.reserveNotification(row.id);
     if(!lease) return {result,delivery:jobs.getNotification(row.id).state};
     let outcome='unknown',code=null;

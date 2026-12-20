@@ -13,7 +13,7 @@ const weekdays = ['周日','周一','周二','周三','周四','周五','周六'
     <p v-else class="settings-note">按北京时间发给已绑定的本人微信。{{ model.backgroundIntake ? 'Mac 服务运行时，新听记和明确的消息待办会自动入库。' : 'Mac 服务在线时可用已同步的素材发送。' }}</p>
     <label v-if="model.localDesktop && model.livePush" class="toggle-field"><input type="checkbox" name="livePush" :checked="model.livePush.enabled && model.livePush.state !== 'unavailable'">向本人微信实际推送任务提醒和每日简报</label>
     <label class="toggle-field"><input type="checkbox" name="enabled" :checked="model.enabled">{{ model.previewMode ? '启用通知规则' : '开启微信自动通知' }}</label>
-    <section v-for="report in model.reports" :key="report.kind" class="wechat-weekly-settings">
+    <section v-for="report in (model.localDesktop ? [] : model.reports)" :key="report.kind" class="wechat-weekly-settings">
       <label class="toggle-field"><input type="checkbox" :name="report.kind" :checked="report.enabled">{{ report.kind === 'daily' ? '每天发送 AI 日报' : '每周发送 AI 周报' }}</label>
       <div class="fields">
         <label v-if="report.kind === 'weekly' && model.weeklyDay !== null" class="field"><span>发送星期</span><select name="weeklyDay" :value="String(model.weeklyDay)"><option v-for="(day,index) in weekdays" :key="day" :value="String(index)">{{ day }}</option></select></label>

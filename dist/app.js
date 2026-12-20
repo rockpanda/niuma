@@ -375,7 +375,8 @@ function renderNav() {
     section.toggleAttribute("data-current",active);
     if(active&&viewChanged) section.open=true;
     const buttons=ids.flatMap(id=>{
-      if(isRemoteSyncWorkspace()&&["im","hearing","collab"].includes(id)) return [];
+      if(isRemoteSyncWorkspace()&&["im","hearing","collab"].includes(id)||
+        id==="collab"&&typeof isLocalDesktopLaunch==="function"&&isLocalDesktopLaunch())return [];
       const entry=views.find(row=>row[0]===id)??advanced?.viewEntry(id);
       if(!entry) return [];
       const [,label,glyph]=entry;
@@ -1324,15 +1325,17 @@ function settings(draft=data.settings,section="workspace") {
   const sqlite=typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite();
   const localDesktop=typeof isLocalDesktopLaunch==="function"&&isLocalDesktopLaunch();
   const unavailable=(title,text)=>()=>settingsSubpage(title,'<p class="settings-note" role="status">'+esc(text)+'</p>');
-  const tabs=[["workspace","工作区","panels"],["notify","消息与通知","bell"],["ai","AI 模型","spark"],["backup","数据与同步","archive"]];
+  const tabs=[["workspace","工作区","panels"],["notify","消息与通知","bell"],["ai","AI 模型","spark"],["backup",localDesktop?"数据备份":"数据与同步","archive"]];
   const routes={
     workspace:[["preferences","基础偏好"],["personal-task-tags","标签管理",manageTaskTags],
       ...(sqlite?[["personal-about","关于",()=>settingsSubpage("关于牛马罗盘",'<dl class="settings-about"><div><dt>当前版本</dt><dd>'+esc($("sidebar-version")?.textContent??"未知")+'</dd></div><div><dt>工作区</dt><dd>'+esc(data.settings.name)+'</dd></div></dl>')]]:[])],
     notify:[["personal-im-connections","消息接入",openImConnections],
       ["personal-wechat-reminders","提醒计划",openWechatReminders]],
     ai:[["personal-model-settings","AI 模型设置",openReportModelSettings]],
-    backup:[["local-backup","本地备份"],["open-private-sync","私有同步",sqlite?unavailable("私有同步",localDesktop?"此版本未提供私有同步，不会连接旧工作区。":"当前测试版未启用私有同步，不会连接旧工作区。"):openPrivateSettings],
-      ...(typeof harnessAvailable==="function"&&harnessAvailable()?[["personal-harness","高级接入",sqlite?unavailable("高级接入 · DeepSeek Harness",localDesktop?"此版本未提供 DeepSeek Harness 接入，不会读取或复用旧授权。":"当前测试版未启用真实 Harness 接入，不会读取或复用旧授权。"):openHarnessSettings]]:[])]
+    backup:[["local-backup","本地备份"],...(localDesktop?[]:[
+      ["open-private-sync","私有同步",sqlite?unavailable("私有同步","当前测试版未启用私有同步，不会连接旧工作区。"):openPrivateSettings],
+      ...(typeof harnessAvailable==="function"&&harnessAvailable()?[["personal-harness","高级接入",sqlite?unavailable("高级接入 · DeepSeek Harness","当前测试版未启用真实 Harness 接入，不会读取或复用旧授权。"):openHarnessSettings]]:[])
+    ])]
   };
   if(!Object.hasOwn(routes,section)) section="workspace";
   const selected=Object.fromEntries(Object.entries(routes).map(([id,rows])=>[id,rows[0][0]]));

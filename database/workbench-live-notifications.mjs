@@ -47,7 +47,7 @@ export function createWorkbenchLiveNotifications(db,{workspace,wechat,readPolicy
       send:async({id,text},signal)=>{
         if(signal.aborted||!permitted(ref))return {outcome:'failed',code:'CHANNEL_UNAVAILABLE'};
         try{
-          const response=await wechat.sendScheduled({id,text},ref);
+          const response=await wechat.sendScheduled({id,text},ref,signal);
           if(response.status==='accepted')return {outcome:'sent',receipt:id};
           if(response.status==='rejected'||response.status==='expired')return {outcome:'failed',code:'WECHAT_REJECTED'};
           return {outcome:'unknown'};

@@ -1283,7 +1283,7 @@ function openWechatReminders(back) {
           const result=await workbenchSqliteRequest(path,{
             expectedRevision:settings.revision,enabled:f.enabled.checked,deadline:f.deadline.checked,
             first:Number(f.first.value),second:Number(f.second.value),brief:f.brief.checked,clock:f.clock.value,
-            reports:{expectedRevision:reports.revision,daily:f.daily.checked,dailyClock:f.dailyClock.value,dailyTemplate:f.dailyTemplate.value,weekly:f.weekly.checked,weeklyClock:f.weeklyClock.value,weeklyDay:Number(f.weeklyDay.value),weeklyTemplate:f.weeklyTemplate.value}});
+            ...(localDesktop?{}:{reports:{expectedRevision:reports.revision,daily:f.daily.checked,dailyClock:f.dailyClock.value,dailyTemplate:f.dailyTemplate.value,weekly:f.weekly.checked,weeklyClock:f.weeklyClock.value,weeklyDay:Number(f.weeklyDay.value),weeklyTemplate:f.weeklyTemplate.value}})});
           if(changeLive)result.livePush=await workbenchSqliteRequest("/api/settings/wechat-live-push",{enabled:wants,confirmed:true});
           if(active())renderPreview(result,"已保存。");
         } catch(error) {
