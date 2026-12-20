@@ -72,6 +72,10 @@ test('首条查询、完成和关闭从受信微信回调执行并送回本人�
   const now=Date.now(),clock=()=>now;
   const tasks=createTaskService(db,{clock});
   const one=tasks.create({title:'用于完成的合成任务'}),two=tasks.create({title:'用于关闭的合成任务'});
+  const historical=tasks.create({title:'历史已完成任务'});
+  tasks.transition(historical.id,'complete',{expectedRevision:historical.revision});
+  const archived=tasks.create({title:'历史已关闭任务'});
+  tasks.transition(archived.id,'close',{expectedRevision:archived.revision});
   const envelope=(id,text,from='fixture-owner')=>({message_id:id,message_type:1,from_user_id:from,to_user_id:'fixture-bot',
     create_time_ms:now,context_token:'fixture-context',item_list:[{type:1,text_item:{text}}]});
   const query=envelope('query-1','查询'),finish=envelope('finish-1','完成 #'+one.number),
@@ -101,10 +105,35 @@ test('首条查询、完成和关闭从受信微信回调执行并送回本人�
   assert.ok(polls>=3);
   assert.equal(delivered.length,3);
   for(const msg of delivered){assert.equal(msg.to_user_id,'fixture-owner');assert.equal(msg.context_token,'fixture-context');}
-  assert.match(delivered[0].item_list[0].text_item.text,/当前任务 2 项/);
+  assert.match(delivered[0].item_list[0].text_item.text,/未完成任务 2 项/);
+  assert.doesNotMatch(delivered[0].item_list[0].text_item.text,/历史已完成任务|历史已关闭任务/);
   assert.match(delivered[1].item_list[0].text_item.text,/已完成/);
   assert.match(delivered[2].item_list[0].text_item.text,/已关闭/);
   assert.equal(tasks.get(one.id).status,'done');
   assert.equal(tasks.get(two.id).status,'closed');
   assert.equal(db.prepare("SELECT count(*) AS n FROM notifications WHERE schedule_key LIKE 'command:%' AND state='sent'").get().n,3);
+});
+
+test('微信任务列表先排除完成和关闭再分页，按编号仍可查询历史',async t=>{
+  const [{createWorkspaceAdapters},{openDatabase},{createTaskService}]=await Promise.all([
+    import('../database/workspace-adapters.mjs'),import('../database/sqlite.mjs'),import('../database/task-service.mjs')
+  ]);
+  const db=openDatabase(':memory:');
+  t.after(()=>db.close());
+  const commands=createWorkspaceAdapters(db),tasks=createTaskService(db);
+  let id=0;
+  const query=body=>commands.applyWechatCommand({scope:'fixture',id:'query-'+(++id),body});
+  const done=tasks.create({title:'历史完成'});
+  tasks.transition(done.id,'complete',{expectedRevision:done.revision});
+  const closed=tasks.create({title:'历史关闭'});
+  tasks.transition(closed.id,'close',{expectedRevision:closed.revision});
+  assert.equal(query('查询').text,'暂无未完成任务');
+  const active=Array.from({length:9},(_,i)=>tasks.create({title:'未完成样本'+i,status:['todo','doing','waiting'][i%3]}));
+  assert.match(query('查询').text,/未完成任务 9 项 · 第 1\/2 页/);
+  const next=query('查询 第2页').text;
+  assert.equal(next.split('\n').length,2);
+  assert.ok(next.includes('#'+active[8].number+'｜'));
+  assert.equal(query('查询 第3页').state,'rejected');
+  assert.match(query('查询 #'+done.number).text,/已完成/);
+  assert.match(query('查询 #'+closed.number).text,/已关闭/);
 });

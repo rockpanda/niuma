@@ -181,10 +181,11 @@ export function createWorkspaceAdapters(db, options={}) {
       };
       if(parsed.error) return save({state:'rejected',text:parsed.error});
       if(parsed.action==='query-all') {
-        const all=tasks.list({}).sort((a,b)=>a.number-b.number);
+        const all=tasks.list({}).filter(task=>task.status!=='done');
+        if(!all.length&&parsed.page===1) return save({state:'listed',text:'暂无未完成任务'});
         const per=8,total=Math.max(1,Math.ceil(all.length/per)),page=parsed.page;
         if(page>total) return save({state:'rejected',text:'当前只有 '+total+' 页'});
-        return save({state:'listed',text:['当前任务 '+all.length+' 项 · 第 '+page+'/'+total+' 页',
+        return save({state:'listed',text:['未完成任务 '+all.length+' 项 · 第 '+page+'/'+total+' 页',
           ...all.slice((page-1)*per,page*per).map(t=>taskLine({...t,title:t.title.slice(0,110)}))].join('\n')});
       }
       let task=tasks.getByNumber(parsed.number);
