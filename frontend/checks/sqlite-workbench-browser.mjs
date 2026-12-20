@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
+import {request} from 'node:http';
 import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -18,6 +19,7 @@ const root=await mkdtemp(join(tmpdir(),'niuma-sqlite-workbench-browser-'));
 const dbPath=join(root,'test.sqlite');
 const folder=fileURLToPath(new URL('../../dist/',import.meta.url));
 const key='browser-test-key-only';
+const hearingToken='preview_'+'h'.repeat(35);
 const chrome=process.env.CHROME_BIN??(process.platform==='darwin'?'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome':'google-chrome');
 let db=openDatabase(dbPath), server,child,socket,childError;
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -33,7 +35,7 @@ async function poll(callback,label='condition') {
   throw new Error(label+' did not become ready',{cause:last});
 }
 async function start(port=0) {
-  server=createPreviewServer({db,key,workbenchDirectory:folder,workspaceDirectory:root});
+  server=createPreviewServer({db,key,workbenchDirectory:folder,workspaceDirectory:root,hearingFixture:true,hearingImportToken:hearingToken});
   server.listen(port,'127.0.0.1');
   await once(server,'listening');
   return server.address().port;
@@ -52,13 +54,33 @@ try {
   const list=catalog.createList({name:'客户项目'});
   const created=createTaskService(db).create({title:'初始样例',projectId:project.id,listId:list.id,priority:'high'});
   const day=new Date(Date.now()+28800000).toISOString().slice(0,10);
-  db.prepare('INSERT INTO meetings(id,source_key,title,recorded_at,summary) VALUES(?,?,?,?,?)').run(
-    'fixture-meeting','fixture-meeting-key','联调合成会议',new Date().toISOString(),'## 会议决定\n- 核对合成环境');
   const intake=createWorkspaceAdapters(db);
   intake.acceptDraft({kind:'weixin',scope:'fixture',id:'fixture-weixin',
     body:'联调消息：建议确认演示范围，是否合适？'});
   const port=await start();
   const address='http://127.0.0.1:'+port;
+  const hearingHeaders={'Content-Type':'application/json',Authorization:'Bearer '+hearingToken};
+  const hearingCall=(route,payload)=>new Promise((resolve,reject)=>{
+    const req=request(address+'/api/collab/hearing/'+route,{headers:hearingHeaders,method:payload?'POST':'GET'},async res=>{
+      try {
+        const parts=[];for await(const data of res) parts.push(data);
+        resolve({status:res.statusCode,json:async()=>JSON.parse(Buffer.concat(parts).toString())});
+      } catch(error) {reject(error);}
+    });
+    req.on('error',reject);
+    req.end(payload?JSON.stringify(payload):undefined);
+  });
+  const meetingInput={idempotencyKey:'fixture-meeting-key',title:'联调合成会议',recordedAt:new Date().toISOString(),
+    summary:'## 会议决定\n- 核对合成环境',sourceUrl:'https://example.invalid/synthetic-minutes'};
+  const recordResponse=await hearingCall('records',meetingInput);
+  assert.equal(recordResponse.status,201);
+  const {id:meetingId}=await recordResponse.json();
+  const confirmedInput={idempotencyKey:'fixture-action-key',recordId:meetingId,confirmed:true,title:'合成会议外部确认待办',notes:'下周复核，不是截止时刻'};
+  const externalResponse=await hearingCall('tasks',confirmedInput);
+  assert.equal(externalResponse.status,201);
+  const external=await externalResponse.json();
+  assert.equal(createTaskService(db).get(external.id).dueDate,null);
+  assert.equal((await hearingCall('tasks',confirmedInput)).status,200);
   assert.equal((await fetch(address+'/api/workspace')).status,401);
   assert.match(await (await fetch(address)).text(),/data-workbench-sqlite="true"/);
   child=spawn(chrome,['--headless=new','--disable-gpu','--no-first-run','--no-default-browser-check','--disable-background-networking',
@@ -175,17 +197,29 @@ try {
   await checkSqliteCatalog(evaluate,poll);
   const organizer=await checkSqliteOrganizer(evaluate,poll);
   await evaluate("navigate('hearing');loadHearingRecords()");
-  await poll(()=>evaluate("Boolean(document.querySelector('[data-hearing-record=fixture-meeting]'))"),'hearing list');
-  await evaluate("document.querySelector('[data-hearing-record=fixture-meeting]').click()");
+  const meetingSelector=JSON.stringify('[data-hearing-record="'+meetingId+'"]');
+  await poll(()=>evaluate('Boolean(document.querySelector('+meetingSelector+'))'),'hearing list');
+  await evaluate('document.querySelector('+meetingSelector+').click()');
   await poll(()=>evaluate("Boolean(document.querySelector('#hearing-edit'))"),'hearing details');
   await evaluate("document.querySelector('#hearing-edit').click();");
   await evaluate("(()=>{const f=document.querySelector('#hearing-edit-form');f.elements.summary.value='## 已校对\\n- 核对合成环境';f.requestSubmit()})()");
   await poll(()=>evaluate("!document.querySelector('#dialog').open&&document.querySelector('#advanced-panel').innerText.includes('已校对')"),'hearing proofread save');
-  assert.ok(db.prepare("SELECT summary FROM meetings WHERE id='fixture-meeting'").get().summary.includes('已校对'));
+  assert.ok(db.prepare('SELECT summary FROM meetings WHERE id=?').get(meetingId).summary.includes('已校对'));
+  assert.equal((await hearingCall('records',meetingInput)).status,200);
+  assert.ok(db.prepare('SELECT summary FROM meetings WHERE id=?').get(meetingId).summary.includes('已校对'));
+  assert.deepEqual(await (await hearingCall('tasks?id='+external.id)).json(),external);
+  await poll(()=>evaluate("document.querySelector('#advanced-panel')?.innerText.includes('合成会议外部确认待办')"),'ingested hearing item is visible');
   await evaluate("document.querySelector('#hearing-manual-task').click()");
   await evaluate("(()=>{const f=document.querySelector('#task-form');f.elements.title.value='联调听记关联任务';f.requestSubmit()})()");
   const linked=await poll(()=>evaluate("data.tasks.find(t=>t.title==='联调听记关联任务')"),'hearing to task');
-  assert.equal(linked.hearingRecordId,'fixture-meeting');
+  assert.equal(linked.hearingRecordId,meetingId);
+  await poll(()=>evaluate("Boolean(document.querySelector('#hearing-delete'))"),'delete action ready');
+  await evaluate("document.querySelector('#hearing-delete').click();document.querySelector('#hearing-delete-confirm').click()");
+  await poll(()=>evaluate('!document.querySelector('+meetingSelector+')'),'removed from hearing list');
+  assert.equal((await hearingCall('records',meetingInput)).status,410);
+  assert.equal((await hearingCall('tasks',confirmedInput)).status,410);
+  assert.equal((await hearingCall('tasks?id='+external.id)).status,410);
+  for(const id of [linked.id,external.id]) assert.equal(createTaskService(db).get(id).deletedAt,null);
   await evaluate("navigate('im');showImGroup('inbox')");
   await poll(()=>evaluate("Boolean(document.querySelector('[data-im-select]'))"),'message inbox');
   await evaluate("document.querySelector('[data-im-select]').click()");
@@ -225,6 +259,8 @@ try {
   await start(port);
   await cdp('Page.reload',{ignoreCache:true});
   await signIn();
+  assert.equal((await hearingCall('records',{...meetingInput,idempotencyKey:'fixture-replay-new-key'})).status,410);
+  assert.equal((await hearingCall('tasks?id='+external.id)).status,410);
   assert.ok(await evaluate("data.tasks.some(t=>t.id==='"+done.id+"'&&t.done)"));
   assert.equal(createTaskService(db).get(task.id).number,task.number);
   assert.ok(createTaskService(db).get(task.id).deletedAt);

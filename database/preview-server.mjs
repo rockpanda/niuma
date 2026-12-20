@@ -94,14 +94,14 @@ async function readAttachment(req) {
   return Buffer.concat(chunks,size);
 }
 
-export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,workbenchDirectory,workspaceDirectory,hearingImportToken,notificationSimulation=false,reportFixturePolish}={}) {
+export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,workbenchDirectory,workspaceDirectory,hearingImportToken,hearingFixture=false,notificationSimulation=false,reportFixturePolish}={}) {
   if(typeof key!=='string'||key.length<12||key.length>256) throw Error('请设置 12–256 字符的 NIUMA_PREVIEW_KEY');
   if(frontendDirectory&&workbenchDirectory) throw Error('前端模式不能叠加');
   if(reportFixturePolish!==undefined&&(!workbenchDirectory||!notificationSimulation||typeof reportFixturePolish!=='function')) throw Error('模型联调仅允许在原界面模拟工作区使用');
-  if(workbenchDirectory&&hearingImportToken) throw Error('联调版不能启用真实听记导入');
+  if(hearingFixture&&(!workbenchDirectory||hearingImportToken===undefined)||workbenchDirectory&&!hearingFixture&&hearingImportToken!==undefined) throw Error('原界面听记测试需要显式启用并设置独立凭据');
   const assets=previewAssets(frontendDirectory,workbenchDirectory);
   const assetHeaders=workbenchDirectory?{...headers,'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"}:headers;
-  const hearingImport=createPreviewHearingImport(db,{token:hearingImportToken,ownerKey:key,clock});
+  const hearingImport=createPreviewHearingImport(db,{token:hearingImportToken,ownerKey:key,clock,scoped:hearingFixture});
   const tasks=createTaskService(db,{clock}), catalog=createCatalogService(db,{clock}), reports=createReportService(db,{clock});
   const reportBody=workbenchDirectory?createReportBodyUpdate(db,reports):null;
   const reminders=createTaskReminderService(db,tasks,{clock});
@@ -134,10 +134,10 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
       const hearingRoute=hearingImportRoutes.get(pathname);
       if(hearingRoute) {
         if(!hearingImport) fail(404,'听记预览导入未启用');
-        if(req.method!=='POST') fail(405,'请求方式不支持');
-        if(searchParams.size) fail(400,'听记导入不接受查询参数');
+        if(req.method==='GET'&&(!hearingFixture||hearingRoute!=='task')) fail(405,'请求方式不支持');
         hearingImport.guard(req,port);
-        const result=hearingImport.write(hearingRoute,await readBody(req,hearingRoute==='record'?80000:16000));
+        if(req.method==='GET'?searchParams.size!==1||!searchParams.has('id'):searchParams.size) fail(400,'听记请求查询参数无效');
+        const result=req.method==='GET'?hearingImport.readTask(searchParams.get('id')):hearingImport.write(hearingRoute,await readBody(req,hearingRoute==='record'?80000:16000));
         return send(result.httpStatus,result.body);
       }
       if(req.method==='POST'&&req.headers.origin!==origin) fail(403,'请求来源无效');
@@ -299,11 +299,14 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
 }
 
 function cli() {
-  const {values}=parseArgs({options:{demo:{type:'boolean'},workspace:{type:'string'},port:{type:'string',default:'64130'},ui:{type:'string',default:'classic'},open:{type:'boolean'},'simulate-notifications':{type:'boolean'},'fixture-report-model':{type:'string'},'fixture-report-format':{type:'string'},help:{type:'boolean'}}});
-  if(values.help) {console.log('用法：node database/preview-server.mjs (--demo | --workspace <迁移结果目录>) [--port 64130] [--ui classic|vue|workbench] [--simulate-notifications，仅限 demo workbench] [--fixture-report-model http://127.0.0.1:<port>/v1 --fixture-report-format openai|anthropic]');return;}
+  const {values}=parseArgs({options:{demo:{type:'boolean'},workspace:{type:'string'},port:{type:'string',default:'64130'},ui:{type:'string',default:'classic'},open:{type:'boolean'},'simulate-notifications':{type:'boolean'},'fixture-hearing-import':{type:'boolean'},'fixture-report-model':{type:'string'},'fixture-report-format':{type:'string'},help:{type:'boolean'}}});
+  if(values.help) {console.log('用法：node database/preview-server.mjs (--demo | --workspace <迁移结果目录>) [--port 64130] [--ui classic|vue|workbench] [--simulate-notifications｜--fixture-hearing-import，各仅限 demo workbench] [--fixture-report-model http://127.0.0.1:<port>/v1 --fixture-report-format openai|anthropic]');return;}
   if(Boolean(values.demo)===Boolean(values.workspace)) throw Error('必须且只能选择 --demo 或 --workspace <迁移结果目录>');
   const simulation=values['simulate-notifications']===true;
   if(simulation&&(!values.demo||values.ui!=='workbench'))throw Error('模拟调度只允许在合成数据的原界面联调版中运行');
+  const hearingFixture=values['fixture-hearing-import']===true;
+  if(hearingFixture&&(!values.demo||values.ui!=='workbench'))throw Error('听记模拟仅允许在合成数据的原界面联调版中运行');
+  const hearingImportToken=hearingFixture?process.env.NIUMA_WORKBENCH_FIXTURE_HEARING_TOKEN:values.ui==='workbench'?undefined:process.env.NIUMA_PREVIEW_HEARING_TOKEN;
   const generated=process.env.NIUMA_PREVIEW_KEY===undefined;
   const key=generated?randomBytes(9).toString('base64url'):process.env.NIUMA_PREVIEW_KEY;
   if(key.length<12||key.length>256) throw Error('请设置 12–256 字符的 NIUMA_PREVIEW_KEY');
@@ -344,7 +347,7 @@ function cli() {
       adapters.acceptDraft({kind:'weixin',scope:'demo',id:'demo-message',body:'请跟进测试环境的迁移排期。'});
       adapters.acceptDraft({kind:'dingtalk',scope:'demo',id:'demo-message-2',body:'整理测试方案',draft:{title:'整理测试方案',projectId:project.id,dueDate:date}});
     }
-    const server=createPreviewServer({db,key,frontendDirectory,workbenchDirectory,workspaceDirectory:path,notificationSimulation:simulation,reportFixturePolish,hearingImportToken:workbenchDirectory?undefined:process.env.NIUMA_PREVIEW_HEARING_TOKEN});
+    const server=createPreviewServer({db,key,frontendDirectory,workbenchDirectory,workspaceDirectory:path,notificationSimulation:simulation,reportFixturePolish,hearingFixture,hearingImportToken});
     server.once('close',clean);
     server.once('error',error=>{clean();console.error(error.code==='EADDRINUSE'?'预览端口已占用':'预览服务无法启动');process.exitCode=1;});
     const scheduler=simulation?createNotificationScheduler(db,{binding:{channel:'simulation',ref:'demo-only'},

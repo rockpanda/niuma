@@ -1,6 +1,5 @@
 import {createHash,randomUUID,timingSafeEqual} from 'node:crypto';
 import {createWorkspaceAdapters} from './workspace-adapters.mjs';
-import {createTaskService} from './task-service.mjs';
 import {inTransaction} from './sqlite.mjs';
 
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
@@ -13,16 +12,17 @@ const key=value=>typeof value==='string'&&/^[A-Za-z0-9:_-]{8,120}$/.test(value);
 const tokenPattern=/^preview_[A-Za-z0-9_-]{32,128}$/;
 export const hearingImportRoutes=new Map([['/api/collab/hearing/records','record'],['/api/collab/hearing/tasks','task']]);
 
-export function createPreviewHearingImport(db,{token,ownerKey,clock=Date.now}={}) {
+export function createPreviewHearingImport(db,{token,ownerKey,clock=Date.now,scoped=false}={}) {
   if(token===undefined) return null;
   if(typeof token!=='string'||!tokenPattern.test(token)||token===ownerKey) throw Error('听记预览需要独立的 NIUMA_PREVIEW_HEARING_TOKEN（preview_ 前缀加 32–128 位随机字符）');
   const proof=Buffer.from(hash(token),'hex');
-  const adapter=createWorkspaceAdapters(db,{clock}),tasks=createTaskService(db,{clock});
+  const adapter=createWorkspaceAdapters(db,{clock});
   const getMeeting=db.prepare('SELECT id,deleted_at FROM meetings WHERE id=?');
   const getTask=db.prepare('SELECT id,status,deleted_at,updated_at FROM tasks WHERE id=?');
   const receiptOperation='preview_hearing_import_v1';
   const getReceipt=db.prepare('SELECT entity_id,detail_json FROM audit_logs WHERE id=? AND operation=?');
   const putReceipt=db.prepare('INSERT INTO audit_logs(id,operation,entity_type,entity_id,occurred_at,detail_json) VALUES(?,?,?,?,?,?)');
+  const findEntityReceipt=db.prepare('SELECT detail_json FROM audit_logs WHERE operation=? AND entity_type=? AND entity_id=? LIMIT 1');
   const guard=(req,port)=>{
     if([64034,64035,4177].includes(port)||req.headers.origin!==undefined||req.headers.cookie!==undefined||
       Object.keys(req.headers).some(name=>name.startsWith('sec-fetch-'))) fail(403,'仅允许独立预览中的服务端导入');
@@ -44,7 +44,7 @@ export function createPreviewHearingImport(db,{token,ownerKey,clock=Date.now}={}
       return {title:b.title.trim(),recordedAt:new Date(recordedAt).toISOString(),summary:b.summary.trim(),sourceUrl:source};
     }
     const dueDate=b.dueDate??'';
-    if(b.confirmed!==true||!optional(b.recordId,36)||!optional(b.assignee,80)||!optional(b.notes,1800)||
+    if(b.confirmed!==true||!optional(b.recordId,36)||scoped&&!key(b.recordId)||!optional(b.assignee,80)||!optional(b.notes,1800)||
       !optional(b.sourceRef,240)||!optional(b.projectName,80)||!optional(b.listName,80)||dueDate!==''&&!validDay(dueDate)) fail(400,'仅接受已确认且内容有效的听记待办');
     return {title:b.title.trim(),recordId:b.recordId?.trim()??'',assignee:b.assignee?.trim()??'',notes:b.notes?.trim()??'',
       sourceRef:b.sourceRef?.trim()??'',projectName:b.projectName?.trim()??'',listName:b.listName?.trim()??'',dueDate};
@@ -62,7 +62,7 @@ export function createPreviewHearingImport(db,{token,ownerKey,clock=Date.now}={}
     return inTransaction(db,()=>{
       if(kind==='task'&&input.recordId) {
         const meeting=getMeeting.get(input.recordId);
-        if(!meeting) fail(400,'听记记录不存在');
+        if(!meeting||scoped&&!findEntityReceipt.get(receiptOperation,'meeting',input.recordId)) fail(400,'听记记录不存在');
         if(meeting.deleted_at!==null) fail(410,'会议纪要已删除，停止同步');
       }
       const receipt=getReceipt.get(receiptId,receiptOperation);
@@ -81,9 +81,18 @@ export function createPreviewHearingImport(db,{token,ownerKey,clock=Date.now}={}
       if(imported.state==='deleted') fail(410,'来源或任务已删除，停止同步');
       const id=kind==='record'?imported.recordId:imported.task?.id;
       if(!id||!['created','duplicate'].includes(imported.state)) fail(409,'来源需要对账，未创建记录');
-      putReceipt.run(receiptId,receiptOperation,kind==='record'?'meeting':'task',id,clock(),JSON.stringify({payload}));
+      if(scoped&&imported.state==='duplicate'&&!findEntityReceipt.get(receiptOperation,kind==='record'?'meeting':'task',id)) fail(409,'来源需要对账，未接管已有记录');
+      putReceipt.run(receiptId,receiptOperation,kind==='record'?'meeting':'task',id,clock(),JSON.stringify({payload,recordId:input.recordId||null}));
       return result(kind,id,imported.state==='created'?201:200);
     });
   }
-  return {guard,write};
+  function readTask(id) {
+    if(!key(id)) fail(400,'请提供有效待办编号');
+    const receipt=findEntityReceipt.get(receiptOperation,'task',id);
+    if(!receipt) fail(404,'听记待办不存在');
+    const recordId=JSON.parse(receipt.detail_json).recordId;
+    if(recordId&&getMeeting.get(recordId)?.deleted_at!==null) fail(410,'会议纪要已删除，停止同步');
+    return result('task',id,200);
+  }
+  return {guard,write,readTask};
 }
