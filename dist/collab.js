@@ -1443,7 +1443,7 @@ function showImSettings(ui,title,model) {
 }
 async function openWeixinBinding() {
   const sqlite=typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite();
-  if(sqlite&&!window.confirm("同一个微信只能绑定一个工作台。请先停止 1.2 接收；确认后再在手机扫码。是否继续？"))return;
+  if(sqlite&&!window.confirm("继续扫码可能影响现有连接。确认继续？"))return;
   const ui=imSettingsRenderer();
   const initial="正在向微信申请二维码…";
   const vm={state:"binding",back:Boolean(activeSettingsSubview()),status:initial,action:"empty",image:""};
@@ -1525,10 +1525,10 @@ async function openWeixinBinding() {
     const result=await collabApi("im/weixin/bind",sqlite?{handoffConfirmed:true}:{});
     id=result.id;
     if(!active()) return cancel();
-    if(ui) paint({image:result.image,status:"用本人微信扫一扫，在手机上确认连接 ClawBot"});
+    if(ui) paint({image:result.image,status:"请用微信扫码并确认连接"});
     else {
       $("im-qr").innerHTML='<img alt="微信 ClawBot 绑定二维码"'+attr("src",result.image)+'>';
-      status.textContent="用本人微信扫一扫，在手机上确认连接 ClawBot";
+      status.textContent="请用微信扫码并确认连接";
     }
     void poll();
   } catch(error) {failed(error.message);}
@@ -1766,7 +1766,7 @@ document.addEventListener("click",event=>{
     if(ui) showImSettings(ui,"微信机器人",{state:"wechat",back:Boolean(activeSettingsSubview()),wechat:weixinStatusText(),
       isolated:typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite(),paused:imInbox.weixin?.state==="paused"});
     else settingsSubpage("微信机器人",'<div class="im-weixin"><p>'+weixinStatus()+'</p>'+
-      '<p>在微信里给 ClawBot 发文字，例如「明天提交川航方案」。开启自动建任务后，行动明确的消息会生成任务，其余留在待确认。</p>'+
+      '<p>在微信里给 ClawBot 发文字，例如「明天整理会议纪要」。开启自动建任务后，行动明确的消息会生成任务，其余留在待确认。</p>'+
       '<div class="modal-foot">'+imChildBackButton()+listButton("断开微信连接","im-weixin-stop","")+'</div></div>');
   }
   if(button.id==="im-weixin-resume") return void runCollabAction(button,async()=>{

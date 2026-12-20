@@ -37,7 +37,7 @@ defineProps<{ model: ImConnectionsSettingsModel }>()
   </form>
   <div v-else-if="model.state === 'wechat'" class="im-weixin">
     <p>{{ model.wechat }}</p>
-    <p>在微信里给 ClawBot 发文字，例如「明天提交川航方案」。开启自动建任务后，行动明确的消息会生成任务，其余留在待确认。</p>
+    <p>在微信里给 ClawBot 发文字，例如「明天整理会议纪要」。开启自动建任务后，行动明确的消息会生成任务，其余留在待确认。</p>
     <div class="modal-foot"><button v-if="model.back" class="secondary tool-button" id="im-child-back"><SettingsIcon name="left" />返回消息接入</button><button v-if="model.isolated" type="button" class="secondary tool-button" :id="model.paused ? 'im-weixin-resume' : 'im-weixin-pause'">{{ model.paused ? '继续接收' : '暂停接收' }}</button><button class="secondary tool-button" id="im-weixin-stop">断开微信连接</button></div>
   </div>
   <template v-else>

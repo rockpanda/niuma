@@ -58,7 +58,7 @@ export function createWorkbenchWeixin(db,{workspace,clock=Date.now,fetcher=fetch
   }});
   const status=()=>activeFrom?provider.status():current.weixin?{state:'paused',outbound:'unbound'}:{state:'unbound',outbound:'unbound'};
   const confirm=body=>{
-    if(body?.handoffConfirmed!==true||Object.keys(body).some(key=>key!=='handoffConfirmed'))fail(409,'请先确认旧工作台已停止接收，且只在这一处绑定微信');
+    if(body?.handoffConfirmed!==true||Object.keys(body).some(key=>key!=='handoffConfirmed'))fail(409,'请先确认连接操作');
   };
   function pause(){activeFrom=0;provider.stop();return status();}
   return {
