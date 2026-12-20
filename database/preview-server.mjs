@@ -13,7 +13,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
 import {openDatabase} from './sqlite.mjs';
 import {createReportCandidateWorker} from './report-candidate-worker.mjs';
-import {createFixtureReportPolisher} from './report-model-fixture.mjs';
+import {createFixtureReportPolisher,createFixtureReportRouter} from './report-model-fixture.mjs';
 import {createReportCandidateScheduler} from './report-candidate-scheduler.mjs';
 import {createNotificationSettings} from './notification-settings.mjs';
 import {createNotificationScheduler} from './notification-scheduler.mjs';
@@ -300,8 +300,8 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
 }
 
 function cli() {
-  const {values}=parseArgs({options:{demo:{type:'boolean'},workspace:{type:'string'},port:{type:'string',default:'64130'},ui:{type:'string',default:'classic'},open:{type:'boolean'},'simulate-notifications':{type:'boolean'},'fixture-hearing-import':{type:'boolean'},'fixture-report-model':{type:'string'},'fixture-report-format':{type:'string'},help:{type:'boolean'}}});
-  if(values.help) {console.log('用法：node database/preview-server.mjs (--demo | --workspace <迁移结果目录>) [--port 64130] [--ui classic|vue|workbench] [--simulate-notifications｜--fixture-hearing-import，各仅限 demo workbench] [--fixture-report-model http://127.0.0.1:<port>/v1 --fixture-report-format openai|anthropic]');return;}
+  const {values}=parseArgs({options:{demo:{type:'boolean'},workspace:{type:'string'},port:{type:'string',default:'64130'},ui:{type:'string',default:'classic'},open:{type:'boolean'},'simulate-notifications':{type:'boolean'},'fixture-hearing-import':{type:'boolean'},'fixture-report-model':{type:'string'},'fixture-report-format':{type:'string'},'fixture-report-config':{type:'string'},help:{type:'boolean'}}});
+  if(values.help) {console.log('用法：node database/preview-server.mjs (--demo | --workspace <迁移结果目录>) [--port 64130] [--ui classic|vue|workbench] [--simulate-notifications｜--fixture-hearing-import，各仅限 demo workbench] [--fixture-report-model http://127.0.0.1:<port>/v1 --fixture-report-format openai|anthropic | --fixture-report-config <合成配置JSON>]');return;}
   if(Boolean(values.demo)===Boolean(values.workspace)) throw Error('必须且只能选择 --demo 或 --workspace <迁移结果目录>');
   const simulation=values['simulate-notifications']===true;
   if(simulation&&(!values.demo||values.ui!=='workbench'))throw Error('模拟调度只允许在合成数据的原界面联调版中运行');
@@ -317,9 +317,20 @@ function cli() {
   const port=Number(values.port);
   if(!Number.isInteger(port)||port<1024||port>65535||[64034,64035,4177].includes(port)) throw Error('请选择独立的非既有罗盘端口');
   const fixture=values['fixture-report-model'];
-  const fixtureFormat=values['fixture-report-format'];
-  if((fixture!==undefined||fixtureFormat!==undefined)&&(!simulation||!fixture))throw Error('报告模型联调需要显式指定本机模拟地址并启用合成数据调度');
-  const reportFixturePolish=fixture===undefined?undefined:createFixtureReportPolisher(fixture,{format:fixtureFormat,excludedPort:port});
+  const fixtureFormat=values['fixture-report-format'],fixtureConfig=values['fixture-report-config'];
+  if((fixture!==undefined||fixtureFormat!==undefined||fixtureConfig!==undefined)&&(!simulation||!fixture&&!fixtureConfig||
+    fixtureConfig!==undefined&&(fixture!==undefined||fixtureFormat!==undefined)))
+    throw Error('报告模型联调需要显式指定本机模拟地址并启用合成数据调度（单地址与合成配置二选一）');
+  let reportFixturePolish;
+  if(fixtureConfig!==undefined) {
+    let config;
+    try {
+      const stat=lstatSync(fixtureConfig);
+      if(!stat.isFile()||stat.isSymbolicLink()||stat.size>65536)throw Error();
+      config=JSON.parse(readFileSync(fixtureConfig,'utf8'));
+    }catch{throw Error('无法读取合成模型配置，请使用不超过 64 KB 的独立 JSON 文件');}
+    reportFixturePolish=createFixtureReportRouter(config,{excludedPort:port});
+  }else if(fixture!==undefined)reportFixturePolish=createFixtureReportPolisher(fixture,{format:fixtureFormat,excludedPort:port});
   const path=values.demo?mkdtempSync(join(tmpdir(),'niuma-v13-demo-')):realpathSync(values.workspace);
   const dbPath=join(path,'workspace.sqlite');
   if(!values.demo) {

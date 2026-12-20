@@ -17,7 +17,39 @@
 
 ## 日报／周报模拟候选稿
 
-仅在后台调度模拟入口显示「模拟候选稿」区块。按日期选择日报或周报，查看当前周期的候选状态；后台按已定义时点计划生成，也可手动生成一次，明确可重试的失败才会重试。页面实时收到库变化通知后读取授权接口（输入正文期间不打断编辑）；也可手动刷新状态。候选正文未自动写入报告，明确「采用到草稿」只允许当前素材、修订号相同且正文为空的情况；已有正文可复制候选手动合并。忽略候选不改变草稿，同周期不重复生成。此阶段使用本地规则或显式回环模拟模型，未采用实际用户报告模板模型、未开启微信发送。API 级状态、草稿修订和权限测试通过；合成内置浏览器实测采用、已有正文禁用采用及忽略保护。
+仅在后台调度模拟入口显示「模拟候选稿」区块。按日期选择日报或周报，查看当前周期的候选状态；后台按已定义时点计划生成，也可手动生成一次，明确可重试的失败才会重试。页面实时收到库变化通知后读取授权接口（输入正文期间不打断编辑）；也可手动刷新状态。候选正文未自动写入报告，明确「采用到草稿」只允许当前素材、修订号相同且正文为空的情况；已有正文可复制候选手动合并。忽略候选不改变草稿，同周期不重复生成。此阶段使用本地规则或显式回环模拟模型；模型路径已采用稳定版的报告模板契约，但不读取实际用户保存的模板或密钥、不连接真实模型、不发送微信。API 级状态、草稿修订和权限测试通过；合成内置浏览器实测采用、已有正文禁用采用及忽略保护。
+
+## 合成模型配置
+
+单地址模式（日报、周报使用同一模拟模型）：
+
+```sh
+node database/preview-server.mjs --demo --ui workbench --simulate-notifications --port 64144 --fixture-report-model http://127.0.0.1:65321/v1 --fixture-report-format openai
+```
+
+多模型模式（示例端口需要开发者先启动对应合成 HTTP 服务）。单独编写以下测试 JSON 文件，**不得使用真实的 report-ai.json**：
+
+```json
+{
+  "fixture": true,
+  "version": 2,
+  "providers": [
+    {"id":"demo-daily","name":"日报模拟","format":"openai","baseUrl":"http://127.0.0.1:65321/v1","apiKey":"","noKey":true,"models":["demo-daily-model"]},
+    {"id":"demo-weekly","name":"周报模拟","format":"anthropic","baseUrl":"http://127.0.0.1:65322/v1","apiKey":"","noKey":true,"models":["demo-weekly-model"]}
+  ],
+  "defaultRoute":{"providerId":"demo-daily","model":"demo-daily-model"},
+  "routes":{"weekly":{"providerId":"demo-weekly","model":"demo-weekly-model"}},
+  "templates":{"weekly":"一、售前项目支撑\n二、下周计划"}
+}
+```
+
+```sh
+node database/preview-server.mjs --demo --ui workbench --simulate-notifications --port 64144 --fixture-report-config ./synthetic-models.json
+```
+
+单地址和配置文件模式二选一。配置只允许显式无密钥、独立 127.0.0.1 HTTP 端口及合成数据模式。默认模板沿用稳定版八栏结构（六个工作维度、风险、下一步）；自定义模板可按日报、周报分别替换。不配置专用路由才使用默认模型，专用模型失败不跨接口回退。模型只接收已核任务素材帧，不接收完整原始听记、任务详细描述、历史报告正文或密钥。返回需要使用稳定版结构化 JSON 格式：`{"sections":[{"name":"售前项目支撑","items":[{"project":"示例客户交付","summary":"核对测试范围，待确认。"}]}]}`。服务端按栏目排序、合并同项目重复内容、校验已知项目和长度，未提供依据的栏目应省略；事实准确性仍依赖输入与模型能力，结构校验不能保证模型所有陈述正确。
+
+可运行 `node --test test/report-model-fixture.test.mjs` 实际启动本机合成 HTTP 服务、独立原界面 CLI 和周期调度器，验证两种协议、专用路由、模板校验、重试边界与草稿保护。
 
 ## 合成听记导入
 

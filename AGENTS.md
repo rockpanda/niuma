@@ -41,5 +41,6 @@
 - 今日、近七天、收集箱和四象限复用任务页的编辑与状态变更；清单分类不等于项目归属或消息状态。看板、周计划和模板生成任务应接同一个任务服务。
 - Vue 页面复用 `src/components/` 与全局样式，数据访问经过 `src/api/` 和 `src/stores/`。统一按钮、表单、`UiSelect`、`UiDate`、`UiTime`、任务状态、分页和空状态组件。检查窄屏、长列表、加载错误、焦点及键盘操作。
 - 来源读写规则集中在 `database/intake-service.mjs`，接入端在 `database/workspace-adapters.mjs`。同源会议删除须保留回执，并防止重放建任务。消息状态由实际关联任务和原有回执共同决定，未经对账的历史投影保留待对账。SSE 仅发送变化通知，业务内容通过授权 API 获取。
+- AI 模型配置、功能路由、协议请求构建及报告模板契约集中在 `ai/model-settings.mjs`、`ai/model-protocol.mjs` 与 `ai/report-template.mjs`；沿用稳定版本模板与配置格式，不另造重复路由。SQLite 模型联调只允许显式合成工作区及无密钥本机模拟接口，未正式切换前不得读取真实配置或外发业务素材。新增运行时模块时同步更新 Docker 与 macOS 打包清单。
 - 按领域逐步拆分过大的文件，保持每个模块职责清晰。优先复用已测试的逻辑，不为单一案例叠加所有入口都无法复用的特殊规则。
 - macOS 构建使用 `desktop/macos/build.sh OUTPUT NODE_RUNTIME`，NODE_RUNTIME 应包含可独立运行的 Node.js 和许可证。仅有系统或 Homebrew 的共享库依赖并不能证明安装包可移植。报告实际测试过的 CPU 架构与运行环境。
