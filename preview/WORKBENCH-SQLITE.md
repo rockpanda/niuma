@@ -58,3 +58,17 @@ node database/preview-server.mjs --demo --ui workbench --simulate-notifications 
 本机服务端测试客户端可向 `/api/collab/hearing/records` POST 合成纪要，再向 `/api/collab/hearing/tasks` POST 引用返回 ID 的明确确认待办。GET 后一接口的 `?id=…` 只读该导入范围内任务的最小回执，不返回正文；未说明截止日期则留空。相同输入重试不会新增任务或覆盖人工校对；同一键不同输入返回 409，删除纪要后返回 410 并保留已建任务。既有纪要和手工任务不会被接口接管。独立凭据不给原工作台登录权限，浏览器、Cookie 和转发请求不能使用它。
 
 这是兼容旧协议的回归测试，不连接千问听记、不更改既有轮询，不用于现网或真实数据。运行 `node --test test/preview-hearing-import.test.mjs`、`npm --prefix frontend run test:sqlite-workbench` 进行回归。
+
+### 实际模型单次验收（独立探针，默认不联网）
+
+`node preview/report-model-probe.mjs --help`。先选日报或周报、协议、HTTPS 接口和具体模型并执行一次**仅打印计划**：
+
+```bash
+node preview/report-model-probe.mjs --kind daily --format openai --base 'https://<已授权服务域名>/v1' --model '<指定模型>'
+```
+
+只在使用人确认实际服务、模型、一次可能计费的请求以及使用**虚构样例**后，按计划上相同参数追加 `--approve '<精确复制 approval 字段>' --receipt '<独立测试目录内的新回执文件>'`。临时且仅限本次的 API 密钥从本机密码管理器或安全输入进程通过 stdin 提供，不放进参数、环境或聊天。不要提供旧罗盘配置、正式数据文件或真实工作素材。
+
+探针不启动 Web 服务、不打开工作区、不读取既有账号配置，也不启用定时调度。仅发送固定样例和共享报告模板，一次 POST，禁止重定向及自动重试；超时或未知结果保留已占用回执，不换文件重试。回执不会覆盖已存在文件，不保存密钥、报告正文或供应商响应。模拟专用 `--simulate` 只访问独立回环端口并使用假密钥。用 `node --test test/report-model-probe.test.mjs` 可检验两类协议与失败边界。
+
+真实探针通过只代表选定模型、协议和报告模板结构可以互通，不代表自动生成、真实数据语义、入库、通知或正式切换通过。微信真实送达须另行核对实际绑定为本人、隔离测试边界以及正式操作入口；受理回执不能当作手机已收到，未知状态不重复提交。钉钉、听记亦分别核对来源、实际回执与稳定编号，不共用账号、不导入历史试跑。

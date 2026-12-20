@@ -1,33 +1,14 @@
 // Explicit synthetic model transport. No access to actual settings or secrets.
-import {modelRequest} from '../ai/model-protocol.mjs';
+import {modelRequest,boundedModelJson,completedModelText} from '../ai/model-protocol.mjs';
 import {validateModelSettings,resolveModelRoute} from '../ai/model-settings.mjs';
 import {dailyTemplate,effectiveWeeklyTemplate,buildWorkReportRequest,formatWorkReportResponse} from '../ai/report-template.mjs';
 
-const maxReplyBytes=64*1024;
 function fixtureEndpoint(base,format,excludedPort) {
   const match=typeof base==='string'&&/^http:\/\/127\.0\.0\.1:(\d{4,5})\/v1\/?$/.exec(base);
   const port=Number(match?.[1]);
   if(!match||port<1024||port>65535||[4177,64034,64035,64142,64144,excludedPort].includes(port)||
     !['openai','anthropic'].includes(format))throw Error('报告模型联调仅允许独立端口的本机模拟地址');
   return 'http://127.0.0.1:'+port+'/v1/'+(format==='anthropic'?'messages':'chat/completions');
-}
-async function boundedJson(response) {
-  if(!response.body||!/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type')??'')) {
-    await response.body?.cancel();return null;
-  }
-  const chunks=[];let bytes=0;
-  const reader=response.body.getReader();
-  try {
-    for(;;) {
-      const {done,value}=await reader.read();
-      if(done)break;
-      bytes+=value.length;
-      if(bytes>maxReplyBytes){await reader.cancel();return null;}
-      chunks.push(value);
-    }
-    return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,bytes)));
-  }catch{return null;}
-  finally{reader.releaseLock();}
 }
 
 export function createFixtureReportRouter(config,{excludedPort,fetcher=fetch}={}) {
@@ -50,7 +31,6 @@ export function createFixtureReportRouter(config,{excludedPort,fetcher=fetch}={}
     const selected=modelFor(frame?.kind);
     if(!selected||!['daily','weekly'].includes(frame.kind))return {state:'rejected'};
     const {provider,route}=selected;
-    const anthropic=provider.format==='anthropic';
     const url=fixtureEndpoint(provider.baseUrl,provider.format,excludedPort);
     let request;
     try {
@@ -70,17 +50,8 @@ export function createFixtureReportRouter(config,{excludedPort,fetcher=fetch}={}
         if(response.status===429)return {state:'retryable'};
         return {state:response.status>=400&&response.status<500&&response.status!==408?'rejected':'unknown'};
       }
-      const value=await boundedJson(response);
-      if(anthropic) {
-        if(value?.stop_reason!=='end_turn'||!Array.isArray(value.content)||!value.content.length||
-          value.content.some(part=>part?.type!=='text'||typeof part.text!=='string'))return {state:'rejected'};
-        raw=value.content.map(part=>part.text).join('');
-      }else{
-        const choice=value?.choices?.[0];
-        if(choice?.finish_reason!=='stop'||typeof choice.message?.content!=='string'||choice.message.refusal||
-          choice.message.tool_calls?.length)return {state:'rejected'};
-        raw=choice.message.content;
-      }
+      raw=completedModelText(await boundedModelJson(response),provider.format);
+      if(raw===null)return {state:'rejected'};
     }catch{return {state:'unknown'};}
     try {
       const text=formatWorkReportResponse(raw,request);

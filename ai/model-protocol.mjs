@@ -32,3 +32,35 @@ export function modelRequest({format='openai',model,apiKey,system='',content,max
     ...(anthropic?{...(system?{system}:{}),messages:[user]}:{messages:[...(system?[{role:'system',content:system}]:[]),user]})};
   return {auth,body};
 }
+
+export async function boundedModelJson(response) {
+  if(!response.body||!/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type')??'')) {
+    await response.body?.cancel();return null;
+  }
+  const chunks=[];let bytes=0;
+  const reader=response.body.getReader();
+  try {
+    for(;;) {
+      const {done,value}=await reader.read();
+      if(done)break;
+      bytes+=value.length;
+      if(bytes>64*1024){await reader.cancel();return null;}
+      chunks.push(value);
+    }
+    return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,bytes)));
+  }catch{return null;}
+  finally{reader.releaseLock();}
+}
+
+// Accept only a complete text response; refuse calls to tools or partial completions.
+export function completedModelText(value,format) {
+  if(format==='anthropic') {
+    if(value?.stop_reason!=='end_turn'||!Array.isArray(value.content)||!value.content.length||
+      value.content.some(part=>part?.type!=='text'||typeof part.text!=='string'))return null;
+    return value.content.map(part=>part.text).join('');
+  }
+  if(format!=='openai')return null;
+  const choice=value?.choices?.[0];
+  return choice?.finish_reason==='stop'&&typeof choice.message?.content==='string'&&!choice.message.refusal&&
+    !choice.message.tool_calls?.length&&!choice.message.function_call?choice.message.content:null;
+}
