@@ -88,7 +88,7 @@ export function createReportCandidateWorker(db,{clock=Date.now,polish,timeoutMs=
         return {state:record?.state??'lease-changed',candidate:null};
       }
       if(response?.state!=='ok'||!cleanBody(response.body)) {
-        const code=response?.state==='ok'?'OUTPUT_INVALID':'GENERATION_UNCONFIRMED';
+        const code=response?.state==='ok'?'OUTPUT_INVALID':response?.state==='rejected'?'PROVIDER_REJECTED':'GENERATION_UNCONFIRMED';
         const record=jobs.fail({...lease,code,retryable:false});
         return {state:record?.state??'lease-changed',candidate:null};
       }

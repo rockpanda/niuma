@@ -13,6 +13,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
 import {openDatabase} from './sqlite.mjs';
 import {createReportCandidateWorker} from './report-candidate-worker.mjs';
+import {createFixtureReportPolisher} from './report-model-fixture.mjs';
 import {createReportCandidateScheduler} from './report-candidate-scheduler.mjs';
 import {createNotificationSettings} from './notification-settings.mjs';
 import {createNotificationScheduler} from './notification-scheduler.mjs';
@@ -92,9 +93,10 @@ async function readAttachment(req) {
   return Buffer.concat(chunks,size);
 }
 
-export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,workbenchDirectory,workspaceDirectory,hearingImportToken,notificationSimulation=false}={}) {
+export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,workbenchDirectory,workspaceDirectory,hearingImportToken,notificationSimulation=false,reportFixturePolish}={}) {
   if(typeof key!=='string'||key.length<12||key.length>256) throw Error('请设置 12–256 字符的 NIUMA_PREVIEW_KEY');
   if(frontendDirectory&&workbenchDirectory) throw Error('前端模式不能叠加');
+  if(reportFixturePolish!==undefined&&(!workbenchDirectory||!notificationSimulation||typeof reportFixturePolish!=='function')) throw Error('模型联调仅允许在原界面模拟工作区使用');
   if(workbenchDirectory&&hearingImportToken) throw Error('联调版不能启用真实听记导入');
   const assets=previewAssets(frontendDirectory,workbenchDirectory);
   const assetHeaders=workbenchDirectory?{...headers,'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"}:headers;
@@ -106,7 +108,7 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
   const board=createBoardService(db,{tasks,catalog,clock});
   const attachmentService=workbenchDirectory&&workspaceDirectory?createAttachmentService(db,{tasks,workspaceDirectory,clock}):null;
   const notificationSettings=workbenchDirectory?createNotificationSettings(db,{clock}):null;
-  const reportCandidates=workbenchDirectory&&notificationSimulation?createReportCandidateWorker(db,{clock}):null;
+  const reportCandidates=workbenchDirectory&&notificationSimulation?createReportCandidateWorker(db,{clock,polish:reportFixturePolish}):null;
   let activeUploads=0;
   const withAttachments=(body,session,writeTask,existingId)=>{
     if(!Object.hasOwn(body,'attachments'))return writeTask();
@@ -294,8 +296,8 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
 }
 
 function cli() {
-  const {values}=parseArgs({options:{demo:{type:'boolean'},workspace:{type:'string'},port:{type:'string',default:'64130'},ui:{type:'string',default:'classic'},open:{type:'boolean'},'simulate-notifications':{type:'boolean'},help:{type:'boolean'}}});
-  if(values.help) {console.log('用法：node database/preview-server.mjs (--demo | --workspace <迁移结果目录>) [--port 64130] [--ui classic|vue|workbench] [--simulate-notifications，仅限 demo workbench]');return;}
+  const {values}=parseArgs({options:{demo:{type:'boolean'},workspace:{type:'string'},port:{type:'string',default:'64130'},ui:{type:'string',default:'classic'},open:{type:'boolean'},'simulate-notifications':{type:'boolean'},'fixture-report-model':{type:'string'},'fixture-report-format':{type:'string'},help:{type:'boolean'}}});
+  if(values.help) {console.log('用法：node database/preview-server.mjs (--demo | --workspace <迁移结果目录>) [--port 64130] [--ui classic|vue|workbench] [--simulate-notifications，仅限 demo workbench] [--fixture-report-model http://127.0.0.1:<port>/v1 --fixture-report-format openai|anthropic]');return;}
   if(Boolean(values.demo)===Boolean(values.workspace)) throw Error('必须且只能选择 --demo 或 --workspace <迁移结果目录>');
   const simulation=values['simulate-notifications']===true;
   if(simulation&&(!values.demo||values.ui!=='workbench'))throw Error('模拟调度只允许在合成数据的原界面联调版中运行');
@@ -307,6 +309,10 @@ function cli() {
   const frontendDirectory=values.ui==='vue'?fileURLToPath(new URL('../frontend/build/',import.meta.url)):undefined;
   const port=Number(values.port);
   if(!Number.isInteger(port)||port<1024||port>65535||[64034,64035,4177].includes(port)) throw Error('请选择独立的非既有罗盘端口');
+  const fixture=values['fixture-report-model'];
+  const fixtureFormat=values['fixture-report-format'];
+  if((fixture!==undefined||fixtureFormat!==undefined)&&(!simulation||!fixture))throw Error('报告模型联调需要显式指定本机模拟地址并启用合成数据调度');
+  const reportFixturePolish=fixture===undefined?undefined:createFixtureReportPolisher(fixture,{format:fixtureFormat,excludedPort:port});
   const path=values.demo?mkdtempSync(join(tmpdir(),'niuma-v13-demo-')):realpathSync(values.workspace);
   const dbPath=join(path,'workspace.sqlite');
   if(!values.demo) {
@@ -335,13 +341,13 @@ function cli() {
       adapters.acceptDraft({kind:'weixin',scope:'demo',id:'demo-message',body:'请跟进测试环境的迁移排期。'});
       adapters.acceptDraft({kind:'dingtalk',scope:'demo',id:'demo-message-2',body:'整理测试方案',draft:{title:'整理测试方案',projectId:project.id,dueDate:date}});
     }
-    const server=createPreviewServer({db,key,frontendDirectory,workbenchDirectory,workspaceDirectory:path,notificationSimulation:simulation,hearingImportToken:workbenchDirectory?undefined:process.env.NIUMA_PREVIEW_HEARING_TOKEN});
+    const server=createPreviewServer({db,key,frontendDirectory,workbenchDirectory,workspaceDirectory:path,notificationSimulation:simulation,reportFixturePolish,hearingImportToken:workbenchDirectory?undefined:process.env.NIUMA_PREVIEW_HEARING_TOKEN});
     server.once('close',clean);
     server.once('error',error=>{clean();console.error(error.code==='EADDRINUSE'?'预览端口已占用':'预览服务无法启动');process.exitCode=1;});
     const scheduler=simulation?createNotificationScheduler(db,{binding:{channel:'simulation',ref:'demo-only'},
       readPolicy:createNotificationSettings(db).schedulerPolicy,
       send:async ({id})=>({outcome:'sent',receipt:'sim-'+id})}):null;
-    const candidateScheduler=simulation?createReportCandidateScheduler({worker:createReportCandidateWorker(db)}):null;
+    const candidateScheduler=simulation?createReportCandidateScheduler({worker:createReportCandidateWorker(db,{polish:reportFixturePolish})}):null;
     const tick=()=>{
       if(scheduler&&!activeTick)activeTick=Promise.allSettled([scheduler.tick(),candidateScheduler.tick()])
         .then(results=>{
