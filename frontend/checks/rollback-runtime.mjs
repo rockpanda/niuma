@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdtemp,mkdir,readFile,rm} from 'node:fs/promises';
+import {mkdtemp,mkdir,readFile,rm,access} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -113,8 +113,14 @@ async function browser(){
 
 let tab;
 try {
-  await archived(fallback,paths.fallbackApp);
-  await archived(legacy,paths.legacyApp);
+  const packaged=await access(join(repo,'MANIFEST.sha256')).then(()=>true,()=>false);
+  if(packaged){
+    paths.fallbackApp=join(repo,'rehearsal','fallback');
+    paths.legacyApp=join(repo,'rehearsal','legacy');
+  }else{
+    await archived(fallback,paths.fallbackApp);
+    await archived(legacy,paths.legacyApp);
+  }
   migrateLegacy({browser:backup,output:paths.workspace});
   await snapshotPreviewWorkspace(paths.workspace,paths.baseline);
   const newApp=await boot(repo,paths.workspace), client=await connect(newApp.origin);
