@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 
 /** Requires the original workbench authenticated against an isolated SQLite preview. */
-export async function checkSqliteCatalog(evaluate,poll) {
+export async function checkSqliteCatalog(evaluate,poll,{clickVisible,setWidth,fixtureTasks}) {
   const projectName='合成联调项目',listName='合成联调清单'
   assert.equal(await evaluate('document.body.dataset.workbenchSqlite'), 'true')
   const action = script => evaluate('(()=>{'+script+'})()')
@@ -16,6 +16,30 @@ export async function checkSqliteCatalog(evaluate,poll) {
   await action("document.querySelector('#board-project-edit').click();const f=document.querySelector('#project-form');f.elements.owner.value='修改后负责人';f.requestSubmit()")
   await poll(()=>evaluate("!document.querySelector('#dialog').open&&document.querySelector('.project-facts dd')?.textContent==='修改后负责人'"))
   assert.equal(await evaluate("workbenchSqliteRequest('/api/workspace').then(w=>w.projects.find(row=>row.name==='合成联调项目').owner)"),'修改后负责人')
+  const [target,other]=fixtureTasks(project.id)
+  await evaluate('refreshWorkbenchSqlite()')
+  for(const width of [1360,390]){
+    await setWidth(width)
+    const card='.project-card[data-view="project:'+project.id+'"]',panel='#project-metric-details'
+    const metricRow=(scope,id)=>scope+' [data-task="'+id+'"]'
+    await evaluate("navigate('projects')")
+    await clickVisible(card)
+    await poll(()=>evaluate('view==='+JSON.stringify('project:'+project.id)+"&&document.querySelector('.project-profile')"),'correct project card')
+    await clickVisible('.project-profile [data-project-metric="allTasks"]')
+    assert.equal(await evaluate('Boolean(document.querySelector('+JSON.stringify(metricRow(panel,target.id))+'))'),true)
+    assert.equal(await evaluate('Boolean(document.querySelector('+JSON.stringify(metricRow(panel,other.id))+'))'),false)
+    await clickVisible(metricRow(panel,target.id))
+    await poll(()=>evaluate("document.querySelector('#task-form')?.elements.title.value==="+JSON.stringify(target.title)),'correct task from project metric')
+    await evaluate("document.querySelector('#dialog').close();navigate('projects')")
+    await clickVisible('[data-project-metric="late"]')
+    for(const row of [target,other]){
+      assert.equal(await evaluate('Boolean(document.querySelector('+JSON.stringify(metricRow(panel,row.id))+'))'),true)
+    }
+    await clickVisible(panel+' .project-metric-project[data-view="project:'+project.id+'"]')
+    await poll(()=>evaluate('view==='+JSON.stringify('project:'+project.id)+"&&document.querySelector('.project-facts dd')?.textContent==='修改后负责人'"),'correct project from late metric')
+    assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true,'project viewport '+width)
+  }
+  await setWidth(1360)
   await action("openListManagement('active');document.querySelector('#manage-list-add').click()")
   await action("const f=document.querySelector('#list-form');f.elements.name.value='合成联调清单';f.elements.color.value='#71dabe';f.requestSubmit()")
   await poll(()=>evaluate("!document.querySelector('#dialog').open&&Boolean(data.lists.find(row=>row.name==='合成联调清单'))"))

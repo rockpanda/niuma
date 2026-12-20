@@ -108,6 +108,12 @@ try {
     if(result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description??result.exceptionDetails.text);
     return result.result.value;
   }
+  async function clickVisible(selector) {
+    const point=await poll(()=>evaluate('(()=>{const el=document.querySelector('+JSON.stringify(selector)+');if(!el)return;'+
+      'el.scrollIntoView({block:"center",inline:"nearest"});const {x,y,width,height}=el.getBoundingClientRect();'+
+      'const p={x:x+width/2,y:y+height/2};if(el.contains(document.elementFromPoint(p.x,p.y)))return p;})()'),'clickable '+selector);
+    for(const type of ['mousePressed','mouseReleased'])await cdp('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1});
+  }
   const signIn=async()=>{
     await poll(()=>evaluate("Boolean(document.querySelector('#workbench-sqlite-unlock'))"),'SQLite unlock dialog');
     await evaluate("(()=>{const f=document.querySelector('#workbench-sqlite-unlock');f.elements.key.value="+JSON.stringify(key)+";f.requestSubmit();})()");
@@ -194,7 +200,9 @@ try {
   const materials=await evaluate("workbenchSqliteRequest('/api/workspace?kind=daily&day="+day+"')");
   assert.ok(materials.report.materials.items.some(row=>JSON.stringify(row).includes(done.id)));
 
-  await checkSqliteCatalog(evaluate,poll);
+  await checkSqliteCatalog(evaluate,poll,{clickVisible,setWidth:width=>cdp('Emulation.setDeviceMetricsOverride',{width,height:850,deviceScaleFactor:1,mobile:false}),
+    fixtureTasks:projectId=>[createTaskService(db).create({title:'合成统计目标任务',projectId,dueDate:'2026-01-01'}),
+      createTaskService(db).create({title:'其他项目统计对照',projectId:project.id,dueDate:'2026-01-01'})]});
   const organizer=await checkSqliteOrganizer(evaluate,poll);
   await evaluate("navigate('hearing');loadHearingRecords()");
   const meetingSelector=JSON.stringify('[data-hearing-record="'+meetingId+'"]');
