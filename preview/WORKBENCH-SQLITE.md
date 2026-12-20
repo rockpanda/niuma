@@ -82,3 +82,6 @@ node preview/report-model-probe.mjs --kind daily --format openai --base 'https:/
 探针不启动 Web 服务、不打开工作区、不读取既有账号配置，也不启用定时调度。仅发送固定样例和共享报告模板，一次 POST，禁止重定向及自动重试；超时或未知结果保留已占用回执，不换文件重试。回执不会覆盖已存在文件，不保存密钥、报告正文或供应商响应。模拟专用 `--simulate` 只访问独立回环端口并使用假密钥。用 `node --test test/report-model-probe.test.mjs` 可检验两类协议与失败边界。
 
 真实探针通过只代表选定模型、协议和报告模板结构可以互通，不代表自动生成、真实数据语义、入库、通知或正式切换通过。微信真实送达须另行核对实际绑定为本人、隔离测试边界以及正式操作入口；受理回执不能当作手机已收到，未知状态不重复提交。钉钉、听记亦分别核对来源、实际回执与稳定编号，不共用账号、不导入历史试跑。
+
+### 固定单号的模拟收件和回执
+开发复测使用 `node --test test/channel-rehearsal-http.test.mjs`，实际启动回环 HTTP 服务并检查收件箱与运行回执。候选运行时仅在同时显式选择 `--demo --ui workbench --simulate-notifications --fixture-channel-rehearsal` 时提供 `/api/fixture/channel-rehearsal`。只能由已解锁的同源会话提交固定场景：`weixin-accepted`、`weixin-unknown`、`dingtalk-inbound`，动作仅 `receive` 或单独确认后的 `send`。不接受实际账号、机器人、收件人、消息内容或密钥，不会连接任何供应商，普通 RC 与已有数据副本不启用此入口；模拟「受理」不代表手机已收到。

@@ -1,3 +1,4 @@
+import {createChannelRehearsalFixture} from './channel-rehearsal-fixture.mjs';
 import {createWorkbenchModelSettings} from './workbench-model-settings.mjs';
 import {createAttachmentService,ATTACHMENT_LIMIT} from './attachment-service.mjs';
 import {createBoardService} from './board-service.mjs';
@@ -99,7 +100,7 @@ async function readAttachment(req) {
   return Buffer.concat(chunks,size);
 }
 
-export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,workbenchDirectory,workspaceDirectory,hearingImportToken,hearingFixture=false,notificationSimulation=false,reportFixturePolish,reportDeliverySettings,reportDeliverySimulation=false,imFixture=false,imFixtureAssist,projectFixtureAssist,hearingFixtureAssist}={}) {
+export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,workbenchDirectory,workspaceDirectory,hearingImportToken,hearingFixture=false,notificationSimulation=false,channelRehearsalFixture=false,reportFixturePolish,reportDeliverySettings,reportDeliverySimulation=false,imFixture=false,imFixtureAssist,projectFixtureAssist,hearingFixtureAssist}={}) {
   if(typeof key!=='string'||key.length<12||key.length>256) throw Error('请设置 12–256 字符的 NIUMA_PREVIEW_KEY');
   if(frontendDirectory&&workbenchDirectory) throw Error('前端模式不能叠加');
   if(reportFixturePolish!==undefined&&(!workbenchDirectory||!notificationSimulation||typeof reportFixturePolish!=='function')) throw Error('模型联调仅允许在原界面模拟工作区使用');
@@ -107,6 +108,8 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
   if([projectFixtureAssist,hearingFixtureAssist].some(assist=>assist!==undefined&&(!workbenchDirectory||!notificationSimulation||typeof assist!=='function')))throw Error('模型联调仅允许在合成工作区使用');
   if((imFixture||imFixtureAssist!==undefined)&&(!workbenchDirectory||!notificationSimulation||!imFixture))throw Error('消息接收模拟仅允许在合成工作区使用');
   if(hearingFixture&&(!workbenchDirectory||hearingImportToken===undefined)||workbenchDirectory&&!hearingFixture&&hearingImportToken!==undefined) throw Error('原界面听记测试需要显式启用并设置独立凭据');
+  if(channelRehearsalFixture&&(!workbenchDirectory||!notificationSimulation))throw Error('渠道演练只允许原界面独立模拟工作区');
+  const channelRehearsal=channelRehearsalFixture?createChannelRehearsalFixture(db,{clock}):null;
   const assets=previewAssets(frontendDirectory,workbenchDirectory);
   const assetHeaders=workbenchDirectory?{...headers,'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"}:headers;
   const hearingImport=createPreviewHearingImport(db,{token:hearingImportToken,ownerKey:key,clock,scoped:hearingFixture});
@@ -182,6 +185,10 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
       if(pathname==='/api/settings/ai-models/test'&&modelSettings) {
         if(req.method!=='POST'||searchParams.size)fail(400,'模型连接测试需要手动提交');
         return send(200,await modelSettings.test(await readBody(req,32*1024),port));
+      }
+      if(pathname==='/api/fixture/channel-rehearsal'&&channelRehearsal) {
+        if(req.method!=='POST'||searchParams.size)fail(400,'渠道演练必须明确提交合成场景');
+        return send(200,await channelRehearsal(await readBody(req,1024)));
       }
       if(pathname==='/api/fixture/im/receive'&&imAutomation) {
         if(req.method!=='POST'||searchParams.size)fail(400,'无效的模拟接收请求');
@@ -338,8 +345,8 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
 }
 
 function cli() {
-  const {values}=parseArgs({options:{demo:{type:'boolean'},workspace:{type:'string'},port:{type:'string',default:'64130'},ui:{type:'string',default:'classic'},open:{type:'boolean'},'simulate-notifications':{type:'boolean'},'fixture-im-import':{type:'boolean'},'simulate-report-delivery':{type:'boolean'},'simulate-daily-report':{type:'boolean'},'fixture-hearing-import':{type:'boolean'},'fixture-report-model':{type:'string'},'fixture-report-format':{type:'string'},'fixture-report-config':{type:'string'},help:{type:'boolean'}}});
-  if(values.help) {console.log('用法：node database/preview-server.mjs (--demo | --workspace <迁移结果目录>) [--port 64130] [--ui classic|vue|workbench] [--simulate-notifications｜--fixture-hearing-import，各仅限 demo workbench] [--fixture-im-import] [--simulate-report-delivery [--simulate-daily-report]] [--fixture-report-model http://127.0.0.1:<port>/v1 --fixture-report-format openai|anthropic | --fixture-report-config <合成配置JSON>]');return;}
+  const {values}=parseArgs({options:{demo:{type:'boolean'},workspace:{type:'string'},port:{type:'string',default:'64130'},ui:{type:'string',default:'classic'},open:{type:'boolean'},'simulate-notifications':{type:'boolean'},'fixture-im-import':{type:'boolean'},'fixture-channel-rehearsal':{type:'boolean'},'simulate-report-delivery':{type:'boolean'},'simulate-daily-report':{type:'boolean'},'fixture-hearing-import':{type:'boolean'},'fixture-report-model':{type:'string'},'fixture-report-format':{type:'string'},'fixture-report-config':{type:'string'},help:{type:'boolean'}}});
+  if(values.help) {console.log('用法：node database/preview-server.mjs (--demo | --workspace <迁移结果目录>) [--port 64130] [--ui classic|vue|workbench] [--simulate-notifications｜--fixture-hearing-import，各仅限 demo workbench] [--fixture-im-import] [--fixture-channel-rehearsal] [--simulate-report-delivery [--simulate-daily-report]] [--fixture-report-model http://127.0.0.1:<port>/v1 --fixture-report-format openai|anthropic | --fixture-report-config <合成配置JSON>]');return;}
   if(Boolean(values.demo)===Boolean(values.workspace)) throw Error('必须且只能选择 --demo 或 --workspace <迁移结果目录>');
   const simulation=values['simulate-notifications']===true;
   if(simulation&&(!values.demo||values.ui!=='workbench'))throw Error('模拟调度只允许在合成数据的原界面联调版中运行');
@@ -360,6 +367,8 @@ function cli() {
     fixtureConfig!==undefined&&(fixture!==undefined||fixtureFormat!==undefined)))
     throw Error('报告模型联调需要显式指定本机模拟地址并启用合成数据调度（单地址与合成配置二选一）');
   const imFixture=values['fixture-im-import']===true;
+  const channelRehearsalFixture=values['fixture-channel-rehearsal']===true;
+  if(channelRehearsalFixture&&!simulation)throw Error('渠道演练需要显式启用合成数据调度');
   if(imFixture&&!simulation)throw Error('消息接收模拟需要显式启用合成工作区调度');
   let reportFixturePolish,imFixtureAssist,projectFixtureAssist,hearingFixtureAssist;
   if(fixtureConfig!==undefined) {
@@ -406,7 +415,7 @@ function cli() {
       adapters.acceptDraft({kind:'dingtalk',scope:'demo',id:'demo-message-2',body:'整理测试方案',draft:{title:'整理测试方案',projectId:project.id,dueDate:date}});
     }
     const reportSettings=createReportDeliverySettings(db,{templates:reportFixturePolish?.templates,initial:reportDelivery?{weekly:true,daily:dailyDelivery}:{}});
-    const server=createPreviewServer({db,key,frontendDirectory,workbenchDirectory,workspaceDirectory:path,notificationSimulation:simulation,reportFixturePolish,reportDeliverySettings:reportSettings,reportDeliverySimulation:reportDelivery,imFixture,imFixtureAssist,projectFixtureAssist,hearingFixtureAssist,hearingFixture,hearingImportToken});
+    const server=createPreviewServer({db,key,frontendDirectory,workbenchDirectory,workspaceDirectory:path,notificationSimulation:simulation,channelRehearsalFixture,reportFixturePolish,reportDeliverySettings:reportSettings,reportDeliverySimulation:reportDelivery,imFixture,imFixtureAssist,projectFixtureAssist,hearingFixtureAssist,hearingFixture,hearingImportToken});
     server.once('close',clean);
     server.once('error',error=>{clean();console.error(error.code==='EADDRINUSE'?'预览端口已占用':'预览服务无法启动');process.exitCode=1;});
     const send=async ({id})=>({outcome:'sent',receipt:'sim-'+id});
