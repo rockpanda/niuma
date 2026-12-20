@@ -39,6 +39,7 @@ import {createPreviewHearingImport,hearingImportRoutes} from './preview-hearing-
 
 import {assertEmptyLegacyImport,importLegacyIntoEmptyWorkspace,migrateLegacy} from './legacy-import.mjs';
 import {exportWorkspaceBackup,previewWorkspaceBackup,restoreWorkspaceBackup,workspaceBackupFormat,workspaceBackupLimit} from './workbench-json-backup.mjs';
+import {createWorkbenchHearingReceiver} from './workbench-hearing-receiver.mjs';
 import {localDesktopRelease} from './desktop-local-release.mjs';
 
 const fail=(status,t)=>{throw Object.assign(Error(t),{status});};
@@ -126,7 +127,8 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
   if(localRelease&&(!workbenchDirectory||!workspaceDirectory||notificationSimulation||hearingFixture||imFixture||channelRehearsalFixture))throw Error('本地版不得启用联调或模拟调度');
   const assets=previewAssets(frontendDirectory,workbenchDirectory,localRelease);
   const assetHeaders=workbenchDirectory?{...headers,'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"}:headers;
-  const hearingImport=createPreviewHearingImport(db,{token:hearingImportToken,ownerKey:key,clock,scoped:hearingFixture});
+  const hearingReceiver=localRelease?createWorkbenchHearingReceiver(db,{workspace:workspaceDirectory,clock}):null;
+  const hearingImport=hearingReceiver?.receiver??createPreviewHearingImport(db,{token:hearingImportToken,ownerKey:key,clock,scoped:hearingFixture});
   const tasks=createTaskService(db,{clock}), catalog=createCatalogService(db,{clock}), reports=createReportService(db,{clock});
   const reportBody=workbenchDirectory?createReportBodyUpdate(db,reports):null;
   const reminders=createTaskReminderService(db,tasks,{clock});
@@ -178,13 +180,20 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
       if(!['GET','POST'].includes(req.method)) fail(405,'请求方式不支持');
       if(typeof req.url!=='string'||!req.url.startsWith('/')||req.url.startsWith('//')) fail(400,'无效的路径');
       const {pathname,searchParams}=new URL(req.url,origin);
+      if(localRelease&&pathname==='/api/collab/hearing/receiver'){
+        if(req.method!=='GET'||searchParams.size)fail(405,'仅能查询听记接收状态');
+        hearingImport.guard(req,port);
+        return send(200,{ready:true,receiver:'niuma-desktop-hearing-v1',automaticSync:false});
+      }
       const hearingRoute=hearingImportRoutes.get(pathname);
       if(hearingRoute) {
-        if(!hearingImport) fail(404,'听记预览导入未启用');
-        if(req.method==='GET'&&(!hearingFixture||hearingRoute!=='task')) fail(405,'请求方式不支持');
+        if(!hearingImport) fail(404,'听记导入未启用');
+        if(req.method==='GET'&&(!(hearingFixture||localRelease)||hearingRoute!=='task')) fail(405,'请求方式不支持');
         hearingImport.guard(req,port);
         if(req.method==='GET'?searchParams.size!==1||!searchParams.has('id'):searchParams.size) fail(400,'听记请求查询参数无效');
-        const result=req.method==='GET'?hearingImport.readTask(searchParams.get('id')):hearingImport.write(hearingRoute,await readBody(req,hearingRoute==='record'?80000:16000));
+        const body=req.method==='POST'?await readBody(req,hearingRoute==='record'?80000:16000):null;
+        if(localRelease&&body)hearingImport.guard(req,port); // revocation during upload takes effect before SQLite writes
+        const result=req.method==='GET'?hearingImport.readTask(searchParams.get('id')):hearingImport.write(hearingRoute,body);
         return send(result.httpStatus,result.body);
       }
       if(req.method==='POST'&&req.headers.origin!==origin) fail(403,'请求来源无效');
@@ -219,6 +228,10 @@ export function createPreviewServer({db,key,clock=Date.now,frontendDirectory,wor
       if(localRelease&&req.method==='GET'&&pathname==='/api/workspace-backup'){
         if(searchParams.size)fail(400,'导出不接受查询参数');
         try{return send(200,exportWorkspaceBackup(db,workspaceDirectory));}catch(error){if(error.status)throw error;fail(422,'无法完整读取备份或附件，未导出。');}
+      }
+      if(hearingReceiver&&pathname==='/api/settings/hearing-receiver'){
+        if(searchParams.size)fail(400,'听记接收设置不接受查询参数');
+        return send(200,req.method==='GET'?hearingReceiver.status():hearingReceiver.change(await readBody(req,512)));
       }
       if(localRelease&&req.method==='POST'&&['/api/legacy-import/check','/api/legacy-import/apply'].includes(pathname)){
         if(searchParams.size)fail(400,'导入不接受查询参数');

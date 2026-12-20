@@ -12,14 +12,16 @@ const key=value=>typeof value==='string'&&/^[A-Za-z0-9:_-]{8,120}$/.test(value);
 const tokenPattern=/^preview_[A-Za-z0-9_-]{32,128}$/;
 export const hearingImportRoutes=new Map([['/api/collab/hearing/records','record'],['/api/collab/hearing/tasks','task']]);
 
-export function createPreviewHearingImport(db,{token,ownerKey,clock=Date.now,scoped=false}={}) {
-  if(token===undefined) return null;
-  if(typeof token!=='string'||!tokenPattern.test(token)||token===ownerKey) throw Error('听记预览需要独立的 NIUMA_PREVIEW_HEARING_TOKEN（preview_ 前缀加 32–128 位随机字符）');
-  const proof=Buffer.from(hash(token),'hex');
+export function createPreviewHearingImport(db,{token,ownerKey,clock=Date.now,scoped=false,verifyLocalToken}={}) {
+  const local=typeof verifyLocalToken==='function';
+  if(token===undefined&&!local) return null;
+  if(!local&&(typeof token!=='string'||!tokenPattern.test(token)||token===ownerKey)) throw Error('听记预览需要独立的 NIUMA_PREVIEW_HEARING_TOKEN（preview_ 前缀加 32–128 位随机字符）');
+  const proof=local?null:Buffer.from(hash(token),'hex');
   const adapter=createWorkspaceAdapters(db,{clock});
   const getMeeting=db.prepare('SELECT id,deleted_at FROM meetings WHERE id=?');
   const getTask=db.prepare('SELECT id,status,deleted_at,updated_at FROM tasks WHERE id=?');
-  const receiptOperation='preview_hearing_import_v1';
+  const scope=local?'desktop-hearing-import-v1':'preview-hearing-import-v1';
+  const receiptOperation=local?'desktop_hearing_import_v1':'preview_hearing_import_v1';
   const getReceipt=db.prepare('SELECT entity_id,detail_json FROM audit_logs WHERE id=? AND operation=?');
   const putReceipt=db.prepare('INSERT INTO audit_logs(id,operation,entity_type,entity_id,occurred_at,detail_json) VALUES(?,?,?,?,?,?)');
   const findEntityReceipt=db.prepare('SELECT detail_json FROM audit_logs WHERE operation=? AND entity_type=? AND entity_id=? LIMIT 1');
@@ -27,7 +29,12 @@ export function createPreviewHearingImport(db,{token,ownerKey,clock=Date.now,sco
     AND json_extract(detail_json,'$.originalSource')=? LIMIT 1`);
   const guard=(req,port)=>{
     if([64034,64035,4177].includes(port)||req.headers.origin!==undefined||req.headers.cookie!==undefined||
-      Object.keys(req.headers).some(name=>name.startsWith('sec-fetch-'))) fail(403,'仅允许独立预览中的服务端导入');
+      Object.keys(req.headers).some(name=>name.startsWith('sec-fetch-'))) fail(403,local?'仅允许本机服务接收听记':'仅允许独立预览中的服务端导入');
+    if(local){
+      const supplied=req.headers.authorization?.match(/^Bearer (hearing_[A-Za-z0-9_-]{43})$/u)?.[1];
+      if(!verifyLocalToken(supplied))fail(401,'听记接收授权无效');
+      return;
+    }
     const supplied=req.headers.authorization?.match(/^Bearer (preview_[A-Za-z0-9_-]{32,128})$/)?.[1];
     if(!supplied||!timingSafeEqual(proof,Buffer.from(hash(supplied),'hex'))) fail(401,'听记预览导入授权无效');
   };
@@ -60,7 +67,7 @@ export function createPreviewHearingImport(db,{token,ownerKey,clock=Date.now,sco
   }
   function write(kind,b) {
     const input=normalized(kind,b), payload=digest(input);
-    const receiptId='preview-hearing:'+digest([kind,b.idempotencyKey]);
+    const receiptId=(local?'desktop-hearing:':'preview-hearing:')+digest([kind,b.idempotencyKey]);
     return inTransaction(db,()=>{
       if(kind==='task'&&input.recordId) {
         const meeting=getMeeting.get(input.recordId);
@@ -81,7 +88,7 @@ export function createPreviewHearingImport(db,{token,ownerKey,clock=Date.now,sco
       }
       else {
         const notes=[input.assignee&&'负责人：'+input.assignee,input.sourceRef&&'听记来源：'+input.sourceRef,input.notes].filter(Boolean).join('\n');
-        imported=adapter.acceptDraft({kind:'hearing',scope:'preview-hearing-import-v1',id:input.recordId||receiptId,recordId:input.recordId||undefined,
+        imported=adapter.acceptDraft({kind:'hearing',scope,id:input.recordId||receiptId,recordId:input.recordId||undefined,
           itemKey:b.idempotencyKey,idempotencyKey:b.idempotencyKey,confirmed:true,draft:{title:input.title,notes,
             dueDate:input.dueDate,projectName:input.projectName,listName:input.listName}});
       }
