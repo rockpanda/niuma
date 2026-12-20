@@ -9,7 +9,7 @@ const weekdays = ['周日','周一','周二','周三','周四','周五','周六'
   <template v-if="model.failed">
     <p class="settings-note">暂时无法读取通知设置，请确认罗盘服务已启动。</p><button v-if="model.back" type="button" class="secondary" id="wechat-notification-back">返回</button>
   </template>
-  <form v-else id="wechat-reminders-form" class="collab-form">
+  <form v-else id="wechat-reminders-form" class="collab-form" :class="{ 'reminder-plan-settings': model.localDesktop }">
     <p v-if="model.previewMode === 'simulation'" class="settings-note">北京时间。当前仅模拟调度，不会发送微信或钉钉。</p>
     <p v-else-if="model.previewMode === 'off'" class="settings-note">{{ model.localDesktop ? '规则按北京时间保存。消息接收在「消息接入」单独管理。' : '北京时间。这里保存联调规则，当前实例未运行调度，不会发送微信或钉钉。' }}</p>
     <p v-else class="settings-note">按北京时间发送到已绑定的微信。{{ model.backgroundIntake ? 'Mac 服务运行时，新听记和明确的消息待办会自动入库。' : 'Mac 服务在线时可用已同步的素材发送。' }}</p>
@@ -36,15 +36,15 @@ const weekdays = ['周日','周一','周二','周三','周四','周五','周六'
     <p role="status" id="wechat-reminders-status" class="settings-note">{{ model.status }}</p>
     <div class="modal-foot"><button v-if="model.back" type="button" class="secondary" id="wechat-notification-back">返回</button><button class="primary" type="submit">保存通知设置</button></div>
   </form>
-  <form v-if="!model.failed&&model.localDesktop&&weekly" id="weekly-release-plan-form" class="collab-form">
-    <section class="wechat-weekly-settings">
-      <h3>每周发布计划</h3>
-      <div class="fields">
-        <label class="field"><span>星期</span><select name="weeklyDay" :value="String(model.weeklyDay)"><option v-for="(day,index) in weekdays" :key="day" :value="String(index)">{{ day }}</option></select></label>
-        <label class="field"><span>时间（北京时间）</span><input name="weeklyClock" type="time" required :value="weekly.clock"></label>
-      </div>
-      <p class="settings-note" id="weekly-release-plan-status" role="status">当前只保存计划，不会自动发布周报。</p>
-      <div class="modal-foot"><button class="secondary" type="submit">保存每周计划</button></div>
-    </section>
+  <form v-if="!model.failed&&model.localDesktop&&weekly" id="weekly-release-plan-form" class="weekly-plan-form" aria-labelledby="weekly-plan-heading">
+    <header class="weekly-plan-heading">
+      <h3 id="weekly-plan-heading">每周发布计划</h3><span>北京时间</span>
+    </header>
+    <div class="weekly-plan-controls">
+      <label class="field"><span>星期</span><select name="weeklyDay" :value="String(model.weeklyDay)"><option v-for="(day,index) in weekdays" :key="day" :value="String(index)">{{ day }}</option></select></label>
+      <label class="field"><span>时间</span><input name="weeklyClock" type="time" required :value="weekly.clock"></label>
+      <button class="secondary weekly-plan-save" type="submit">保存每周计划</button>
+    </div>
+    <p class="settings-note" id="weekly-release-plan-status" role="status">仅保存计划，不自动发布周报。</p>
   </form>
 </template>

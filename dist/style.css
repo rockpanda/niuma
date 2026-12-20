@@ -1962,3 +1962,13 @@ body[data-workbench-sqlite="true"] #sidebar-connection-text{overflow:hidden;text
 
 /* Formal reminder overview: configuration is shown separately from actual receipts. */
 .operations-plan-details{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 22px;margin:0 0 10px}.operations-plan-details div{min-width:0}.operations-plan-details dt{font-size:12px;color:var(--muted);margin-bottom:5px}.operations-plan-details dd{margin:0;line-height:1.45;font-weight:650;overflow-wrap:anywhere}.operations-receipt-note{line-height:1.55}.operations-receipt-note{margin-bottom:12px}@media(max-width:600px){.operations-plan-details{grid-template-columns:1fr;gap:8px}.operations-plan-details div{display:grid;grid-template-columns:minmax(105px,42%) 1fr;align-items:baseline;gap:8px}.operations-plan-details dt{margin:0}}
+
+/* Keep the weekly editor separate from the notification form without another large card. */
+#wechat-reminders-form.reminder-plan-settings .modal-foot{margin-top:2px;padding-top:0}
+.weekly-plan-form{display:grid;gap:10px;min-width:0;margin-top:16px;padding-top:14px;border-top:1px solid var(--line);container-type:inline-size}
+.weekly-plan-heading{display:flex;min-width:0;align-items:baseline;justify-content:space-between;gap:10px}
+.weekly-plan-heading h3{margin:0;font-size:15px;line-height:1.4}.weekly-plan-heading span{color:var(--muted);font-size:12px;white-space:nowrap}
+.weekly-plan-controls{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:8px 12px;align-items:end}
+.weekly-plan-controls .field{min-width:0;margin:0;gap:5px}.weekly-plan-controls .field select,.weekly-plan-controls .field input{box-sizing:border-box;width:100%;min-width:0;min-height:36px}
+.weekly-plan-save{min-height:36px;white-space:nowrap}.weekly-plan-form .settings-note{margin:0;line-height:1.4}
+@container (max-width:370px){.weekly-plan-controls{grid-template-columns:repeat(2,minmax(0,1fr))}.weekly-plan-save{grid-column:2;justify-self:end}}

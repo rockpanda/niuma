@@ -498,6 +498,12 @@ try {
   await poll(()=>evaluate("document.querySelector('#wechat-reminders-form')"),'operation settings shortcut');
   assert.ok(await evaluate("!document.querySelector('#wechat-reminders-form [name=weekly],#wechat-reminders-form [name=daily]')"));
   assert.ok(await evaluate("document.querySelector('#wechat-reminders-form [name=enabled]').checked && !document.querySelector('#wechat-reminders-form [name=livePush]').checked && !document.querySelector('#wechat-reminders-form').innerText.includes('本人微信')"));
+  await poll(()=>evaluate(`(()=>{
+    const form=document.querySelector('#weekly-release-plan-form'), before=document.querySelector('#wechat-reminders-form');
+    const [day,time,save]=Array.from(form.querySelectorAll('select,input,button')).map(el=>el.getBoundingClientRect()).filter(rect=>rect.width>5);
+    return form.getBoundingClientRect().top-before.getBoundingClientRect().bottom>=15 &&
+      Math.abs(day.bottom-time.bottom)<=2 && Math.abs(time.bottom-save.bottom)<=2;
+  })()`),'weekly fields and save align in one row');
   const beforeWeekly=await evaluate("workbenchSqliteRequest('/api/settings/notifications')");
   await evaluate("(()=>{const f=document.querySelector('#weekly-release-plan-form');f.elements.weeklyDay.value='5';f.elements.weeklyClock.value='18:30';f.requestSubmit();})()");
   await poll(()=>evaluate("document.querySelector('#weekly-release-plan-status')?.innerText.includes('已保存')"),'weekly plan saves without enabling sending');
@@ -515,7 +521,14 @@ try {
   await poll(()=>evaluate("document.querySelector('.operations-plan')?.innerText.includes('每天 19:25')&&document.querySelector('.operations-plan')?.innerText.includes('提前 12、1 小时')"),'saved schedule visible and still not enabled');
   await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:800,deviceScaleFactor:1,mobile:false});
   await poll(()=>evaluate("document.querySelector('.operations-plan').getBoundingClientRect().right<=innerWidth && document.documentElement.scrollWidth===innerWidth"),'reminder layout fits at 390px');
-  await evaluate("settings()");
+  await evaluate("openWechatReminders()");
+  await poll(()=>evaluate(`(()=>{
+    const form=document.querySelector('#weekly-release-plan-form');if(!form)return false;
+    const bounds=form.getBoundingClientRect(), [day,time,save]=Array.from(form.querySelectorAll('select,input,button')).map(el=>el.getBoundingClientRect()).filter(rect=>rect.width>5);
+    return bounds.right<=innerWidth && day.width>0 && time.width>0 && Math.abs(day.top-time.top)<=2 &&
+      save.top>=time.bottom && save.right<=bounds.right+1;
+  })()`),'weekly controls fit in narrow settings');
+  await evaluate("document.querySelector('#dialog').close();settings()");
   assert.ok(await evaluate("!document.querySelector('#settings-form [name=name],#personal-about')"));
   assert.match(await evaluate("document.querySelector('#sidebar-connection #sidebar-version').textContent"),/^v/);
   await evaluate("document.querySelector('#dialog').close();openListManagement('active')");
