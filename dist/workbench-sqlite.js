@@ -5,26 +5,29 @@
 function isWorkbenchSqlite() {
   return document.body?.dataset?.workbenchSqlite==="true";
 }
-const workbenchSqliteState={authenticated:false,busy:false,request:null,pending:false,reloading:false};
+const workbenchSqliteState={authenticated:false,busy:false,request:null,sessionGeneration:0,pending:false,reloading:false};
 const workbenchLocalPreferences="niuma-sqlite-review-preferences-v1";
 async function workbenchSqliteRequest(path,body) {
-  if(!isWorkbenchSqlite()||typeof path!=="string"||!/^\/api\/(?!\/)/.test(path)) throw Error("联调地址无效");
-  const url=new URL(path,location.origin);
-  if(url.origin!==location.origin) throw Error("联调只能访问本机当前实例");
-  const request=await fetch(url,{credentials:"same-origin",redirect:"error",cache:"no-store",
-    ...(body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})});
-  const answer=await request.json().catch(()=>({error:"联调服务没有返回有效数据"}));
-  if(!request.ok) throw Object.assign(Error(answer.error??"联调请求失败"),{status:request.status});
-  return answer;
+  if(!isWorkbenchSqlite()) throw Error("工作台 API 只能用于 SQLite 工作区");
+  const request=globalThis.NiumaBoardUI?.requestWorkspaceJson;
+  if(typeof request!=="function") throw Error("工作台 API 组件未加载，请刷新页面");
+  const sessionGeneration=workbenchSqliteState.sessionGeneration;
+  try {return await request(path,body);}
+  catch(error) {
+    if(error.status===401&&workbenchSqliteState.authenticated&&sessionGeneration===workbenchSqliteState.sessionGeneration) expireWorkbenchSession();
+    throw error;
+  }
 }
 async function workbenchSqliteUpload(file) {
   if(!workbenchSqliteState.attachmentFiles)throw Error("当前预览未启用附件文件服务");
-  const params=new URLSearchParams({name:file.name,mime:file.type??""});
-  const response=await fetch("/api/attachments/stage?"+params,{method:"POST",headers:{"Content-Type":"application/octet-stream"},
-    body:file.blob,credentials:"same-origin",redirect:"error",cache:"no-store"});
-  const result=await response.json().catch(()=>({error:"附件上传失败"}));
-  if(!response.ok)throw Error(result.error??"附件上传失败");
-  return result.token;
+  const stage=globalThis.NiumaBoardUI?.stageAttachment;
+  if(typeof stage!=="function")throw Error("附件组件未加载，请刷新页面");
+  const generation=workbenchSqliteState.sessionGeneration;
+  try{return await stage({name:file.name,type:file.type??"",size:file.blob.size,blob:file.blob});}
+  catch(error){
+    if(error.status===401&&workbenchSqliteState.authenticated&&generation===workbenchSqliteState.sessionGeneration)expireWorkbenchSession();
+    throw error;
+  }
 }
 async function workbenchSqliteDownload(id) {
   const response=await fetch("/api/attachments/download?"+new URLSearchParams({id}),{credentials:"same-origin",redirect:"error",cache:"no-store"});
@@ -33,42 +36,12 @@ async function workbenchSqliteDownload(id) {
 }
 function applyWorkbenchSqlite(snapshot) {
   workbenchSqliteState.attachmentFiles=snapshot.attachmentFiles===true;
-  const refs=new Map();
-  for(const row of snapshot.taskOrigins??[]) if(!refs.has(row.taskId)) refs.set(row.taskId,row);
-  const attachments=new Map();
-  for(const {taskId,...file} of snapshot.taskAttachments??[]) {
-    const items=attachments.get(taskId)??[];items.push(file);attachments.set(taskId,items);
-  }
-  const activities=new Map();
-  const labels={created:"创建任务",updated:"更新任务",progress:"记录进展",checklist:"更新子任务",attachments:"附件变更",
-    complete:"完成任务",reopen:"重新打开任务",close:"关闭任务",restore:"恢复任务",delete:"删除任务"};
-  for(const row of snapshot.taskActivities??[]) {
-    const items=activities.get(row.taskId)??[];
-    const label=labels[row.kind]??"任务动态";
-    let detail=typeof row.detail==="string"?row.detail.trim():"";
-    if(row.kind==="updated") {
-      const fields={title:"任务名称",notes:"备注",priority:"优先级",listId:"清单",projectId:"项目",status:"状态",startDate:"开始日期",startTime:"开始时间",dueDate:"截止日期",dueTime:"截止时间",milestone:"交付节点",tags:"标签",steps:"子任务",repeat:"重复",reminders:"提醒"};
-      const board={todo:"待处理",doing:"进行中",waiting:"等反馈",done:"已完成"};
-      detail=detail.startsWith("board:")?"状态 → "+(board[detail.slice(6)]??detail.slice(6)):detail.split(",").map(field=>fields[field]??field).join("、");
-    }
-    items.push({when:row.whenAt,message:row.kind==="legacy"&&detail?detail:detail?label+"："+detail:label});
-    activities.set(row.taskId,items);
-  }
+  const ui=globalThis.NiumaBoardUI;
   let preferences;
   try{preferences=JSON.parse(localStorage.getItem(workbenchLocalPreferences)??"null");}catch{}
-  if(!workbenchSqliteState.authenticated) data.settings={...defaults,...snapshot.legacyLayout,...preferences};
-  const status=row=>["todo","doing","waiting"].includes(row.status)?row.status:"todo";
-  data.lists=snapshot.lists.map((row,index)=>({...row,color:row.color??colors[index%colors.length]}));
-  data.projects=snapshot.projects.map(row=>({...row,aliases:Array.isArray(row.aliases)?row.aliases.join("，"):row.aliases??""}));
-  data.tasks=snapshot.tasks.map(row=>{
-    const origin=refs.get(row.id);
-    return {id:row.id,number:row.number,sqliteRevision:row.revision,title:row.title,notes:row.notes??"",list:row.listId??"",
-      projectId:row.projectId??"",priority:Object.hasOwn(priorities,row.priority)?row.priority:"none",date:row.dueDate??"",
-      time:row.dueTime??"",startDate:row.startDate??"",startTime:row.startTime??"",done:row.status==="done",stage:status(row),
-      closedAt:row.status==="closed"?row.closedAt||1:undefined,completedDate:row.completedDate??"",created:row.createdAt,
-      tags:row.tags??"",milestone:Boolean(row.milestone),repeat:row.repeat??"none",repeatAnchor:row.repeatAnchor,reminders:row.reminders??[],steps:row.steps??[],attachments:attachments.get(row.id)??[],activity:activities.get(row.id)??[],sample:false,
-      hearingRecordId:origin?.hearingRecordId,hearingRecordTitle:origin?.hearingRecordTitle};
-  });
+  if(!workbenchSqliteState.authenticated) data.settings={...defaults,...ui.classicLegacyPreferences(snapshot.legacyLayout),...preferences};
+  const projection=ui.projectClassicWorkspace(snapshot,colors,Object.keys(priorities));
+  Object.assign(data,projection);
   if(Array.isArray(snapshot.taskReminders)) data.sqliteReminders=snapshot.taskReminders;
   if(snapshot.savedFilters) {
     data.customFilters=snapshot.savedFilters;
@@ -103,7 +76,7 @@ function arrangeWorkbenchUtilities() {
     brand.append(settings);
   }
 }
-let workbenchConnectionStream,sqliteWorkspaceRefreshTimer,sqliteWorkspacePointerDown=false;
+let workbenchConnectionStream,workbenchEventSubscription,sqliteWorkspaceRefreshQueue,sqliteWorkspacePointerDown=false;
 const sqliteLiveTaskViews=new Set(["today","upcoming","inbox","all","done","date","week","month","timeline","board","matrix"]);
 function canRefreshSqliteTaskView(current=view) {
   const active=document.activeElement;
@@ -113,27 +86,47 @@ function canRefreshSqliteTaskView(current=view) {
     workbenchSqliteState.authenticated&&!workbenchSqliteState.busy&&!workbenchSqliteState.request;
 }
 function queueSqliteTaskRefresh(wait=160) {
-  if(sqliteWorkspaceRefreshTimer!==undefined) return;
-  sqliteWorkspaceRefreshTimer=setTimeout(async()=>{
-    sqliteWorkspaceRefreshTimer=undefined;
-    if(!workbenchSqliteState.authenticated||!workbenchConnectionStream) return;
-    if(!canRefreshSqliteTaskView()) return queueSqliteTaskRefresh(700);
-    if(await refreshWorkbenchSqlite({backgroundView:view})===null) queueSqliteTaskRefresh(700);
-  },wait);
+  if(!workbenchSqliteState.authenticated)return;
+  sqliteWorkspaceRefreshQueue??=globalThis.NiumaBoardUI.createWorkspaceRefreshQueue({
+    canRefresh:()=>canRefreshSqliteTaskView(),
+    refresh:()=>refreshWorkbenchSqlite({backgroundView:view}),
+    setTimer:(callback,delay)=>setTimeout(callback,delay),
+    clearTimer:timer=>clearTimeout(timer)
+  });
+  sqliteWorkspaceRefreshQueue.notify(wait);
+}
+function expireWorkbenchSession() {
+  workbenchEventSubscription?.close();workbenchEventSubscription=undefined;workbenchConnectionStream=undefined;
+  sqliteWorkspaceRefreshQueue?.stop();sqliteWorkspaceRefreshQueue=undefined;
+  workbenchSqliteState.authenticated=false;workbenchSqliteState.sessionGeneration++;
+  setWorkbenchConnection("offline");
+  // Never replace an unsaved editor on session expiry. The next operation
+  // remains blocked until the user reconnects.
+  if(!dialog.open) openWorkbenchSqliteLogin();
+  else if(!$("workbench-sqlite-unlock")&&typeof toast==="function") {
+    workbenchSqliteState.reconnectAfterEditor=true;
+    toast("工作台连接已过期，当前修改未丢失。请先保留输入，再重新连接。");
+  }
 }
 document.addEventListener("pointerdown",()=>{sqliteWorkspacePointerDown=true;},true);
 for(const event of ["pointerup","pointercancel","dragend"]) document.addEventListener(event,()=>{sqliteWorkspacePointerDown=false;},true);
 globalThis.addEventListener?.("blur",()=>{sqliteWorkspacePointerDown=false;});
 function observeWorkbenchConnection() {
   if(workbenchConnectionStream||typeof EventSource==="undefined")return;
-  const stream=new EventSource("/api/events");workbenchConnectionStream=stream;
-  stream.addEventListener("ready",()=>setWorkbenchConnection("connected"));
-  stream.addEventListener("changed",()=>{
+  const invalidate=()=>{
     queueSqliteTaskRefresh();
     if(view==="reports"&&!dialog.open&&typeof loadSqliteReport==="function"&&sqliteReportEntry().candidateStatus&&!sqliteReportEntry().candidateBusy)
       void loadSqliteReport();
+  };
+  workbenchEventSubscription=globalThis.NiumaBoardUI.subscribeWorkspaceEvents({
+    EventSourceImpl:EventSource,
+    // A fresh read also closes the snapshot-to-subscription race, and a
+    // reconnect catches changes missed while the stream was interrupted.
+    onReady:()=>{setWorkbenchConnection("connected");invalidate();},
+    onChanged:invalidate,
+    onOffline:()=>{setWorkbenchConnection("offline");queueSqliteTaskRefresh(3000);}
   });
-  stream.onerror=()=>setWorkbenchConnection("offline");
+  workbenchConnectionStream=workbenchEventSubscription?.source;
 }
 // A polling read that makes no visible change must not remount interactive
 // rows between pointer-down and pointer-up (or discard their keyboard focus).
@@ -146,12 +139,14 @@ async function refreshWorkbenchSqlite({backgroundView}={}) {
   if(backgroundView!==undefined&&!canRefreshSqliteTaskView(backgroundView)) return null;
   if(workbenchSqliteState.request) {
     try {await workbenchSqliteState.request;} catch {return false;}
-    return refreshWorkbenchSqlite();
+    return refreshWorkbenchSqlite({backgroundView});
   }
+  const sessionGeneration=workbenchSqliteState.sessionGeneration;
   const request=workbenchSqliteRequest("/api/workspace");
   workbenchSqliteState.request=request;
   try {
     const snapshot=await request;
+    if(sessionGeneration!==workbenchSqliteState.sessionGeneration)return false;
     // If interaction started in flight, preserve form values and original focus.
     // This request itself is not a competing refresh.
     if(backgroundView!==undefined){
@@ -161,18 +156,15 @@ async function refreshWorkbenchSqlite({backgroundView}={}) {
     const first=!workbenchSqliteState.authenticated;
     const before=first?null:sqliteWorkbenchProjection();
     applyWorkbenchSqlite(snapshot);
-    workbenchSqliteState.authenticated=true;
+    workbenchSqliteState.authenticated=true;workbenchSqliteState.reconnectAfterEditor=false;
     setWorkbenchConnection("connected");observeWorkbenchConnection();
     if(first||before!==sqliteWorkbenchProjection()) render();
     if(first&&view==="reports"&&typeof openReportWorkspace==="function") openReportWorkspace();
     return true;
   } catch(error) {
+    if(sessionGeneration!==workbenchSqliteState.sessionGeneration)return false;
     setWorkbenchConnection("offline");
-    if(error.status===401) {
-      workbenchConnectionStream?.close();workbenchConnectionStream=undefined;
-      workbenchSqliteState.authenticated=false;
-      if(!dialog.open||!$("workbench-sqlite-unlock")) openWorkbenchSqliteLogin();
-    }
+    if(error.status===401&&sessionGeneration===workbenchSqliteState.sessionGeneration) expireWorkbenchSession();
     return false;
   } finally {if(workbenchSqliteState.request===request) workbenchSqliteState.request=null;}
 }
@@ -188,20 +180,19 @@ function blockWorkbenchSqliteWrite() {
   toast("这项操作暂未接入 SQLite，未保存");
   void refreshWorkbenchSqlite();
 }
-function nativeWorkbenchDraft(row) {
-  const value={
-    title:row.title,notes:row.notes??"",priority:row.priority??"none",
-    projectId:row.projectId||null,listId:row.list||null,
-    startDate:row.startDate||null,startTime:row.startTime||null,dueDate:row.date||null,dueTime:row.time||null,
-    milestone:Boolean(row.milestone),status:["todo","doing","waiting"].includes(row.stage)?row.stage:"todo",
-    tags:row.tags??"",steps:(row.steps??[]).map(step=>({id:step.id||uid(),title:step.title,done:Boolean(step.done),alert:step.alert??""})),
-    repeat:row.repeat??"none",reminders:row.reminders??[],
-  };
-  return value;
+function nativeWorkbenchDraft(row,options={}) {
+  return globalThis.NiumaBoardUI.classicTaskInput(row,{makeId:uid,...options});
+}
+function runWorkbenchTaskCommand(command,message,options={}) {
+  return runWorkbenchSqliteMutation(command.path,command.body,message,options);
 }
 async function runWorkbenchSqliteMutation(path,body,message,{onSaved}={}) {
   if(workbenchSqliteState.busy) return false;
-  if(!workbenchSqliteState.authenticated) {openWorkbenchSqliteLogin();return false;}
+  if(!workbenchSqliteState.authenticated) {
+    if(dialog.open)toast("连接已过期，请保留修改内容后重新连接。");
+    else openWorkbenchSqliteLogin();
+    return false;
+  }
   workbenchSqliteState.busy=true;
   try {
     const result=await workbenchSqliteRequest(path,body);
@@ -210,13 +201,15 @@ async function runWorkbenchSqliteMutation(path,body,message,{onSaved}={}) {
     toast(refreshed?message:(message+"，请重新打开页面读取最新数据"));
     return result;
   } catch(error) {
-    if(error.status===409) toast("记录已变化，本次未保存。请保留修改内容，关闭后重新打开核对。");
+    if(error.status===401) toast("工作台连接已过期，本次未保存。请保留输入，再重新连接。");
+    else if(error.status===409) toast("记录已变化，本次未保存。请保留修改内容，关闭后重新打开核对。");
     else toast(error.message||"SQLite 保存失败，本次未保存");
     return false;
   } finally {workbenchSqliteState.busy=false;}
 }
 function workbenchSqliteTaskTransition(task,action,message,options={}) {
-  return runWorkbenchSqliteMutation("/api/tasks/transition",{id:task.id,expectedRevision:task.sqliteRevision,action},message,options);
+  const ui=globalThis.NiumaBoardUI;
+  return runWorkbenchTaskCommand(ui.taskCommands.transition(ui.classicTaskRef(task),action),message,options);
 }
 async function importDesktopBackup(file) {
   if(workbenchSqliteState.busy)return;
@@ -294,7 +287,12 @@ document.addEventListener("DOMContentLoaded",()=>{
     const ok=await refreshWorkbenchSqlite();
     if(!ok&&!isLocalDesktopLaunch()&&!$("workbench-sqlite-unlock"))openWorkbenchSqliteLogin();
   })();
+  dialog.addEventListener?.("close",()=>{
+    if(workbenchSqliteState.reconnectAfterEditor&&!workbenchSqliteState.authenticated&&!dialog.open){
+      workbenchSqliteState.reconnectAfterEditor=false;openWorkbenchSqliteLogin();
+    }
+  });
   globalThis.addEventListener("focus",()=>{
-    if(!dialog.open&&!workbenchSqliteState.busy&&workbenchSqliteState.authenticated) void refreshWorkbenchSqlite();
+    if(workbenchSqliteState.authenticated) queueSqliteTaskRefresh();
   });
 });

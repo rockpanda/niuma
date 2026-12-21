@@ -11,6 +11,8 @@ export interface EditorModel {
   schedule: { name: string; label: string; value: string; type: 'date' | 'time' }[]
   stateFields: SelectField[]
   closed: boolean
+  done?: boolean
+  readOnly?: boolean
   personal: boolean
   milestone: boolean
   advanced: boolean

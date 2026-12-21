@@ -152,3 +152,64 @@ test('Harness MCP → 罗盘网关 → 浏览器任务落库与回执，全链�
   await command({idempotencyKey:'fixture-draft-2',action:'save_report_draft',kind:'day',date:'2026-12-15',body:'不应覆盖'},'conflict');
   assert.equal((await result('get_report',{kind:'day',date:'2026-12-15'})).report.body,'合成报告草稿');
 });
+
+test('1.6 Harness 直连工作台，无浏览器时兼容命令和原生工具共享回执，撤权立即生效',
+  {skip:Number(process.versions.node.split('.')[0])<24},async t=>{
+  const {startDesktopCandidate}=await import('../../database/rc-desktop-entry.mjs');
+  const root=await mkdtemp(join(tmpdir(),'niuma-harness-v1-'));
+  const app=await startDesktopCandidate({workspace:join(root,'workspace'),key:owner,localRelease:true,port:0});
+  const clients=[];
+  t.after(async()=>{
+    await Promise.all(clients.map(c=>c.close()));
+    await app.close();
+    await rm(root,{recursive:true,force:true});
+  });
+  const headers={origin:app.origin,'content-type':'application/json'};
+  const post=(path,body)=>fetch(app.origin+path,{method:'POST',headers,body:JSON.stringify(body)});
+  const session=await post('/api/desktop-session',{ticket:app.issueDesktopLaunch()});
+  headers.cookie=session.headers.get('set-cookie').split(';')[0];
+  async function connect(agent,write){
+    const grant=await post('/api/settings/agents',{agent,confirmed:true,action:'grant',write,reports:write});
+    assert.equal(grant.status,200);
+    const {token}=await grant.json();
+    const client=new Client({name:'harness-direct',version:'1.0.0'});
+    clients.push(client);
+    await client.connect(new StdioClientTransport({command:process.execPath,args:[program,'--workspace-v1'],
+      env:{NIUMA_AGENT_PORT:new URL(app.origin).port,NIUMA_AGENT_TOKEN:token},stderr:'pipe'}));
+    return client;
+  }
+  const reader=await connect('harness-read',false),writer=await connect('harness-write',true);
+  assert.deepEqual((await reader.listTools()).tools.map(t=>t.name),['list_tasks','list_catalog']);
+  const available=(await writer.listTools()).tools.map(t=>t.name);
+  assert.ok(available.includes('submit_task_command')&&available.includes('create_task'));
+  assert.ok(!available.includes('command_status')&&!available.includes('save_hearing'));
+  const draft={confirmed:true,idempotencyKey:'harness-create',title:'核对验收清单',dueDate:'2026-12-21',dueTime:'15:00'};
+  const submit=(client,action,args)=>request(client,'submit_task_command',{action,...args}).then(out);
+  assert.equal((await submit(reader,'create',draft)).error,'NOT_ALLOWED');
+  const first=await submit(writer,'create',draft);
+  assert.equal(first.state,'applied');
+  assert.equal(out(await request(writer,'create_task',draft)).replayed,true);
+  const tasks=out(await request(reader,'list_tasks',{from:draft.dueDate,until:draft.dueDate,status:'pending'}));
+  assert.equal(tasks.total,1);
+  assert.equal(tasks.items[0].dueTime,draft.dueTime);
+  const params={number:first.number,confirmed:true,idempotencyKey:'harness-update',progress:'已核实材料'};
+  assert.equal((await submit(writer,'update',params)).error,'REVISION_REQUIRED');
+  params.expectedRevision=first.revision;
+  assert.equal((await submit(writer,'update',{...params,notes:'不可丢弃'})).error,'INVALID_INPUT');
+  assert.equal((await submit(writer,'assign',params)).error,'UNSUPPORTED_ACTION');
+  const progress=await submit(writer,'update',params);
+  assert.equal(progress.revision,2);
+  assert.equal((await submit(writer,'update',{...params,idempotencyKey:'another-key'})).error,'REVISION_CONFLICT');
+  const done=await submit(writer,'complete',{number:first.number,expectedRevision:2,confirmed:true,idempotencyKey:'finish-key',result:'已完成核对'});
+  assert.equal(done.status,'done');
+  const second=await submit(writer,'create',{...draft,title:'取消的交付事项',idempotencyKey:'second-create'});
+  const closed=await submit(writer,'close',{number:second.number,expectedRevision:1,confirmed:true,idempotencyKey:'close-key',result:'已取消'});
+  assert.equal(closed.status,'closed');
+  const today=new Date(Date.now()+28800000).toISOString().slice(0,10);
+  const materials=out(await request(writer,'get_report_materials',{kind:'day',date:today})).items;
+  assert.ok(materials.some(item=>item.number===first.number&&item.completedInPeriod));
+  assert.ok(materials.some(item=>item.number===second.number&&item.closedInPeriod&&!item.completedInPeriod));
+  assert.equal((await post('/api/settings/agents',{action:'revoke',agent:'harness-write',confirmed:true})).status,200);
+  assert.equal((await submit(writer,'create',draft)).error,'AUTH_EXPIRED');
+  assert.equal(out(await request(reader,'list_tasks',{})).total,2);
+});

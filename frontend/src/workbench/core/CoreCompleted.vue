@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import EmptyState from "../../components/EmptyState.vue"
 import Icon from './CoreIcon.vue'
+import CoreSelect from './CoreSelect.vue'
 import type { CompletedModel } from './types'
 defineProps<{ result: CompletedModel }>()
 </script>
@@ -15,7 +16,7 @@ defineProps<{ result: CompletedModel }>()
           <button id="completed-mode-project" class="completed-mode-card" type="button" data-completed-mode="project" :aria-pressed="result.mode === 'project'"><Icon name="folder" />按项目</button>
           <button id="completed-mode-list" class="completed-mode-card" type="button" data-completed-mode="list" :aria-pressed="result.mode === 'list'"><Icon name="layers" />按清单</button>
         </div>
-        <div class="completed-controls"><select id="completed-period" aria-label="完成时间范围" :value="result.period"><option value="all">全部时间</option><option value="week">本周完成</option><option value="month">本月完成</option></select></div>
+        <div class="completed-controls"><CoreSelect id="completed-period" label="完成时间范围" :value="result.period" :options="[['all','全部时间'],['week','本周完成'],['month','本月完成']]"/></div>
       </div>
     </div>
     <section v-if="result.groups.length" class="completion-distribution" aria-label="完成分组"><h2>{{ result.mode === 'project' ? '项目分布' : '清单分布' }}</h2><div class="completion-group-grid">

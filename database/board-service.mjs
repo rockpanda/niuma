@@ -42,9 +42,10 @@ export function createBoardService(db,{tasks,catalog,clock=Date.now}){
     const completedDate=status==='done'?new Date(clock()+28800000).toISOString().slice(0,10):undefined;
     return tasks.create({title,status,completedDate,...assignment,actor:'web'});
   }
-  function assignUnassigned(){
+  function assignUnassigned(only){
     return inTransaction(db,()=>{
       const eligible=listUnassigned.all().filter(row=>{
+        if(only&&row.id!==only)return false;
         const metadata=checklistMetadata(row.legacy_json);
         return metadata.sample!==true&&metadata.projectAssignmentManual!==true;
       });
@@ -66,10 +67,11 @@ export function createBoardService(db,{tasks,catalog,clock=Date.now}){
   // The model can propose a semantic match only with unique shared evidence
   // in the task and a real project description. Re-read after the async call;
   // manual assignments, edits and any changed project catalog win.
-  async function assignUnassignedWithModel(classify,{timeoutMs=10000}={}){
-    const result=assignUnassigned();
+  async function assignUnassignedWithModel(classify,{timeoutMs=10000,only,allowed=()=>true}={}){
+    const result=assignUnassigned(only);
     if(typeof classify!=='function'||!result.remaining)return result;
     const list=()=>listUnassigned.all().filter(row=>{
+      if(only&&row.id!==only)return false;
       const m=checklistMetadata(row.legacy_json);
       return m.sample!==true&&m.projectAssignmentManual!==true;
     });
@@ -86,10 +88,16 @@ export function createBoardService(db,{tasks,catalog,clock=Date.now}){
     try{
       output=await Promise.race([Promise.resolve().then(()=>classify(frame,controller.signal)),
         new Promise(resolve=>{timer=setTimeout(()=>{controller.abort();resolve(null);},timeoutMs);})]);
-    }catch{return result;}finally{clearTimeout(timer);}
-    if(!Array.isArray(output?.assignments)||output.assignments.length>rows.length)return result;
+    }catch(error){
+      if(only)throw error;
+      return result;
+    }finally{clearTimeout(timer);}
+    if(!Array.isArray(output?.assignments)||output.assignments.length>rows.length){
+      if(only)fail(502,'未收到有效项目归类结果');
+      return result;
+    }
     return inTransaction(db,()=>{
-      if(JSON.stringify(projects())!==JSON.stringify(projectRows))return result;
+      if(!allowed()||JSON.stringify(projects())!==JSON.stringify(projectRows))return result;
       const current=new Map(list().map(row=>[row.id,row]));
       const originals=new Map(rows.map(row=>[row.id,row]));
       const byTask=new Map(),conflict=new Set();
@@ -139,5 +147,10 @@ export function createBoardService(db,{tasks,catalog,clock=Date.now}){
       return {undone,skipped};
     });
   }
-  return {quickCreate,assignUnassigned,assignUnassignedWithModel,undoAssignment};
+  function recentAssignments(){
+    return db.prepare(`SELECT id batchId,occurred_at AS at,json_array_length(detail_json,'$.applied') AS count
+      FROM audit_logs WHERE operation='board_project_assignment' AND json_extract(detail_json,'$.undone')=0
+      ORDER BY occurred_at DESC,rowid DESC LIMIT 10`).all();
+  }
+  return {recentAssignments,quickCreate,assignUnassigned,assignUnassignedWithModel,undoAssignment};
 }

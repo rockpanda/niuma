@@ -5,6 +5,16 @@ import {createNotificationScheduler} from './notification-scheduler.mjs';
 
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 const refOK=ref=>typeof ref==='string'&&/^[a-f0-9]{64}$/u.test(ref);
+// Shared acknowledgement semantics: an unknown provider outcome is never retried.
+export async function deliverWorkbenchWechat(wechat,{id,text},ref,signal){
+  if(signal?.aborted)return {outcome:'failed',code:'CHANNEL_UNAVAILABLE'};
+  try{
+    const response=await wechat.sendScheduled({id,text},ref,signal);
+    if(response.status==='accepted')return {outcome:'sent',receipt:id};
+    if(response.status==='rejected'||response.status==='expired')return {outcome:'failed',code:'WECHAT_REJECTED'};
+    return {outcome:'unknown'};
+  }catch(error){return error.status===409?{outcome:'failed',code:'CHANNEL_UNAVAILABLE'}:{outcome:'unknown'};}
+}
 export function createWorkbenchLiveNotifications(db,{workspace,wechat,readPolicy,clock=Date.now}){
   const file=join(workspace,'live-wechat-notifications.json');
   let chosen=null,runner=null,active=false,timer=null,ticking=false;
@@ -46,19 +56,12 @@ export function createWorkbenchLiveNotifications(db,{workspace,wechat,readPolicy
       readPolicy:()=>{const value=readPolicy();return {...value,enabled:permitted(ref),enabledSince:Math.max(value.enabledSince,chosen?.since??0)};},
       send:async({id,text},signal)=>{
         if(signal.aborted||!permitted(ref))return {outcome:'failed',code:'CHANNEL_UNAVAILABLE'};
-        try{
-          const response=await wechat.sendScheduled({id,text},ref,signal);
-          if(response.status==='accepted')return {outcome:'sent',receipt:id};
-          if(response.status==='rejected'||response.status==='expired')return {outcome:'failed',code:'WECHAT_REJECTED'};
-          return {outcome:'unknown'};
-        }catch(error){
-          return error.status===409?{outcome:'failed',code:'CHANNEL_UNAVAILABLE'}:{outcome:'unknown'};
-        }
+        return deliverWorkbenchWechat(wechat,{id,text},ref,signal);
       }});
     ticking=true;
     try{return await runner.tick();}finally{ticking=false;}
   }
-  function start(){if(active)return;active=true;timer=setInterval(()=>{void tick().catch(()=>{});},5000);timer.unref?.();}
+  function start({managed=false}={}){if(active)return;active=true;if(managed)return;timer=setInterval(()=>{void tick().catch(()=>{});},5000);timer.unref?.();}
   function stop(){active=false;clearInterval(timer);timer=null;}
   return {view,save,stop,start,tick};
 }

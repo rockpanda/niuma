@@ -101,6 +101,31 @@ export function createWorkspaceAdapters(db, options={}) {
         projectName:draft.projectName??'',listName:draft.listName??'',
         ...(Object.hasOwn(draft,'projectId')?{projectId:draft.projectId}:{}),
         ...(Object.hasOwn(draft,'listId')?{listId:draft.listId}:{})});
+      if(input.linkExisting&&['weixin','dingtalk'].includes(kind)){
+        const date=draft.date||draft.dueDate||null;
+        const prior=db.prepare(`SELECT id,project_id,list_id,due_date,due_time,revision FROM tasks
+          WHERE deleted_at IS NULL AND status IN ('todo','doing','waiting') AND title=?`).all(draft.title.trim())
+          .filter(t=>(!projectId||t.project_id===projectId)&&(!listId||t.list_id===listId)
+            &&(!date||!t.due_date||t.due_date===date||draft.completedDate||draft.progressDate)
+            &&(!draft.time||t.due_time===draft.time));
+        if(prior.length>1)throw Object.assign(inputError(409,'同名任务不唯一'),{ambiguous:true});
+        if(prior.length){
+          const previous=prior[0];
+          db.prepare('INSERT INTO task_sources(source_kind,source_scope,source_id,item_key,task_id) VALUES(?,?,?,?,?)')
+            .run(kind,scope,id,itemKey,previous.id);
+          const options={actor:kind,expectedRevision:previous.revision};
+          let task=tasks.get(previous.id);
+          if(draft.completedDate||draft.progressDate){
+            task=tasks.recordProgress(previous.id,draft.progressText??draft.title,
+              {...options,occurredOn:draft.progressDate??draft.completedDate,advance:false});
+          }else if(date&&!previous.due_date){
+            task=tasks.update(previous.id,{dueDate:date},options);
+          }
+          changeMessage.run('imported',key);
+          return {state:'linked',task};
+        }
+        if(draft.progressDate)throw Object.assign(inputError(409,'进展缺少唯一对应任务'),{ambiguous:true});
+      }
       const task=tasks.create({title:draft.title,notes:draft.notes??body??'',projectId,listId,
         ...(draft.completedDate?{completedDate:draft.completedDate,status:'done'}:{}),
         dueDate:draft.dueDate||draft.date||null,dueTime:draft.dueTime||draft.time||null,

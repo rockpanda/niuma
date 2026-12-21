@@ -39,13 +39,17 @@ export const useWorkspace = defineStore('workspace', () => {
     }
   }
 
+  function interactionActive() {
+    return editing.value || busy.value || document.hidden ||
+      document.activeElement?.matches('input, textarea, select')
+  }
+
   async function refresh(force = false, silent = false) {
-    if (!force && (editing.value || busy.value || document.hidden ||
-      document.activeElement?.matches('input, textarea, select'))) return false
+    if (!force && interactionActive()) return false
     const ticket = ++sequence
     try {
       const next = await api.workspace(kind.value, day.value)
-      if (ticket !== sequence || (!force && (editing.value || busy.value))) return false
+      if (ticket !== sequence || (!force && interactionActive())) return false
       data.value = next
       generation.value++
       online.value=true

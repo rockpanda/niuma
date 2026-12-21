@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,rm,readFile,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 
@@ -37,7 +37,21 @@ test('钉钉独立账号手动接管、假 Stream 单聊接入、暂停与重启
   assert.equal(createIntakeService(db).listMessages({group:'task'}).total,1);
   assert.equal(network.length,1);
   assert.doesNotMatch(JSON.stringify(runner.status()),/fixture-secret/);
-  runner.pause();runner=make();
-  assert.equal(runner.status().dingtalk,'paused');
+  // Graceful shutdown must preserve the explicitly enabled preference.
+  runner.stop();runner=make();
   assert.equal(network.length,1);
+  runner.boot();
+  for(let i=0;i<20&&sockets.length<2;i++)await new Promise(r=>setTimeout(r,5));
+  assert.equal(network.length,2);
+  assert.equal(runner.status().dingtalk,'connected');
+  runner.pause();runner=make();
+  assert.equal(runner.boot().dingtalk,'paused');
+  assert.equal(network.length,2);
+  // A pre-migration config does not reveal whether the old instance was paused.
+  const file=join(workspace,'bound-channel','dingtalk.json');
+  const legacy=JSON.parse(await readFile(file,'utf8'));delete legacy.receiveEnabled;
+  await writeFile(file,JSON.stringify(legacy),{mode:0o600});
+  runner=make();
+  assert.equal(runner.boot().dingtalk,'paused');
+  assert.equal(network.length,2);
 });

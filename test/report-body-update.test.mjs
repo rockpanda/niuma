@@ -53,11 +53,12 @@ test('用户编辑了自动区块时拒绝覆盖，空期间不创建草稿',t=>
   assert.throws(()=>update.update({...args,expectedRevision:edited.revision}),{status:422});
   assert.equal(reports.getReport('daily',day).body,edited.body);
 });
-test('原 SQLite 工作台授权 API 更新及撤销，workspace 读回可撤销状态',async t=>{
+for(const formal of [true,false]) {
+test((formal?'原 SQLite 工作台':'独立 Router 工作台')+'授权 API 更新及撤销，workspace 读回可撤销状态',async t=>{
   const {reports,db,tasks}=setup(t);
   tasks.create({title:'合成兼容检查'});
   const key='isolated-draft-regression';
-  const server=createPreviewServer({db,key,clock,workbenchDirectory:fileURLToPath(new URL('../dist/',import.meta.url))});
+  const server=createPreviewServer({db,key,clock,...(formal?{workbenchDirectory:fileURLToPath(new URL('../dist/',import.meta.url))}:{})});
   server.listen(0,'127.0.0.1');await once(server,'listening');
   t.after(()=>{server.closeAllConnections();return new Promise(resolve=>server.close(resolve));});
   const origin='http://127.0.0.1:'+server.address().port;
@@ -70,7 +71,10 @@ test('原 SQLite 工作台授权 API 更新及撤销，workspace 读回可撤销
   assert.equal(updated.state,'updated');
   assert.match(updated.report.body,/合成兼容检查/);
   const read=await fetch(origin+'/api/workspace?kind=daily&day='+day,{headers:{cookie}});
-  assert.equal((await read.json()).report.canUndo,true);
+  const snapshot=await read.json();assert.equal(snapshot.report.canUndo,true);assert.equal(snapshot.report.manualAi,false);
+  assert.equal((await post('/api/reports/manual-ai',{...args,action:'prepare'},cookie)).status,404);
   const undone=await (await post(route,{...args,action:'undo',expectedRevision:updated.report.revision},cookie)).json();
   assert.equal(undone.state,'undone');assert.equal(reports.getReport('daily',day).body,'');
 });
+
+}

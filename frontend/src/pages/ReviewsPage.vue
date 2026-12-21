@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageHeading from '../workbench/core/PageHeading.vue'
 import { computed,onBeforeUnmount,ref,watch } from 'vue'
 import { RouterLink,useRoute,useRouter } from 'vue-router'
 import { api } from '../api/client'
@@ -137,7 +138,7 @@ async function copyReview(){
 
 <template>
   <section class="page legacy-reviews">
-    <div class="page-heading"><h1>每日复盘</h1></div>
+    <PageHeading title="每日复盘" glyph="review" tone="knowledge"></PageHeading>
     <nav class="review-segment" aria-label="复盘视图">
       <UiButton :aria-pressed="pane === 'write'" aria-controls="review-write" :disabled="store.editing||store.busy" @click="selectPane('write')">写复盘</UiButton>
       <UiButton :aria-pressed="pane === 'history'" aria-controls="review-history" :disabled="store.editing||store.busy" @click="selectPane('history')">复盘记录</UiButton>

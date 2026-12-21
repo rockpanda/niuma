@@ -1,5 +1,6 @@
 <script setup lang="ts">
-defineProps<{ version: string; brandLogo?: string }>()
+import CoreIcon from './CoreIcon.vue'
+defineProps<{ version: string; brandLogo?: string; localDesktop?: boolean }>()
 </script>
 
 <template>
@@ -22,7 +23,7 @@ defineProps<{ version: string; brandLogo?: string }>()
         <details class="module-group" id="project-module"><summary><span>项目与排程</span><span data-icon="right"></span></summary><div id="project-nav"></div></details>
         <details class="module-group" id="knowledge-module"><summary><span>知识与复盘</span><span data-icon="right"></span></summary><div id="knowledge-nav"></div></details>
       </nav>
-      <div class="sidebar-foot"><button id="settings" class="profile" aria-label="个人设置" aria-describedby="sidebar-version">
+      <div class="sidebar-foot"><button v-if="localDesktop" id="operations-nav-link" type="button" class="nav-btn" data-view="operations"><CoreIcon name="clock"/><span class="nav-title">提醒与运行</span></button><button id="settings" class="profile" aria-label="个人设置" aria-describedby="sidebar-version">
         <span id="avatar" class="avatar">工</span>
         <span class="profile-text"><strong id="profile-name">我的工作空间</strong><span class="profile-meta"><small>个人设置</small><span class="sidebar-version" id="sidebar-version" title="当前版本">{{ version }}</span></span></span>
         <span data-icon="settings" class="settings-icon"></span>

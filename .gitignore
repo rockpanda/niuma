@@ -39,3 +39,6 @@ settings.json
 !preview/打开前后端联调.command
 
 !preview/启动测试版.command
+
+# Local acceptance release artifacts
+/releases/

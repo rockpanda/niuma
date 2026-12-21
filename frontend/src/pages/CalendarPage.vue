@@ -1,9 +1,14 @@
 <script setup lang="ts">
+import PageHeading from '../workbench/core/PageHeading.vue'
 import {computed,nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
 import {RouterLink,useRoute,useRouter} from 'vue-router'
 import {useWorkspace} from '../stores/workspace'
 import {today,validDay,monthDays,monthLabel,shiftMonth,shiftDay,parseDay} from '../composables/dates'
 import type {Task} from '../api/types'
+import { taskViewFields } from '../composables/task-views'
+import { taskOnCalendarDay } from '../composables/task-scope'
+import { calendarInterval,placeCalendarIntervals,calendarRuleMatches } from '../workbench/planning/schedule-model'
+import { filterEntries, resolveFilter } from '../workbench/planning/filter-model'
 import UiButton from '../components/UiButton.vue'
 import UiDate from '../components/UiDate.vue'
 import UiSelect from '../components/UiSelect.vue'
@@ -29,60 +34,34 @@ const tone=(task:Task)=>tones.value.get(task.listId??'')||'#a5a1b6'
 const activeLists=computed(()=>lists.value.filter(list=>!list.archivedAt&&!list.deletedAt))
 const activeListIds=computed(()=>new Set(activeLists.value.map(list=>list.id)))
 const filterOptions=computed(()=>[
-  {value:'all',label:'全部任务'},{value:'open',label:'待完成'},{value:'high',label:'高优先级待办'},
-  {value:'late',label:'已逾期'},{value:'week',label:'未来 7 天'},{value:'done',label:'已完成'},
+  ...filterEntries(store.data?.savedFilters??[],true,'all'),
   {value:'inbox',label:'收集箱'},...activeLists.value.map(list=>({value:'list:'+list.id,label:'清单 · '+list.name})),
 ])
+const effectiveFilter=computed(()=>filterOptions.value.some(o=>o.value===filter.value)?filter.value:filterOptions.value.some(o=>o.value==='preset:'+filter.value)?'preset:'+filter.value:'all')
+const attachmentIds=computed(()=>new Set((store.data?.taskAttachments??[]).map(a=>a.taskId)))
 function matchesFilter(t:Task){
-  const mode=filter.value
-  if(mode==='open')return t.status!=='done'
-  if(mode==='high')return t.status!=='done'&&t.priority==='high'
-  if(mode==='late')return t.status!=='done'&&Boolean(t.dueDate&&t.dueDate<current.value)
-  if(mode==='week')return Boolean((t.dueDate??t.startDate??'')>=current.value&&(t.startDate??t.dueDate??'')<=shiftDay(current.value,6))
-  if(mode==='done')return t.status==='done'
-  if(mode==='inbox')return !t.listId
-  if(mode.startsWith('list:'))return t.listId===mode.slice(5)
-  return true
+  const mode=effectiveFilter.value
+  const rule=mode.startsWith('list:')||mode==='inbox'?{list:mode}:resolveFilter(store.data?.savedFilters??[],mode)
+  return calendarRuleMatches({...taskViewFields(t),attachments:attachmentIds.value.has(t.id)?[true]:t.attachments},rule,current.value,lists.value.find(l=>l.id===t.listId)?.name)
 }
 const active=computed(()=>(store.data?.tasks??[]).filter(t=>t.deletedAt===null&&t.status!=='closed'&&(!t.listId||activeListIds.value.has(t.listId))&&matchesFilter(t)))
 function scheduled(t:Task,day:string){
-  const first=t.startDate??t.dueDate, last=t.dueDate??t.startDate
-  return Boolean(first&&last&&day>=first&&(day<last||day===last&&(day===first||t.dueTime!=='00:00')))
+  return taskOnCalendarDay(taskViewFields(t),day)
 }
 function scheduleLabel(t:Task) {
   if(t.startDate&&t.dueDate&&t.startDate!==t.dueDate)return (t.startDate.slice(5)+' '+(t.startTime??'')+' 至 '+t.dueDate.slice(5)+' '+(t.dueTime??'')).trim()
   if(t.startTime&&t.dueTime) return t.startTime+'–'+t.dueTime
   return t.startTime||t.dueTime||'全天'
 }
-const minute=(time:string)=>Number(time.slice(0,2))*60+Number(time.slice(3,5))
 const clock=(value:number)=>String(Math.floor(value/60)).padStart(2,'0')+':'+String(value%60).padStart(2,'0')
-function interval(t:Task,day:string) {
-  const time=t.startTime??t.dueTime
-  if(!time||!scheduled(t,day))return null
-  if(!t.startDate||!t.dueDate||t.startDate===t.dueDate&&(!t.startTime||!t.dueTime)){
-    const start=minute(time)
-    return {start,end:Math.min(start+20,1440),label:time}
-  }
-  const start=day===t.startDate&&t.startTime?minute(t.startTime):0
-  const end=day===t.dueDate&&t.dueTime?minute(t.dueTime):1440
-  return {start,end,label:clock(start)+'–'+clock(end)}
-}
+function interval(t:Task,day:string){return calendarInterval(taskViewFields(t),day)}
 const taskMap=computed(()=>new Map([...new Set([...days.value,selected.value])].map(day=>[day,calendarDay(day)?active.value.filter(t=>scheduled(t,day)).sort((a,b)=>
   Number(a.status==='done')-Number(b.status==='done')||(interval(a,day)?.start??-1)-(interval(b,day)?.start??-1)||a.number-b.number):[]])))
 const entries=computed(()=>taskMap.value.get(selected.value)??[])
 const allDay=computed(()=>entries.value.filter(task=>!interval(task,selected.value)))
 const timelineData=computed(()=>{
-  const lanes:number[]=[]
-  const events=entries.value.flatMap(task=>{
-    const span=interval(task,selected.value)
-    return span?[{task,...span,lane:0}]:[]
-  }).sort((a,b)=>a.start-b.start||b.end-a.end)
-  for(const event of events){
-    const free=lanes.findIndex(end=>end<=event.start)
-    event.lane=free<0?lanes.length:free
-    lanes[event.lane]=Math.max(event.start+25,event.end)
-  }
-  return {events,laneCount:Math.max(1,lanes.length)}
+  const byId=new Map(entries.value.map(task=>[task.id,task])),result=placeCalendarIntervals(entries.value.map(taskViewFields),selected.value)
+  return {laneCount:result.laneCount,events:result.events.map(({t,start,end,point,lane})=>({task:byId.get(t.id)!,start,end,lane,label:point?t.startTime||t.time||'':clock(start)+'–'+clock(end)}))}
 })
 const timelineScroll=ref<HTMLElement|null>(null)
 watch([selected,timeline],async()=>{
@@ -108,10 +87,10 @@ function hourTarget(hour:number){
 </script>
 <template>
   <section class="page">
-    <div class="page-heading"><div><h1>{{ timeline?'日历时间轴':'日历月视图' }}</h1><p class="muted">{{ timeline?dayLabel(selected):monthLabel(month) }}</p></div><div class="planner-controls"><UiButton @click="move(-1)">‹ {{ timeline?'上一天':'上个月' }}</UiButton><UiButton @click="select(current)">今天</UiButton><UiButton @click="move(1)">{{ timeline?'下一天':'下个月' }} ›</UiButton><UiDate label="跳转日期" :model-value="selected" :clearable="false" @update:model-value="select" /></div></div>
+    <PageHeading :title="timeline?'日历时间轴':'日历月视图'" :summary="timeline?dayLabel(selected):monthLabel(month)" glyph="calendar" tone="planning"><div class="planner-controls"><UiButton @click="move(-1)">‹ {{ timeline?'上一天':'上个月' }}</UiButton><UiButton @click="select(current)">今天</UiButton><UiButton @click="move(1)">{{ timeline?'下一天':'下个月' }} ›</UiButton><UiDate label="跳转日期" :model-value="selected" :clearable="false" @update:model-value="select" /></div></PageHeading>
     <div class="planner-controls planner-secondary">
       <div class="planner-tabs" role="group" aria-label="切换日历视图"><UiButton :aria-pressed="!timeline" @click="change({mode:undefined})">月视图</UiButton><UiButton :aria-pressed="timeline" @click="change({mode:'timeline'})">时间轴</UiButton></div>
-      <UiSelect label="筛选器" :model-value="filter" :options="filterOptions" @update:model-value="change({filter:$event==='all'?undefined:$event,list:undefined})" />
+      <UiSelect label="筛选器" :model-value="effectiveFilter" :options="filterOptions" @update:model-value="change({filter:$event==='all'?undefined:$event,list:undefined})" />
     </div>
     <div v-if="!timeline" class="month-frame"><div class="month-grid">
       <span v-for="day in ['周一','周二','周三','周四','周五','周六','周日']" :key="day" class="month-weekday">{{ day }}</span>
@@ -156,6 +135,15 @@ function hourTarget(hour:number){
 <style scoped>
 .planner-controls,.planner-tabs,.agenda-label{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.planner-secondary{margin-bottom:12px}.planner-tabs [aria-pressed=true]{color:var(--accent);border-color:var(--accent)}.month-frame{overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--surface)}.month-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}.month-weekday{text-align:center;padding:7px 4px;color:var(--muted);font-size:12px;border-bottom:1px solid var(--line)}.month-cell{min-width:0;min-height:112px;padding:4px;border:1px solid var(--line);border-top:0;border-left:0}.month-cell.outside{opacity:.58}.month-cell.selectedCell{background:#302747}.month-cell.todayCell .month-day{color:var(--accent)}.month-day,.month-more{border:0;color:inherit;background:none;font:inherit;text-align:left;padding:2px 5px}.month-day{display:flex;justify-content:space-between;width:100%;font-size:13px}.month-day small{color:var(--muted)}.month-items{display:grid;gap:3px}.month-task{display:flex;gap:5px;align-items:center;min-width:0;color:inherit;padding:2px 4px;border-radius:4px;background:#242230;font-size:11px}.month-task strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.month-task i{width:5px;height:5px;flex:none;border-radius:50%;background:var(--task-tone)}.month-task.done{opacity:.68}.month-more{font-size:10px;color:var(--accent)}.planner-agenda{margin-top:12px}.agenda-label time,.planner-timeline time{color:var(--muted);font-size:12px}.planner-timeline .source-task-row,.planner-agenda .source-task-row{min-height:38px}
 
+.agenda-label { flex:1; min-width:0; }
+.agenda-label strong { min-width:0; max-width:100%; overflow-wrap:anywhere; }
+.planner-agenda .task-meta { flex:none; }
+.month-items { grid-template-columns:minmax(0,1fr); }
+@media(max-width:640px) {
+  .planner-agenda .source-task-row { flex-direction:column; gap:4px; }
+  .month-day { flex-wrap:wrap; padding-inline:1px; }
+  .month-more { overflow-wrap:anywhere; padding-inline:1px; }
+}
 .all-day { display:grid; gap:4px; }
 .all-day-task { display:block; overflow-wrap:anywhere; }
 .timeline-scroll { max-height:650px; overflow:auto; border:1px solid var(--line); border-radius:11px; background:var(--surface); }

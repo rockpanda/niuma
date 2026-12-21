@@ -29,7 +29,7 @@ export function renderWorkbenchTaskTags(target: HTMLElement, suggestions: { name
   trackEditor(target)
   render(h(TaskTags,{suggestions,active}),target)
 }
-export function renderWorkbenchTaskAttachments(target: HTMLElement, attachments: { id: string; name: string; sizeLabel: string }[]) {
+export function renderWorkbenchTaskAttachments(target: HTMLElement, attachments: { id: string; name: string; sizeLabel: string }[], readOnly = false) {
   trackEditor(target)
-  render(h(TaskAttachments,{attachments}),target)
+  render(h(TaskAttachments,{attachments,readOnly}),target)
 }

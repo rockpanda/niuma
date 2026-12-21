@@ -1,24 +1,18 @@
 import type { Task } from '../api/types'
+import { taskInWorkspaceScope, type ScopeList } from './task-scope.ts'
 
 export type TaskView = 'today' | 'inbox' | 'quadrants' | 'upcoming'
 export const taskIsOpen = (task: Task) => task.status !== 'done' && task.status !== 'closed'
 
-export function scopeTask(task: Task, scope: TaskView | undefined, day: string, through = day) {
-  if (task.deletedAt !== null) return false
-  if (scope === 'inbox') return task.listId === null
-  if (scope === 'quadrants') return taskIsOpen(task)
-  if (scope === 'upcoming') {
-    if (task.status === 'closed') return false
-    const first=task.startDate ?? task.dueDate, last=task.dueDate ?? task.startDate
-    return Boolean(first && last && first <= through && last >= day)
-  }
-  if (scope !== 'today') return true
-  if (task.status === 'closed') return false
-  if (!taskIsOpen(task)) return task.completedDate === day
-  return Boolean((task.dueDate && task.dueDate <= day) || task.startDate === day ||
-    (task.startDate && task.dueDate && task.startDate <= day && task.dueDate >= day))
+/** Convert only display fields; the original entity is still used for writes. */
+export function taskViewFields(task:Task) {
+  return {id:task.id,title:task.title,stage:task.status,milestone:task.milestone,priority:task.priority,notes:task.notes,tags:task.tags,steps:task.steps,startTime:task.startTime,attachments:task.attachments,list:task.listId,projectId:task.projectId,done:task.status==='done',
+    closedAt:task.status==='closed'?task.closedAt||1:null,deletedAt:task.deletedAt,startDate:task.startDate,
+    date:task.dueDate,time:task.dueTime,completedDate:task.completedDate,created:task.createdAt}
 }
-
+export function scopeTask(task: Task, scope: string | undefined, day: string, through = day, list?:ScopeList, selectedDate?:string) {
+  return taskInWorkspaceScope(taskViewFields(task),list,{view:scope??'all',today:day,through,selectedDate})
+}
 export function quadrantForTask(task: Task, day: string) {
   const urgent = Boolean(task.dueDate && task.dueDate <= day)
   const important = task.priority === 'high'

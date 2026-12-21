@@ -1,10 +1,13 @@
 <script setup lang="ts">
+import PageHeading from '../workbench/core/PageHeading.vue'
 import { computed,onMounted,onUnmounted,ref } from 'vue'
 import { RouterLink,useRoute,useRouter } from 'vue-router'
 import { useWorkspace } from '../stores/workspace'
 import { today,validDay,parseDay,shiftDay } from '../composables/dates'
 import UiButton from '../components/UiButton.vue'
 import StatusBadge from '../components/StatusBadge.vue'
+import { taskViewFields } from '../composables/task-views'
+import { taskOnCalendarDay } from '../composables/task-scope'
 import EmptyState from '../components/EmptyState.vue'
 const route=useRoute(),router=useRouter(),store=useWorkspace()
 const localDay=ref(today())
@@ -28,8 +31,7 @@ const activeListIds=computed(()=>new Set((store.data?.lists??[]).filter(list=>!l
 const rows=computed(()=>days.value.map(day=>{
   const tasks=(store.data?.tasks??[]).filter(t=>{
     if(!dateInBounds(day)||t.deletedAt!==null||t.status==='closed'||t.listId&&!activeListIds.value.has(t.listId))return false
-    const start=t.startDate??t.dueDate,end=t.dueDate??t.startDate
-    return Boolean(start&&end&&start<=day&&(day<end||day===end&&(day===start||t.dueTime!=='00:00')))
+    return taskOnCalendarDay(taskViewFields(t),day)
   }).sort((a,b)=>(a.dueDate??'9999').localeCompare(b.dueDate??'9999')||a.number-b.number)
   return {day,tasks}
 }))
@@ -42,7 +44,7 @@ function reset(){void router.replace({query:{...route.query,week:undefined,day:u
 </script>
 <template>
   <section class="page">
-    <div class="page-heading"><div><h1>周计划</h1><p class="muted">{{ range }}</p></div><div class="week-controls" role="group" aria-label="切换周次"><UiButton aria-label="上周" title="上周" @click="move(-1)">‹</UiButton><UiButton @click="reset">本周</UiButton><UiButton aria-label="下周" title="下周" @click="move(1)">›</UiButton></div></div>
+    <PageHeading title="周计划" :summary="range" glyph="calendar" tone="planning"><div class="week-controls" role="group" aria-label="切换周次"><UiButton aria-label="上周" title="上周" @click="move(-1)">‹</UiButton><UiButton @click="reset">本周</UiButton><UiButton aria-label="下周" title="下周" @click="move(1)">›</UiButton></div></PageHeading>
     <div class="content-panel week-days" role="group" aria-label="一周日期">
       <button v-for="(row,i) in rows" :key="row.day" type="button" :aria-current="row.day===localDay?'date':undefined" :aria-pressed="row.day===selected"
         :aria-label="row.day+' '+row.tasks.length+' 项任务'" :disabled="!dateInBounds(row.day)" @click="select(row.day)">

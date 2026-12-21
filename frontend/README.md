@@ -1,9 +1,11 @@
-# 前端工程化预览
+# 前端工程化（v1.4.0 本地正式版）
 
 本目录为 v1.3.0 重构分支中提前开展的前端工程化验证，使用 Vue 3、TypeScript、Vite、Pinia 与 Vue Router。页面通过现有 SQLite 预览 HTTP API 读取和修改数据。
 
 
 ## 正式入口的原位迁移
+
+2026-12-21 启动 1.4。先读 [正式前端迁移清册](../docs/V1.4.0-FRONTEND-MIGRATION.md)，新旧入口共享 `src/workspace-navigation.ts`、`src/api/transport.ts` 和 `src/design-tokens.css`。构建同步 `dist/style.css` 标记生成区；不手工编辑该区。正式侧栏由 `workbench/core/WorkbenchNavigation.vue` keyed 更新，原位保持现有事件语义；完整路由根切换仍待验收。
 
 v1.2.3 的布局、样式、入口、数据与操作是验收基线。原位迁移在现有 `server.mjs → dist/index.html` 上接入 Vue 组件，不新增用户入口，也不把手写 HTML 注入 Vue。下面的 SQLite 演示是之前的集成试验，不是正式页面验收依据。
 
@@ -70,3 +72,41 @@ bash preview/启动预览.command --ui vue
 ### 原工作台公共标题栏
 
 各模块复用 `src/workbench/core/PageHeading.vue`：传入标题、可选说明、模块图标和色调，模块专属操作使用默认插槽。原界面的 CSS 尺寸统一在 `dist/style.css` 中维护，避免在业务组件重新定义标题字号、边距或图标块。顶栏固定「提醒中心」「新建任务」，创建任务继承当前清单、项目和日期；页面内不要重复添加同名入口。旧版兼容渲染继续使用相同 DOM 类名。新增页面需通过 `npm run test:layout` 并补充浏览器对齐断言。
+
+
+### v1.4.0 正式入口迁移约定（第二批）
+
+在原工作台中使用 `api/workspace-live.ts` 共享 SSE 和刷新队列；不要在新页面另造全局 EventSource。任务快照从 `workbench/workspace-projection.ts` 投影，列表分组/筛选/分页使用 `workbench/core/task-list-model.ts`。普通任务区域 keyed 更新保留节点身份；第四批：任务范围、日程边界与完成档案共享模型；任务状态/排序/完成时间范围选择改用 Vue 通用 compact picker，正式兼容 change 桥不再由旧控件增强器管理，支持 keyed patch 与导航卸载。其他旧增强表单暂保留 remount 行为。数据写入仍走授权 API，修订号必须保持。迁移边界见 [v1.4.0 清册](../docs/V1.4.0-FRONTEND-MIGRATION.md)。
+
+
+第三批：任务 API 请求构造统一在 `api/task-commands.ts`；旧正式任务适配 `classicTaskInput/classicTaskSave`，Vue 客户端直接调用 `taskCommands`。自动匹配归属字段必须省略，手动空归属传 null。已关闭/已完成 SQLite 任务只能通过状态操作重新开启编辑。弹层放置统一使用 `components/picker-placement.ts`；Vue 弹层挂载到当前 dialog 或 body，新增选择组件不得重复实现边界计算。
+
+### v1.4 第五批
+普通表单的可见选择器由 `workbench/controls/native-picker.ts` 过渡桥接 Vue 共用控件；新路由直接使用组件。`schedule-picker.css` 随设计变量同步正式 CSS。项目、日历、归档、报告素材及计划状态的共享模型详见迁移清册。原位业务事件、正式 Router 与浏览器集成验收仍待完成。
+
+第六批：独立 Router 的筛选器管理、日历复用、任务扩展字段与报告正文生成/撤销可使用 `npm run test:router-workbench` 做隔离 Chrome 检查（先运行 `npm run build`）。仅合成 SQLite；脚本不访问真实模型、微信或正式数据。支持 CHROME_BIN 指定浏览器。
+
+第七批：`npm run test:router-workbench` 新增文件暂存/事务保存/下载/移除、任务动态、通知计划以及模型设置离线保存断言。使用独立临时工作区，严禁使用真实模型密钥和渠道；连接请求由 Node 合成 mock 测试验证。当前执行环境 Chrome SIGABRT，脚本需本机重新运行。
+
+第八批：Router 消息接入及发送授权按 `/api/settings/connections` 与通知计划能力呈现。在独立预览中仅显示隔离状态，浏览器脚本验证三渠道信息与真实绑定/发送控件均不可用；合成 Node 测试验证扫码取消、钉钉启停和听记凭证，而非真实渠道。
+
+
+## 历史 Router 候选验收（v1.4 第九至十二批）
+
+默认稳定入口仍使用经典兼容层。Router 候选使用真实本地服务契约及合成工作区，不需要触及已安装的 65432 实例。构建完成后从仓库根目录运行：
+
+```sh
+npm --prefix frontend run build
+node --test test/routed-desktop-entry.test.mjs
+NIUMA_DESKTOP_ROUTED=1 NIUMA_DESKTOP_LOCAL_RELEASE=1 node database/rc-desktop-entry.mjs --self-test
+npm --prefix frontend run test:router-workbench
+NIUMA_ROUTER_FORMAL=1 npm --prefix frontend run test:router-workbench
+```
+
+最后两条分别使用预览与正式入口合成测试，临时随机端口，无真实外部接入或真实数据；两个 Chrome 测试尚因沙箱启动失败未取得通过证据。实际发布要满足 R14-10，不以临时自检替代浏览器交互验收、低频功能对账或安装包验证。详见 [迁移清册](../docs/V1.4.0-FRONTEND-MIGRATION.md)。
+
+### Vue 界面视觉基准（1.3.19 本地版）
+
+- 以实际运行的本地版为准。品牌行右侧放个人设置齿轮，顶栏铃铛进入提醒与运行，侧栏底部保留连接状态和版本。入口用 RouterLink，状态由 Vue 和 Pinia 维护。
+- 页面复用 PageHeading，颜色、字号、模块间距、统计图标和导航控件尺寸取自 src/design-tokens.css。页面采用统一的 section gap，避免统计卡再加上下外边距。任务统计使用 WorkspaceIcon。
+- 视觉回归使用独立合成库。桌面按 1360 × 850 对照旧版，窄屏和长列表运行 test:router-workbench。保留新版筛选、键盘焦点、更多操作和禁用状态。

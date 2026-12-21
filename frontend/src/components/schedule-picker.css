@@ -1,0 +1,32 @@
+.ui-calendar-head,.ui-picker-actions{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.ui-calendar-head strong{font-size:13px;font-variant-numeric:tabular-nums}
+.ui-calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px;text-align:center;margin:5px 0 7px}
+.ui-calendar-grid>span{font-size:11px;color:var(--muted);padding:3px 0}
+.ui-calendar-day{min-width:0;min-height:30px;padding:1px;border-radius:5px;font-size:12px;font-variant-numeric:tabular-nums}
+.ui-calendar-day[data-outside="true"]{color:var(--muted)}
+.ui-calendar-day[data-in-period="true"]{background:var(--active);color:#ddcefc}
+.ui-calendar-day:hover:enabled{background:var(--control-hover)}
+.ui-calendar-day[aria-current="date"]{box-shadow:inset 0 0 0 1px #7966a2}
+.ui-calendar-day[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink);font-weight:700}
+.ui-picker-fields,.ui-picker-actions{display:flex;gap:6px;flex-wrap:wrap}
+.ui-time-picker{display:grid;gap:7px;margin:5px 0 8px}
+.ui-clock-summary{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.ui-clock-value{color:var(--accent);font-size:13px;font-weight:650;font-variant-numeric:tabular-nums}
+.ui-time-parts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.ui-clock-part{display:grid;gap:4px;min-width:0;color:var(--muted);font-size:12px}
+.ui-clock-grid{position:relative;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-rows:30px;
+  gap:3px;max-height:106px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scroll-snap-type:y proximity;
+  padding:4px;border:1px solid var(--control-border);border-radius:7px;background:var(--control-bg)}
+.ui-clock-grid button{min-width:0;padding:0;color:var(--text);border-radius:4px;scroll-snap-align:start;font-variant-numeric:tabular-nums}
+.ui-clock-grid button:hover,.ui-clock-grid button:focus-visible{background:var(--control-hover)}
+.ui-clock-grid button:focus-visible{outline-offset:-2px}
+.ui-clock-grid button[aria-selected="true"]{background:var(--control-selected);color:#e8ddff}
+.ui-clock-error{color:var(--red);font-size:11px}
+.ui-clock-error:empty{display:none}
+.ui-picker-fields .field{flex:1 1 90px}
+.ui-picker-actions{justify-content:flex-end;margin-top:8px}
+.ui-picker-floating .ui-picker-actions{position:sticky;bottom:-9px;z-index:1;margin:8px -9px -9px;padding:7px 9px 9px;background:#211d2b;border-top:1px solid var(--control-border)}
+.ui-picker-actions :is(.secondary,.primary){min-height:28px;font-size:12px}
+
+.schedule-panel button{font:inherit;cursor:pointer}.schedule-panel .ui-calendar-day,.schedule-panel .ui-clock-grid button{background:transparent;border:0;color:var(--text)}.schedule-panel .ui-calendar-day[data-outside="true"]{color:var(--muted)}.schedule-panel .ui-calendar-day[data-in-period="true"]{background:var(--control-hover)}.schedule-panel .ui-calendar-day[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink);font-weight:700}.schedule-panel .ui-clock-grid button[aria-selected="true"]{background:var(--control-selected);color:#e8ddff}.schedule-panel .ui-calendar-day:hover:enabled,.schedule-panel .ui-clock-grid button:hover:enabled{background:var(--control-hover)}.schedule-panel .ui-calendar-day[aria-pressed="true"]:hover{background:var(--accent)}.schedule-panel .ui-calendar-head svg{width:14px;height:14px}.schedule-panel .ui-clock-error{display:block;color:var(--red)}.schedule-panel input{width:100%;min-width:0}.native-picker-host,.native-picker-host>.ui-popover{display:contents}.native-picker-host>.ui-popover>span[hidden]{display:none!important}.schedule-panel .ui-picker-actions{border-top:1px solid var(--control-border);padding-top:7px}.schedule-panel .ui-picker-actions button{min-height:28px;font-size:12px}.schedule-panel .ui-calendar-head .control-segment{display:flex;gap:4px}
+.schedule-panel :is(.ui-picker-actions,.ui-calendar-head) .secondary{border:1px solid var(--control-border);border-radius:var(--control-radius);background:var(--control-bg);color:var(--text);padding:5px 9px}.schedule-panel .ui-picker-actions .primary{border:1px solid transparent;border-radius:var(--control-radius);background:var(--button-primary);color:var(--accent-ink);padding:5px 10px}.schedule-panel .secondary:hover:enabled{background:var(--control-hover)}.schedule-panel .primary:hover:enabled{background:var(--button-primary-hover)}

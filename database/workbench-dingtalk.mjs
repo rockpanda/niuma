@@ -7,7 +7,7 @@ import {createIntakeAutomation} from './intake-automation.mjs';
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 const stat=p=>{try{return lstatSync(p);}catch(e){if(e.code==='ENOENT')return null;throw e;}};
 const bounded=(s,max)=>typeof s==='string'&&s.length>0&&s.length<=max&&!/[\s\p{C}]/u.test(s);
-export function createWorkbenchDingtalk(db,{workspace,fetcher=fetch,Socket=globalThis.WebSocket,clock=Date.now}={}) {
+export function createWorkbenchDingtalk(db,{workspace,receiver,fetcher=fetch,Socket=globalThis.WebSocket,clock=Date.now}={}) {
   const folder=join(workspace,'bound-channel'),file=join(folder,'dingtalk.json');
   let current=null, active=null;
   const safe=create=>{
@@ -21,18 +21,30 @@ export function createWorkbenchDingtalk(db,{workspace,fetcher=fetch,Socket=globa
   };
   function valid(v) {
     return v&&['clientId','corpId','userId'].every(k=>bounded(v[k],200))&&bounded(v.clientSecret,1024)&&
-      Number.isSafeInteger(v.enabledFrom)&&v.enabledFrom>0;
+      Number.isSafeInteger(v.enabledFrom)&&v.enabledFrom>0&&
+      (v.receiveEnabled===undefined||typeof v.receiveEnabled==='boolean');
   }
   if(safe(false)) {
     try {current=JSON.parse(readFileSync(file,'utf8'));}catch{}
     if(!valid(current))fail(409,'无法读取钉钉独立配置，未启动接收');
   }
-  const intake=createIntakeAutomation(db,{clock});
+  const intake=receiver??createIntakeAutomation(db,{clock});
   const status=()=>({...Object.fromEntries(['clientId','corpId','userId'].map(k=>[k,current?.[k]??''])),
     hasSecret:Boolean(current?.clientSecret),dingtalk:active?.status().dingtalk??(current?'paused':'unconfigured')});
-  function pause(){const prior=active;active=null;prior?.stop();return status();}
+  function persist(next){
+    safe(true);
+    const temporary=file+'.'+randomUUID()+'.tmp';
+    try{writeFileSync(temporary,JSON.stringify(next),{mode:0o600,flag:'wx'});renameSync(temporary,file);}
+    finally{rmSync(temporary,{force:true});}
+    current=next;
+  }
+  function stop(){const prior=active;active=null;prior?.stop();return status();}
+  function pause(){
+    if(current&&current.receiveEnabled!==false)persist({...current,receiveEnabled:false});
+    return stop();
+  }
   function start(config){
-    pause();
+    stop();
     let transport;
     const intakeOne=createTrustedChannelIntake({binding:{channel:'dingtalk',account:config.userId,corp:config.corpId,bot:config.clientId},
       enabledFrom:config.enabledFrom,clock,receive:intake.receive});
@@ -50,14 +62,15 @@ export function createWorkbenchDingtalk(db,{workspace,fetcher=fetch,Socket=globa
     const {clientId,corpId,userId}=body;
     const same=current&&clientId===current.clientId&&corpId===current.corpId&&userId===current.userId;
     const clientSecret=body.clientSecret===''&&same?current.clientSecret:body.clientSecret;
-    const next={clientId,clientSecret,corpId,userId,enabledFrom:same?current.enabledFrom:clock()};
+    const next={clientId,clientSecret,corpId,userId,enabledFrom:same?current.enabledFrom:clock(),receiveEnabled:true};
     if(!valid(next))fail(400,'请核对钉钉应用及本人 ID，变更绑定须重新填写密钥');
-    safe(true);
-    const temporary=file+'.'+randomUUID()+'.tmp';
-    try{writeFileSync(temporary,JSON.stringify(next),{mode:0o600,flag:'wx'});renameSync(temporary,file);}
-    finally{rmSync(temporary,{force:true});}
-    current=next;
+    persist(next);
     return start(next);
   }
-  return {status,pause,saveAndStart};
+  function boot(){
+    // Legacy files cannot prove that the last session was enabled rather than paused.
+    if(!active&&current?.receiveEnabled===true)return start(current);
+    return status();
+  }
+  return {status,pause,stop,boot,saveAndStart};
 }

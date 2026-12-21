@@ -52,6 +52,13 @@ test('真实 HTTP 预览：登录、来源隔离、版本冲突和工作报告',
  assert.equal(view.report.draft.body,'人工正文');
  assert.equal(view.report.materials.items[0].number,task.number);
  assert.equal(view.tasks[0].status,'done');
+ // Routed preview must carry archived catalog metadata too, so it can keep
+ // completion history without showing archived tasks in active lists.
+ const {createCatalogService}=await import('../database/catalog-service.mjs');
+ createCatalogService(db,{clock:now}).archiveList(list.id);
+ const archived=await (await read('/api/workspace',{headers:{cookie}})).json();
+ assert.ok(archived.lists.find(row=>row.id===list.id)?.archivedAt);
+ assert.equal(archived.tasks.find(row=>row.id===task.id)?.status,'done');
 });
 
 test('Vue 预览仅提供构建资源，沿用本机授权和业务 API',gate,async t=>{

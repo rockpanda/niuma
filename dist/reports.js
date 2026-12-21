@@ -158,7 +158,7 @@ function applySqliteBodyResult(entry,before,{report,canUndo,state,materials}) {
   if(materials)entry.materials=materials;
   if(sqliteReportActive(entry))reportState.text=entry.text;
   const msg=typeof isLocalDesktopLaunch==="function"&&isLocalDesktopLaunch()?"已按模板更新正文，保留人工文字，未发布。":"已更新正文，保留人工文字，未发送。";
-  entry.bodyNotice=({updated:msg,unchanged:typeof isLocalDesktopLaunch==="function"&&isLocalDesktopLaunch()?"素材与模板未变，正文未改。":"素材与上次一致，正文未改。",empty:"本期没有工作素材，正文未改。",undone:"已恢复上次更新前的正文。"})[state]??"";
+  entry.bodyNotice=globalThis.NiumaBoardUI?.reportBodyNotice?.(state,typeof isLocalDesktopLaunch==="function"&&isLocalDesktopLaunch())??({updated:msg,unchanged:typeof isLocalDesktopLaunch==="function"&&isLocalDesktopLaunch()?"素材与模板未变，正文未改。":"素材与上次一致，正文未改。",empty:"本期没有工作素材，正文未改。",undone:"已恢复上次更新前的正文。",edited:"已应用 AI 写作建议，其他段落保持不变。"})[state]??"";
 }
 async function openSqliteReportGeneration() {
   const entry=sqliteReportEntry();
@@ -172,7 +172,7 @@ async function openSqliteReportGeneration() {
   modal("更新正文",'<p class="settings-note" id="report-generation-status" role="status">正在读取本期素材和写作模板…</p>');
   const initial=$("report-generation-status");
   let plan;
-  try{plan=await workbenchSqliteRequest(target,{action:"prepare",...request});}
+  try{plan=await workbenchSqliteRequest(target,globalThis.NiumaBoardUI?.reportCommands?.prepare(request).body??{action:"prepare",...request});}
   catch(error){if(initial?.isConnected)initial.textContent=error.message;return;}
   if(!initial?.isConnected||!unchanged())return;
   modal("更新正文",'<form class="collab-form" id="report-generation-form">'+
@@ -206,7 +206,7 @@ async function openSqliteReportGeneration() {
     button.disabled=true;$("report-update-local").disabled=true;$("report-update-save-template").disabled=true;
     status.textContent="正在生成 AI 草稿…";
     let result;
-    try{result=await workbenchSqliteRequest(target,{action:"generate",token:plan.token});}
+    try{result=await workbenchSqliteRequest(target,globalThis.NiumaBoardUI?.reportCommands?.generate(plan.token).body??{action:"generate",token:plan.token});}
     catch(error){if(status.isConnected){status.textContent=error.message+" 原正文未改。";$("report-update-local").disabled=false;$("report-update-save-template").disabled=false;}return;}
     if(!status.isConnected||!unchanged())return;
     modal("核对 AI 草稿",'<form class="collab-form" id="report-apply-form">'+
@@ -220,12 +220,56 @@ async function openSqliteReportGeneration() {
       if(!unchanged()){state.textContent="草稿有变化，请重新生成。";return;}
       button.disabled=true;
       try{
-        const done=await workbenchSqliteRequest(target,{action:"apply",token:plan.token});
+        const done=await workbenchSqliteRequest(target,globalThis.NiumaBoardUI?.reportCommands?.apply(plan.token).body??{action:"apply",token:plan.token});
         applySqliteBodyResult(entry,entry.text,done);
         dialog.close();if(sqliteReportActive(entry))renderPanel();
       }catch(error){if(state.isConnected)state.textContent=error.message;}
       finally{button.disabled=false;}
     };
+  };
+}
+async function openSqliteReportAssist(){
+  const entry=sqliteReportEntry(),editor=$("report-text");
+  if(!entry.loaded||entry.conflict||entry.updatingBody||!editor||!entry.text.trim())return;
+  let start=editor.selectionStart,end=editor.selectionEnd;
+  const original=entry.text;
+  if(start===end){
+    start=0;end=original.length;
+    const marker="【本期工作汇总】",tail="【工作汇总结束】",from=original.indexOf(marker),to=original.indexOf(tail);
+    if(from>=0&&to>from+marker.length){start=from+marker.length;end=to;while(/\s/u.test(original[start]??""))start++;while(end>start&&/\s/u.test(original[end-1]))end--;}
+  }
+  if(!original.slice(start,end).trim())return toast("请先选择正文段落");
+  await saveSqliteReport(entry);
+  if(!sqliteReportActive(entry)||entry.error||entry.text!==original||entry.stored!==original)return;
+  const revision=entry.revision,request={kind:entry.type,day:entry.day,expectedRevision:revision,start,end},target="/api/reports/manual-ai";
+  const unchanged=()=>sqliteReportActive(entry)&&entry.revision===revision&&entry.text===original&&entry.stored===original;
+  modal("AI 写作",'<form id="report-assist-form" class="collab-form">'+field("写作方式",'<select id="report-assist-mode"><option value="polish">润色</option><option value="rewrite">重写</option><option value="expand">扩写</option></select>')+field("将处理的正文",'<textarea rows="8" readonly>'+esc(original.slice(start,end))+'</textarea>')+'<p id="report-assist-status" class="settings-note" role="status"></p><div class="modal-foot"><button type="submit" class="primary">核对并继续</button></div></form>');
+  $("report-assist-form").onsubmit=async event=>{
+    event.preventDefault();const status=$("report-assist-status"),button=event.submitter,mode=$("report-assist-mode").value;
+    if(!unchanged())return status.textContent="草稿已变化，请重新打开。";
+    button.disabled=true;
+    try{
+      const proposal=await workbenchSqliteRequest(target,globalThis.NiumaBoardUI?.reportCommands?.assist({kind:request.kind,day:request.day,expectedRevision:request.expectedRevision},mode,start,end).body??{action:"prepare-assist",mode,...request});
+      if(!status.isConnected||!unchanged())return;
+      modal("确认 AI "+reportActions[mode],'<div class="collab-form"><p class="settings-note">将使用 '+esc(proposal.destination.label)+'（'+esc(proposal.destination.host)+'）处理以下正文，不发送微信。</p>'+field("正文",'<textarea rows="8" readonly>'+esc(proposal.text)+'</textarea>')+(proposal.material?'<details><summary>查看用于扩写的本期工作素材</summary>'+field("素材",'<textarea rows="8" readonly>'+esc(proposal.material)+'</textarea>')+'</details>':'')+'<p class="settings-note" id="report-assist-status" role="status"></p><div class="modal-foot"><button type="button" class="primary" id="report-assist-generate">生成建议</button></div></div>');
+      $("report-assist-generate").onclick=async ev=>{
+        const current=$("report-assist-status"),generate=ev.currentTarget;
+        if(!unchanged())return current.textContent="草稿已变化，请重新打开。";
+        generate.disabled=true;current.textContent="正在生成建议…";
+        try{
+          const result=await workbenchSqliteRequest(target,globalThis.NiumaBoardUI?.reportCommands?.generate(proposal.token).body??{action:"generate",token:proposal.token});
+          if(!current.isConnected||!unchanged())return;
+          modal("核对 AI 写作建议",'<form class="collab-form" id="report-assist-apply">'+field("原文",'<textarea rows="6" readonly>'+esc(proposal.text)+'</textarea>')+field("建议",'<textarea rows="8" readonly>'+esc(result.text)+'</textarea>')+'<p class="settings-note" id="report-assist-status" role="status"></p><div class="modal-foot"><button type="submit" class="primary">应用建议</button></div></form>');
+          $("report-assist-apply").onsubmit=async applyEvent=>{
+            applyEvent.preventDefault();const feedback=$("report-assist-status"),apply=applyEvent.submitter;
+            if(!unchanged())return feedback.textContent="草稿已变化，未覆盖。";
+            apply.disabled=true;
+            try{const done=await workbenchSqliteRequest(target,globalThis.NiumaBoardUI?.reportCommands?.apply(proposal.token).body??{action:"apply",token:proposal.token});applySqliteBodyResult(entry,original,done);dialog.close();if(sqliteReportActive(entry))renderPanel();}
+            catch(error){if(feedback.isConnected)feedback.textContent=error.message;}finally{apply.disabled=false;}
+          };
+        }catch(error){if(current.isConnected)current.textContent=error.message+" 原稿未改动，请关闭后重试。";}
+      };
+    }catch(error){if(status.isConnected)status.textContent=error.message;}finally{button.disabled=false;}
   };
 }
 async function changeSqliteReportBody(action) {
@@ -242,8 +286,9 @@ async function changeSqliteReportBody(action) {
       if(entry.error||entry.text!==entry.stored) return;
     }
     const before=entry.text;
-    const {report,canUndo,state,materials}=await workbenchSqliteRequest("/api/reports/body-update",
-      {kind:entry.type,day:entry.day,expectedRevision:entry.revision,action});
+    const context={kind:entry.type,day:entry.day,expectedRevision:entry.revision};
+    const command=globalThis.NiumaBoardUI?.reportCommands?.body(context,action)??{path:"/api/reports/body-update",body:{...context,action}};
+    const {report,canUndo,state,materials}=await workbenchSqliteRequest(command.path,command.body);
     applySqliteBodyResult(entry,before,{report,canUndo,state,materials});
   } catch(error) {
     if(error.status===409){entry.conflict=true;entry.error="报告已在其他页面修改，未覆盖服务器。";}
@@ -882,14 +927,15 @@ function reportItemModel(row) {
 function reportWorkspaceModel() {
   const {type,day}=reportState, {start,end}=reportPeriod(type,day);
   const review=reviewReport(), {included,omitted}=review, groups=reportReviewGroups(review);
-  const current=groups.find(group=>group.id===reportReviewGroup)??groups.find(group=>group.id==="issues")??groups[0];
+  const shared=globalThis.NiumaBoardUI?.materialPage?.(groups,reportReviewGroup,reportReviewPage,reportPageSize,"issues");
+  const current=shared?shared.current:groups.find(group=>group.id===reportReviewGroup)??groups.find(group=>group.id==="issues")??groups[0];
   if(reportReviewGroup!==current?.id) {reportReviewGroup=current?.id??"";reportReviewPage=0;}
   const categories=groups.map(({id,glyph,title,rows})=>({id,glyph,title,count:rows.length}));
-  const pages=current?Math.ceil(current.rows.length/reportPageSize):0;
-  if(current) reportReviewPage=Math.max(0,Math.min(reportReviewPage,pages-1));
-  const first=reportReviewPage*reportPageSize;
+  const pages=shared?.pages??(current?Math.ceil(current.rows.length/reportPageSize):0);
+  if(current) reportReviewPage=shared?.page??Math.max(0,Math.min(reportReviewPage,pages-1));
+  const first=shared?.first??reportReviewPage*reportPageSize;
   const group=current?{id:current.id,glyph:current.glyph,title:current.title,count:current.rows.length,pages,page:reportReviewPage,first,
-    rows:current.rows.slice(first,first+reportPageSize).map(reportItemModel)}:null;
+    rows:(shared?.rows??current.rows.slice(first,first+reportPageSize)).map(reportItemModel)}:null;
   const tasks=included.flatMap(row=>[row,...row.merged]).filter(row=>row.taskId);
   const hasText=Boolean(reportState.text.trim());
   const entry=sqliteReporting()?sqliteReportEntry(type,day):null;
@@ -897,7 +943,7 @@ function reportWorkspaceModel() {
     hearingNotice:reportHearingSyncNotice,updateNotice:weeklyUpdateNotice,writing:reportState.phase==="write",text:reportState.text,
     bodyNotice:entry?entry.bodyNotice:reportBodyNoticeText(review),hasText,generating:entry?entry.updatingBody:Boolean(reportBodyJob),
     generationLabel:entry?(entry.updatingBody?"正在更新…":"更新正文"):reportBodyJob?.id===reportBodyKey()?"正在更新…":hasText?"更新正文":"生成"+reportNames[type],
-    sqlite:Boolean(entry),bodyReadOnly:entry?!entry.loaded||entry.updatingBody:false,saveStatus:entry?sqliteReportStatus(entry):"",saveDisabled:entry?entry.saving||entry.conflict||entry.text===entry.stored:false,bodyUpdateDisabled:entry?!entry.loaded||entry.updatingBody||entry.conflict:false,
+    localDesktop:Boolean(entry)&&typeof isLocalDesktopLaunch==="function"&&isLocalDesktopLaunch(),sqlite:Boolean(entry),bodyReadOnly:entry?!entry.loaded||entry.updatingBody:false,saveStatus:entry?sqliteReportStatus(entry):"",saveDisabled:entry?entry.saving||entry.conflict||entry.text===entry.stored:false,bodyUpdateDisabled:entry?!entry.loaded||entry.updatingBody||entry.conflict:false,
     candidate:candidateModel(entry),
     integrationNote:entry?(entry.error||"素材自动汇总；AI 生成与微信发送待正式联调。"):"",
     canUndo:entry?allowSqliteUndo(entry):reportCanUndo(),updating:weeklyUpdating,canSaveSupplement:type==="day"&&Boolean(reportState.extras.length),
@@ -1086,6 +1132,7 @@ function refreshReportWriting(saved=true) {
     if(status) status.textContent=sqliteReportStatus(entry);
     const copy=$("copy-report");
     if(copy) {copy.hidden=false;copy.disabled=!reportState.text.trim();}
+    const assist=$("report-assist");if(assist)assist.disabled=!entry.loaded||entry.updatingBody||entry.conflict||!entry.text.trim();
     const save=$("report-save-draft");if(save)save.disabled=!entry.loaded||entry.saving||entry.updatingBody||entry.conflict||entry.text===entry.stored;
     const editor=$("report-text");if(editor)editor.readOnly=!entry.loaded||entry.updatingBody;
     const update=$("report-week-generate");if(update){
@@ -1547,6 +1594,7 @@ document.addEventListener("click",async event=>{
   if(button?.id==="weekly-update") return updateReportData();
   if(view!=="reports"||!button) return;
   if(sqliteReporting()&&button.id.startsWith("report-candidate-")) return actSqliteCandidate(button.id.slice("report-candidate-".length));
+  if(sqliteReporting()&&button.id==="report-assist")return openSqliteReportAssist();
   if(sqliteReporting()&&button.id==="report-week-generate") return typeof isLocalDesktopLaunch==="function"&&isLocalDesktopLaunch()?openSqliteReportGeneration():changeSqliteReportBody("refresh");
   if(sqliteReporting()&&button.id==="report-body-undo") return changeSqliteReportBody("undo");
   if(sqliteReporting()&&button.id==="report-save-draft") {const entry=sqliteReportEntry();clearTimeout(entry.timer);return void saveSqliteReport(entry);}

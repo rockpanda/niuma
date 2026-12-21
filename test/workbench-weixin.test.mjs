@@ -137,3 +137,30 @@ test('微信任务列表先排除完成和关闭再分页，按编号仍可查�
   assert.match(query('查询 #'+done.number).text,/已完成/);
   assert.match(query('查询 #'+closed.number).text,/已关闭/);
 });
+
+test('旧二维码的取消请求不会中断新扫码，拒绝并发申请且过期状态不会写入绑定',async t=>{
+  const [{createWorkbenchWeixin},{openDatabase}]=await Promise.all([import('../database/workbench-weixin.mjs'),import('../database/sqlite.mjs')]);
+  const workspace=await mkdtemp(join(tmpdir(),'niuma-weixin-pairing-'));
+  const db=openDatabase(':memory:');
+  let qrCalls=0;let release;
+  const first=new Promise(r=>release=r);
+  const runtime=createWorkbenchWeixin(db,{workspace,fetcher:async(url)=>{
+    const endpoint=new URL(url).pathname.split('/').at(-1);
+    if(endpoint==='get_bot_qrcode'){
+      if(++qrCalls===1)await first;
+      return Response.json({qrcode:'synthetic-qr-'+qrCalls,qrcode_img_content:'https://example.invalid/qr'});
+    }
+    if(endpoint==='get_qrcode_status')return Response.json({status:'expired'});
+    assert.fail('unexpected remote request');
+  }});
+  t.after(async()=>{runtime.stop();db.close();await rm(workspace,{recursive:true,force:true});});
+  const pending=runtime.begin({handoffConfirmed:true});
+  await assert.rejects(runtime.begin({handoffConfirmed:true}),{status:409});
+  release();const old=await pending;
+  const next=await runtime.begin({handoffConfirmed:true});
+  runtime.cancel({id:old.id});
+  assert.equal((await runtime.poll({id:old.id})).status,'expired');
+  assert.equal((await runtime.poll({id:next.id})).status,'expired');
+  assert.equal(runtime.status().state,'unbound');
+  assert.equal(qrCalls,2);
+});

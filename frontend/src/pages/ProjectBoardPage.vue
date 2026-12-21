@@ -1,15 +1,21 @@
 <script setup lang="ts">
+import { useConfirm } from '../components/use-confirm'
+const confirmAction = useConfirm()
+import PageHeading from '../workbench/core/PageHeading.vue'
 import { computed, nextTick, onBeforeUnmount, reactive, ref } from 'vue'
 import { RouterLink,useRoute,useRouter } from 'vue-router'
 import { api } from '../api/client'
 import type { CatalogEntry,ProjectInput,Task,TaskInput,TaskStatus } from '../api/types'
 import { statusLabels,useWorkspace } from '../stores/workspace'
 import { usePreferences } from '../stores/preferences'
+import { catalogTasks,boardTaskScope,groupBoardTasks } from '../workbench/catalog/project-model'
+import { taskViewFields } from '../composables/task-views'
 import { today } from '../composables/dates'
 import UiButton from '../components/UiButton.vue'
 import UiSelect from '../components/UiSelect.vue'
 import WorkspaceIcon from '../components/WorkspaceIcon.vue'
 import TaskEditor from '../components/TaskEditor.vue'
+import type {AttachmentDraft} from '../api/attachment-commands'
 import ProjectEditor from '../components/ProjectEditor.vue'
 
 const store=useWorkspace(),route=useRoute(),router=useRouter(),preferences=usePreferences()
@@ -30,12 +36,14 @@ const limits=reactive({todo:pageSize,doing:pageSize,waiting:pageSize,done:pageSi
 const newTitles=reactive({todo:'',doing:'',waiting:'',done:''})
 const projects=computed(()=>store.data?.projects.filter(x=>!x.deletedAt&&!x.archivedAt)??[])
 const lists=computed(()=>store.data?.lists.filter(x=>!x.deletedAt&&!x.archivedAt)??[])
-const activeListIds=computed(()=>new Set(lists.value.map(item=>item.id)))
 const currentProject=computed(()=>projects.value.find(item=>item.id===project.value))
-const rows=computed(()=>(store.data?.tasks??[]).filter(task=>
-  task.deletedAt===null&&task.status!=='closed'&&(!task.listId||activeListIds.value.has(task.listId))&&
-  (project.value==='*'||(task.projectId??'')===project.value) &&
-  (list.value==='*'||(task.listId??'')===list.value)))
+const boardRows=computed(()=>{
+  const source=store.data?.tasks??[],byId=new Map(source.map(task=>[task.id,task]))
+  const active=catalogTasks(source.map(taskViewFields),store.data?.lists??[])
+  const compare=sort()
+  return boardTaskScope(active,project.value,list.value,(a,b)=>compare(byId.get(a.id)!,byId.get(b.id)!))
+})
+const rows=computed(()=>{const byId=new Map((store.data?.tasks??[]).map(task=>[task.id,task]));return boardRows.value.map(task=>byId.get(task.id)!)})
 const sort=()=>{
   const rank=(t:Task)=>({high:0,medium:1,low:2,none:3}[t.priority as 'high'|'medium'|'low'|'none']??3)
   return (a:Task,b:Task)=>{
@@ -44,7 +52,7 @@ const sort=()=>{
     return preferences.settings.taskSort==='newest'?recent:preferences.settings.taskSort==='date'?date||recent:rank(a)-rank(b)||date||recent
   }
 }
-const lanes=computed(()=>stages.map(stage=>({stage,items:rows.value.filter(task=>task.status===stage).sort(sort())})))
+const lanes=computed(()=>{const groups=groupBoardTasks(boardRows.value),byId=new Map(rows.value.map(task=>[task.id,task]));return stages.map(stage=>({stage,items:groups[stage].map(task=>byId.get(task.id)!)}))})
 const assignment=ref<{assigned:number;remaining:number;batchId:string|null}|null>(null)
 const assignmentTip=ref('')
 const allowAssign=computed(()=>project.value===''&&rows.value.some(task=>task.status!=='done')&&projects.value.some(p=>!p.status||['active','planned'].includes(p.status)))
@@ -97,10 +105,10 @@ function openEditor(value:NonNullable<typeof editor.value>){
 function close(){dialog.value?.close();editor.value=null;store.editing=false}
 function cancel(){if(!store.busy){close();void store.refresh(true,true)}}
 onBeforeUnmount(()=>{if(editor.value)close()})
-async function saveTask(input:TaskInput){
+async function saveTask(input:TaskInput,attachments?:AttachmentDraft){
   const value=editor.value
   if(value?.kind!=='task')return
-  await store.write(()=>value.task?api.updateTask(value.task,input):api.createTask(input),value.task?'任务已保存。':'任务已创建。',close)
+  await store.write(()=>value.task?api.updateTask(value.task,input,attachments):api.createTask(input,attachments),value.task?'任务已保存。':'任务已创建。',close)
 }
 async function saveProject(input:ProjectInput){
   const current=editor.value
@@ -109,9 +117,11 @@ async function saveProject(input:ProjectInput){
   const saved=await store.write(async()=>{const response=current.project?await api.updateProject(current.project.id,input):await api.createProject(input);projectId=response.project.id},current.project?'项目已保存。':'项目已创建。',close)
   if(saved&&projectId&&!current.project){void router.replace({query:{project:projectId}})}
 }
-async function assign(){
+async function assign(useAi=false){
+  const target=useAi?store.data?.projectAi:null
+  if(useAi&&(!target||!await confirmAction('先按项目特征在本机归类，其余待判断任务标题、描述与项目名称及描述发送至 '+target.label+'（'+target.host+'）。仅采用有唯一证据的匹配，已人工归类和私人任务不改。确认继续？')))return
   assignment.value=null;assignmentTip.value=''
-  await store.write(async()=>{assignment.value=await api.assignBoardTasks();assignmentTip.value='已归入项目 '+assignment.value.assigned+' 项 · '+assignment.value.remaining+' 项保留未分配。'},'未分配任务归类已检查。')
+  await store.write(async()=>{assignment.value=await api.assignBoardTasks(target?.target);assignmentTip.value='已归入项目 '+assignment.value.assigned+' 项 · '+assignment.value.remaining+' 项保留未分配。'},'未分配任务归类已检查。')
 }
 async function undo(){
   const id=assignment.value?.batchId
@@ -132,15 +142,13 @@ function projectLabel(task:Task){return project.value==='*'&&task.projectId?name
 
 <template>
   <section ref="board" class="page board-page">
-    <header class="page-heading board-heading">
-      <div class="board-heading-identity"><span class="board-mark"><WorkspaceIcon name="board"/></span><div><h1>项目看板</h1><p v-if="project!=='*'" class="muted">{{ currentProject?.name||(project?'项目已不可用':'未分配项目') }}</p></div></div>
-      <UiButton variant="primary" :disabled="store.busy||store.editing" @click="openEditor({kind:'task'})"><WorkspaceIcon name="plus"/>新建任务</UiButton>
-    </header>
+    <PageHeading class="board-heading" title="项目看板" :summary="project==='*'?'':currentProject?.name||(project?'项目已不可用':'未分配项目')" glyph="board" tone="planning"><UiButton variant="primary" :disabled="store.busy||store.editing" @click="openEditor({kind:'task'})"><WorkspaceIcon name="plus"/>新建任务</UiButton></PageHeading>
     <div class="board-tools">
       <UiSelect class="board-filter" label="项目" :model-value="project" :options="[{value:'*',label:'全部项目'},{value:'',label:'未分配项目'},...projects.map(item=>({value:item.id,label:item.name}))]" :disabled="store.busy||store.editing" @update:model-value="setFilter('project',$event)" />
       <UiSelect class="board-filter" label="清单" :model-value="list" :options="[{value:'*',label:'全部清单'},{value:'',label:'收集箱'},...lists.map(item=>({value:item.id,label:item.name}))]" :disabled="store.busy||store.editing" @update:model-value="setFilter('list',$event)" />
       <UiButton :disabled="store.busy||store.editing" @click="openEditor({kind:'project'})"><WorkspaceIcon name="plus"/>新建项目</UiButton>
-      <UiButton v-if="allowAssign" :disabled="store.busy||store.editing" @click="assign"><WorkspaceIcon name="layers"/>归类未分配任务</UiButton>
+      <UiButton v-if="allowAssign" :disabled="store.busy||store.editing" @click="assign()"><WorkspaceIcon name="layers"/>归类未分配任务</UiButton>
+      <UiButton v-if="allowAssign&&store.data?.projectAi" :disabled="store.busy||store.editing" @click="assign(true)">AI 辅助归类</UiButton>
       <RouterLink v-if="currentProject" class="ui-button" :to="{name:'projects',query:{project:currentProject.id}}">项目概要</RouterLink>
       <UiButton v-if="currentProject" :disabled="store.busy||store.editing" @click="openEditor({kind:'project',project:currentProject})"><WorkspaceIcon name="edit"/>编辑项目</UiButton>
     </div>

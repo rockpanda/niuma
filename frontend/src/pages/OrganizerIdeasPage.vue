@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageHeading from '../workbench/core/PageHeading.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { organizerApi, type Idea, type Category } from '../api/organizer'
 import { useWorkspace } from '../stores/workspace'
@@ -64,7 +65,7 @@ function create(){
 </script>
 <template>
   <section class="page">
-    <div class="page-heading"><div><h1>灵感与资料库</h1><p>收集方案、客户需求与技术案例，可转成任务继续跟进。</p></div><div><button class="ui-button ui-button--primary" :disabled="busy || hasDraft" @click="edit()">新建记录</button> <button class="ui-button ui-button--secondary" :disabled="Boolean(categoryForm)" @click="managing=!managing">管理分类</button></div></div>
+    <PageHeading title="灵感与资料库" summary="收集方案、客户需求与技术案例，可转成任务继续跟进。" glyph="spark" tone="knowledge"><div><button class="ui-button ui-button--primary" :disabled="busy || hasDraft" @click="edit()">新建记录</button> <button class="ui-button ui-button--secondary" :disabled="Boolean(categoryForm)" @click="managing=!managing">管理分类</button></div></PageHeading>
     <p v-if="error" role="alert">{{ error }}</p><p v-if="notice" role="status">{{ notice }} <RouterLink v-if="notice.includes('#')" :to="{path:'/tasks',query:{q:'#'+taskNumber}}">查看任务</RouterLink></p>
     <section v-if="managing" class="editor-panel">
       <div class="section-heading"><h2>分类管理</h2><button class="ui-button ui-button--secondary" @click="categoryForm={id:'',revision:0,name:''}">新建分类</button></div>

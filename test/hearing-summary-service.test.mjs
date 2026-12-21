@@ -24,3 +24,33 @@ test('纪要修改后，迟到模型结果不再展示',async t=>{
  const svc=f.make(async()=>{f.intake.updateMeeting({id:'demo',expectedRevision:f.row.revision,title:'新标题',summary:'新纪要'});return {items:[{category:'待办',excerpt:'整理部署清单'}]};});
  await assert.rejects(svc.summarize(f.args),{status:409});
 });
+test('带问题的听记问询允许无依据，拒绝无原文证据及模型配置变化',async t=>{
+  const f=setup(t);let target='first';
+  let seen;
+  const service=createHearingSummaryService(f.db,{resolveTarget:()=>({target}),assist:async(frame,signal,context)=>{
+    seen={frame,context};return {items:[{category:'依据',excerpt:'需要确认迁移范围'}]};
+  }});
+  const args={...f.args,target,question:'迁移范围是什么'};
+  const result=await service.summarize(args,43210);assert.match(result.text,/需要确认迁移范围/);
+  assert.equal(seen.frame.question,args.question);assert.equal(seen.context.port,43210);
+  const unknown=createHearingSummaryService(f.db,{resolveTarget:()=>({target}),assist:async()=>({items:[]})});
+  assert.match((await unknown.summarize(args)).text,/未找到/);
+  await assert.rejects(unknown.summarize({...args,question:' '}),{status:400});
+  const stale=createHearingSummaryService(f.db,{resolveTarget:()=>({target}),assist:async()=>{target='second';return {items:[]};}});
+  await assert.rejects(stale.summarize(args),{status:409});
+  await assert.rejects(service.summarize(args),{status:409});
+  assert.equal(f.db.prepare('SELECT count(*) n FROM tasks').get().n,0);
+});
+
+test('听记问询取消后丢弃迟到内容，允许同一纪要重试',async t=>{
+  const {make,args}=setup(t);
+  const controller=new AbortController();
+  let calls=0,aborted=false;
+  const service=make(async(_,signal)=>{
+    if(++calls===1){controller.abort();aborted=signal.aborted;}
+    return {items:[{category:'待办',excerpt:'整理部署清单'}]};
+  });
+  await assert.rejects(service.summarize(args,12345,controller.signal),{status:409});
+  assert.equal(aborted,true);
+  assert.match((await service.summarize(args,12345)).text,/整理部署清单/);
+});

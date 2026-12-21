@@ -4,6 +4,14 @@ import type { WechatReminderSettingsModel } from './types'
 const props=defineProps<{ model: WechatReminderSettingsModel }>()
 const weekly=computed(()=>props.model.failed?null:props.model.reports.find(row=>row.kind==='weekly'))
 const weekdays = ['周日','周一','周二','周三','周四','周五','周六']
+const daily=computed(()=>props.model.failed?null:props.model.reports.find(row=>row.kind==='daily'))
+const authorization=computed(()=>props.model.failed?null:props.model.reportAuthorization)
+const reportState=computed(()=>{
+  const a=authorization.value
+  if(a?.enabled)return a.connected?'自动发送已授权':'已授权，等待微信连接'
+  if(a?.ready)return '待确认自动发送授权'
+  return ({WECHAT_UNCONFIGURED:'请先绑定微信',MODEL_UNCONFIGURED:'请在个人设置配置报告写作模型',SCHEDULE_DISABLED:'尚未启用日报或周报计划',SETTINGS_INVALID:'授权或模型配置无法读取'} as Record<string,string>)[a?.reason??'']??'自动发送未开启'
+})
 </script>
 <template>
   <template v-if="model.failed">
@@ -31,7 +39,7 @@ const weekdays = ['周日','周一','周二','周三','周四','周五','周六'
     </section>
     <section class="wechat-weekly-settings"><label class="toggle-field"><input type="checkbox" name="brief" :checked="model.brief">每日任务简报</label>
       <div class="fields"><label class="field"><span>发送时间</span><input name="clock" type="time" required :value="model.clock"></label></div>
-      <p class="settings-note">汇总今日完成、待办与明日安排。{{ model.localDesktop ? "" : "启用 AI 日报时，自动发送实例不重复发送简报。" }}</p>
+      <p class="settings-note">汇总今日完成、待办与明日安排。{{ model.localDesktop ? (model.briefSuppressed ? "同一时间的 AI 日报已获授权，将替代该时段简报。" : "与 AI 日报同一时间时，授权后的 AI 日报优先。") : "启用 AI 日报时，自动发送实例不重复发送简报。" }}</p>
     </section>
     <p role="status" id="wechat-reminders-status" class="settings-note">{{ model.status }}</p>
     <div class="modal-foot"><button v-if="model.back" type="button" class="secondary" id="wechat-notification-back">返回</button><button class="primary" type="submit">保存通知设置</button></div>
@@ -45,6 +53,29 @@ const weekdays = ['周日','周一','周二','周三','周四','周五','周六'
       <label class="field"><span>时间</span><input name="weeklyClock" type="time" required :value="weekly.clock"></label>
       <button class="secondary weekly-plan-save" type="submit">保存每周计划</button>
     </div>
-    <p class="settings-note" id="weekly-release-plan-status" role="status">仅保存计划，不自动发布周报。</p>
+    <p class="settings-note" id="weekly-release-plan-status" role="status">保存时间不会自动授权发送；修改已授权计划后需要重新确认。</p>
   </form>
+  <section v-if="!model.failed&&model.localDesktop&&daily&&weekly" class="weekly-plan-form report-delivery-settings" aria-labelledby="report-delivery-heading">
+    <header class="weekly-plan-heading"><h3 id="report-delivery-heading">AI 报告自动发送</h3><span class="report-auth-state">{{ reportState }}</span></header>
+    <form id="report-delivery-plan-form" class="report-delivery-controls">
+      <label class="toggle-field"><input name="daily" type="checkbox" :checked="daily.enabled">每日报告</label>
+      <label class="field"><span>时间</span><input name="dailyClock" type="time" required :value="daily.clock"></label>
+      <label class="toggle-field"><input name="weekly" type="checkbox" :checked="weekly.enabled">每周报告</label>
+      <details class="report-template-settings full">
+        <summary>日报模板</summary>
+        <label class="field full"><span>日报栏目和写法</span><textarea name="dailyTemplate" rows="7" maxlength="4000" :value="daily.template"></textarea></label>
+      </details>
+      <details class="report-template-settings full">
+        <summary>周报模板</summary>
+        <label class="field full"><span>周报栏目和写法</span><textarea name="weeklyTemplate" rows="7" maxlength="4000" :value="weekly.template"></textarea></label>
+      </details>
+      <div class="report-rule-actions full"><button type="submit" class="secondary">保存报告规则</button></div>
+    </form>
+    <p class="settings-note">发送前使用对应报告模板和已配置 AI 模型生成正文。保存规则不发送消息，必须单独授权；授权后在罗盘运行时按计划自动执行。</p>
+    <div class="report-auth-actions">
+      <button v-if="authorization?.enabled" type="button" class="secondary" id="report-delivery-revoke">停用自动发送</button>
+      <button v-else type="button" class="primary" id="report-delivery-authorize" :disabled="!authorization?.ready">确认自动发送</button>
+      <p id="report-delivery-status" class="settings-note" role="status"></p>
+    </div>
+  </section>
 </template>

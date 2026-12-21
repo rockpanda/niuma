@@ -1,19 +1,10 @@
+@import './design-tokens.css';
+@import './components/schedule-picker.css';
 :root {
-  color-scheme: dark;
-  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+  font-family: var(--font-ui);
   font-size: 15px;
-  color: #eeeef5;
-  background: #15151d;
-  --bg: #15151d;
-  --sidebar: #111119;
-  --surface: #1d1d27;
-  --surface-raised: #242331;
-  --line: #33333f;
-  --muted: #aaa9b9;
-  --accent: #b4a5f8;
-  --accent-ink: #1c1632;
-  --green: #80d2b6;
-  --radius: 12px;
+  color: var(--text);
+  background: var(--bg);
 }
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; min-width: 320px; }
@@ -180,37 +171,20 @@ progress { width: 100%; height: 6px; accent-color: var(--accent); }
 
 /* Shared floating controls. Popovers remain inside the CSP-safe document flow. */
 .ui-popover { position: relative; }
+.ui-popover-compact { display: inline-flex; max-width: 100%; }
+.picker-label-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ui-popover-compact .picker-trigger { height: var(--control-height); border-radius: var(--control-radius); border-color: var(--control-border); background: var(--control-bg); padding-inline: 10px; font-size: 12px; }
+.ui-popover-compact .picker-trigger:hover:not(:disabled), .ui-popover-compact .picker-trigger.picker-open { background: var(--control-hover); border-color: var(--accent); }
 .picker-trigger { display: flex; align-items: center; justify-content: space-between; gap: 9px; width: 100%; height: 40px; background: #191923; color: #eeeef5; border: 1px solid #41414e; border-radius: 8px; padding: 8px 11px; text-align: left; font-size: 14px; font-weight: 500; }
 .picker-trigger > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .picker-chevron { color: var(--muted); flex-shrink: 0; }
 .picker-trigger:hover:not(:disabled), .picker-trigger.picker-open { border-color: #8b7dc3; background: #28243a; }
-.picker-panel { position: absolute; top: calc(100% + 6px); left: 0; z-index: 40; min-width: 100%; max-width: calc(100vw - 28px); max-height: min(430px, calc(100dvh - 70px)); overflow: auto; border: 1px solid #59516f; background: #232230; border-radius: 11px; box-shadow: 0 12px 32px #0007; padding: 6px; outline: none; }
-.picker-panel.picker-wide { width: 292px; min-width: min(292px,calc(100vw - 28px)); }
-.picker-panel.picker-above { top: auto; bottom: calc(100% - 18px); }
-.picker-panel.picker-right { left: auto; right: 0; }
+.picker-panel { position: fixed; inset: auto; z-index: 100; min-width: 0; max-width: none; margin:0; overflow: auto; border: 1px solid #59516f; background: #232230; border-radius: 11px; box-shadow: 0 12px 32px #0007; padding: 6px; outline: none; overscroll-behavior:contain; box-sizing:border-box; }
 .picker-options { display: grid; gap: 2px; }
-.picker-option, .picker-calendar button, .picker-footer button, .time-options button { color: #e6e3f0; border: 1px solid transparent; background: transparent; border-radius: 6px; min-height: 33px; font-size: 13px; }
+.picker-option { color: #e6e3f0; border: 1px solid transparent; background: transparent; border-radius: 6px; min-height: 33px; font-size: 13px; }
 .picker-option { padding: 7px 9px; text-align: left; display: flex; justify-content: space-between; gap: 8px; overflow-wrap: anywhere; }
-.picker-option:hover, .picker-option:focus-visible, .picker-option[aria-selected=true], .picker-calendar button:hover, .time-options button:hover { background: #373047; color: #e9ddff; }
-.picker-option[aria-selected=true], .picker-days .selected-day, .time-options button.selected { background: #4b3c70; color: #f4edff; }
-.picker-calendar { padding: 5px; }
-.picker-month { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-bottom: 8px; }
-.picker-month button { width: 34px; font-size: 22px; }
-.picker-week, .picker-days { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 3px; text-align: center; }
-.picker-week { color: var(--muted); font-size: 11px; padding: 4px 0; }
-.picker-days button { height: 34px; padding: 0; font-variant-numeric: tabular-nums; }
-.picker-days .outside-month { color: #777483; }
-.picker-days .current-day { border-color: #8878bb; }
-.picker-footer { display: flex; justify-content: flex-end; gap: 5px; border-top: 1px solid var(--line); margin-top: 7px; padding: 6px 2px 0; }
-.picker-footer button { padding: 5px 11px; color: var(--accent); }
-.picker-footer button:hover:not(:disabled) { background: #39314c; }
-.picker-footer .picker-apply { background: var(--accent); color: var(--accent-ink); }
-.picker-times { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 6px; }
-.picker-times > div { display: grid; gap: 7px; }
-.picker-times span { color: var(--muted); font-size: 12px; }
-.time-options { display: grid; overflow: auto; max-height: 184px; padding: 3px; border: 1px solid var(--line); border-radius: 7px; background: #191923; }
-.time-options button { font-variant-numeric: tabular-nums; min-height: 29px; }
-
+.picker-option:hover, .picker-option:focus-visible, .picker-option[aria-selected=true] { background: #373047; color: #e9ddff; }
+.picker-option[aria-selected=true] { background: #4b3c70; color: #f4edff; }
 /* Workspace navigation, intake and planning layouts. */
 .nav-section { display:flex; align-items:center; justify-content:space-between; width:100%; text-align:left; border:0; background:transparent; color:var(--muted); font-size:12px; font-weight:650; padding:13px 10px 6px; }
 .nav-section:hover { color:#eeeef5; }
@@ -311,3 +285,28 @@ progress { width: 100%; height: 6px; accent-color: var(--accent); }
   .nav-group { flex-wrap: nowrap; max-inline-size: 100%; overflow-x: auto; scrollbar-width: thin; }
   .nav-group a { flex-shrink: 0; }
 }
+
+/* Shared filter form in the routed workbench. Classic layout uses its existing form CSS. */
+#custom-filter-form .form-grid .full{grid-column:1/-1}
+#custom-filter-form .form-grid[hidden]{display:none}
+#custom-filter-form .form-grid .toggle-field{display:flex;align-items:center;gap:8px}
+#custom-filter-form .toggle-field input{width:16px;height:16px;margin:0}
+.filter-manager{flex-wrap:wrap}
+#custom-filter-form{margin-top:16px}
+
+/* Shared page identity used by the routed and classic Vue workbenches. */
+.workbench-page-heading{min-width:0;align-items:flex-start;flex-wrap:wrap;gap:var(--page-title-gap)}
+.page-heading-identity{display:flex;align-items:flex-start;gap:var(--page-title-gap);min-width:0;flex:1 1 230px}
+.page-heading-copy{min-width:0;overflow-wrap:anywhere}
+.page-heading-copy h1{margin:0;font-size:var(--page-title-size);line-height:1.3;font-weight:700}
+.page-heading-copy p{font-size:12px;color:var(--muted);margin:4px 0 0;line-height:1.5}
+.page-heading-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;min-width:0;max-width:100%}
+.visual-mark-module{display:inline-grid;place-items:center;flex:none;width:var(--page-title-mark);height:var(--page-title-mark);border-radius:var(--control-radius);color:var(--viz,var(--accent));background:color-mix(in srgb,var(--viz,var(--accent)) 13%,var(--panel));border:1px solid color-mix(in srgb,var(--viz,var(--accent)) 17%,var(--line))}
+.workbench-page-heading .visual-mark-module svg{width:22px;height:22px}
+.visual-mark-module[data-visual-tone="planning"]{--viz:var(--blue)}
+.visual-mark-module[data-visual-tone="knowledge"]{--viz:var(--amber)}
+.visual-mark-module[data-visual-tone="report"]{--viz:var(--accent)}
+.visual-mark-module[data-visual-tone="success"]{--viz:var(--green)}
+.page-heading-copy .hero-date{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--date-ink);font-weight:650;margin-top:2px}
+.page-heading-copy .hero-date svg{width:14px;height:14px}
+@media(max-width:640px){.visual-mark-module{width:36px;height:36px}.workbench-page-heading .visual-mark-module svg{width:19px;height:19px}.page-heading-copy h1{font-size:22px}.page-heading-actions{justify-content:flex-start}}

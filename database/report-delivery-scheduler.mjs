@@ -23,7 +23,7 @@ function validatePolicy(policy) {
 // An authorized binding and a verified-model candidate worker must be provided
 // by the runtime. The preview only injects synthetic transport; no real credentials here.
 export function createReportDeliveryScheduler(db,{worker,binding,send,readPolicy,clock=Date.now,
-  retryMs=30000,leaseMs=60000,deliveryTimeoutMs=10000,maxAttempts=3}={}) {
+  retryMs=30000,leaseMs=60000,deliveryTimeoutMs=10000,maxAttempts=3,onStatus=()=>{}}={}) {
   if(typeof worker?.generate!=='function'||typeof worker?.deliveryPayload!=='function'||typeof readPolicy!=='function'||
     !binding||!['weixin','dingtalk','simulation'].includes(binding.channel)||typeof binding.ref!=='string'||
     !binding.ref.trim()||binding.ref.length>160||typeof send!=='function'||!Number.isSafeInteger(deliveryTimeoutMs)||
@@ -58,12 +58,12 @@ export function createReportDeliveryScheduler(db,{worker,binding,send,readPolicy
       const candidate=result.candidate;
       // A model job still running/queued, or an empty period receiving new
       // materials, is not terminal. Leave it to the candidate worker.
-      if(!candidate&&!resultCodes[result.state])return null;
+      if(!candidate&&!resultCodes[result.state]){onStatus(plan,result.state,result.errorCode??null);return null;}
       const job=jobs.enqueue({kind,key:plan.key,runAfter:plan.at});
       if(!['queued','running'].includes(job.state))return null;
-      if(!candidate){jobs.cancel(job.id,resultCodes[result.state]);return null;}
+      if(!candidate){jobs.cancel(job.id,resultCodes[result.state]);onStatus(plan,result.state,result.errorCode??resultCodes[result.state]);return null;}
       const payload=worker.deliveryPayload({id:candidate.id});
-      if(payload.state!=='ready'){jobs.cancel(job.id,codes[payload.state]??'CANDIDATE_UNAVAILABLE');return null;}
+      if(payload.state!=='ready'){const code=codes[payload.state]??'CANDIDATE_UNAVAILABLE';jobs.cancel(job.id,code);onStatus(plan,'cancelled',code);return null;}
       const lease=jobs.claim({kind,key:plan.key});
       if(!lease)return null;
       const row=jobs.queueNotification({channel,bindingRef:ref,scheduleKey:plan.scheduleKey});
@@ -91,11 +91,17 @@ export function createReportDeliveryScheduler(db,{worker,binding,send,readPolicy
           continue;
         }
         if(current&&!['queued','running'].includes(current.state))continue;
+        onStatus(plan,'generating');
         const result=await worker.generate({kind:plan.type,day:plan.day,refreshStale:true});
+        if(!result.candidate&&['failed','cancelled','queued'].includes(result.state)&&worker.inspect){
+          const detail=worker.inspect({kind:plan.type,day:plan.day});result.errorCode=detail.errorCode??null;
+        }
         const reserved=runAfterGeneration(plan,result);
         if(!reserved)continue;
         attempts++;
-        await performNotificationDelivery(db,{jobs,send,type:plan.type,...reserved,deliveryTimeoutMs});
+        const outcome=await performNotificationDelivery(db,{jobs,send,type:plan.type,...reserved,deliveryTimeoutMs});
+        const receipt=db.prepare('SELECT failure_code FROM notifications WHERE id=?').get(reserved.receipt.id);
+        onStatus(plan,outcome,receipt?.failure_code??null);
       }
       return {busy:false,sentAttempts:attempts};
     }finally{ticking=false;}

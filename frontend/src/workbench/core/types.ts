@@ -23,3 +23,9 @@ export type CoreModel =
   | { kind: 'calendar'; year: number; month: number; cells: DateCell[] }
   | { kind: 'milestones'; count: number; items: { id: string; title: string; list: string; color: string; date: string; label: string }[] }
   | { kind: 'search'; items: { id: string; title: string; description: string }[]; empty: string }
+
+export type NavigationGroup = { id:'task'|'project'|'knowledge';label:string;open:boolean;current:boolean;buttons:NavButton[] }
+export type NavigationModel = {
+  groups:NavigationGroup[]
+  lists:{open:boolean;current:boolean;buttons:NavButton[]}
+}

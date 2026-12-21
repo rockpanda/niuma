@@ -10,10 +10,10 @@ import {createTrustedChannelIntake} from './trusted-channel-intake.mjs';
 
 const fail=(status,text)=>{throw Object.assign(Error(text),{status});};
 const check=(p)=>{try{return lstatSync(p);}catch(error){if(error.code==='ENOENT')return null;throw error;}};
-export function createWorkbenchWeixin(db,{workspace,clock=Date.now,fetcher=fetch}={}) {
+export function createWorkbenchWeixin(db,{workspace,receiver,clock=Date.now,fetcher=fetch}={}) {
   const directory=join(workspace,'bound-channel');
   const file=join(directory,'weixin.json');
-  let current={},activeFrom=0;
+  let current={},activeFrom=0,pairing=null;
   const root=check(workspace);
   if(!root?.isDirectory()||root.isSymbolicLink()||(root.mode&0o077)!==0)fail(409,'渠道需要权限受限的独立工作区');
   function verify(create=false) {
@@ -43,7 +43,7 @@ export function createWorkbenchWeixin(db,{workspace,clock=Date.now,fetcher=fetch
       current=next;
     }
   };
-  const intake=createIntakeAutomation(db,{clock}),commands=createWorkspaceAdapters(db,{clock});
+  const intake=receiver??createIntakeAutomation(db,{clock}),commands=createWorkspaceAdapters(db,{clock});
   let outgoing=Promise.resolve();
   const provider=createWeixin({store,fetcher,async receiveBatch(account,messages,signal){
     if(!activeFrom||signal.aborted)return {added:0,context:[]};
@@ -88,7 +88,7 @@ export function createWorkbenchWeixin(db,{workspace,clock=Date.now,fetcher=fetch
   const confirm=body=>{
     if(body?.handoffConfirmed!==true||Object.keys(body).some(key=>key!=='handoffConfirmed'))fail(409,'请先确认连接操作');
   };
-  function stop(){activeFrom=0;provider.stop();}
+  function stop(){pairing=null;activeFrom=0;provider.stop();}
   function pause(){
     if(current.weixin&&current.receiveEnabled!==false)store.write(next=>{next.receiveEnabled=false;});
     stop();return status();
@@ -110,8 +110,15 @@ export function createWorkbenchWeixin(db,{workspace,clock=Date.now,fetcher=fetch
     async begin(body){
       confirm(body);
       if(current.weixin)fail(409,'已有绑定，请继续接收或先在本工作台断开');
+      if(pairing?.starting)fail(409,'正在申请二维码，请稍后再试');
+      const attempt=pairing={starting:true,id:null};
       activeFrom=clock();
-      try{return await provider.begin();}catch(e){stop();throw e;}
+      try{
+        const result=await provider.begin();
+        if(pairing!==attempt)fail(409,'扫码请求已取消');
+        attempt.starting=false;attempt.id=result.id;
+        return result;
+      }catch(e){if(pairing===attempt)stop();throw e;}
     },
     async resume(body){
       confirm(body);
@@ -123,9 +130,19 @@ export function createWorkbenchWeixin(db,{workspace,clock=Date.now,fetcher=fetch
     async poll(body){
       if(!activeFrom)fail(409,'尚未确认单端接入');
       if(!body||Object.keys(body).some(key=>!['id','pin'].includes(key)))fail(400,'无效扫码状态请求');
-      return provider.poll(body);
+      const attempt=pairing;
+      if(!attempt||!attempt.id||body.id!==attempt.id)return {status:'expired'};
+      const result=await provider.poll(body);
+      if(pairing===attempt&& !['wait','scanned','pin'].includes(result.status)){
+        pairing=null;
+        if(result.status!=='confirmed'&&!current.weixin)stop();
+      }
+      return result;
     },
-    cancel(body){provider.cancel(body?.id);if(!current.weixin)stop();return {ok:true};},
+    cancel(body){
+      if(pairing?.id&&body?.id===pairing.id){provider.cancel(body.id);pairing=null;if(!current.weixin)stop();}
+      return {ok:true};
+    },
     disconnect(){const state=provider.disconnect();stop();return state;},
     send(body){if(!activeFrom)fail(409,'请先手动开启接收');return sendQueued(body,deliveryBinding()?.ref,undefined,false);}
   };

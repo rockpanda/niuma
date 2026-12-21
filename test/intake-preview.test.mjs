@@ -160,3 +160,17 @@ test('同步端会议记录和待办联动，保留校对内容及同源删除�
   assert.equal(adapters.acceptLegacyState(newState).length,0);
   assert.equal(intake.listMeetings().total,0);
 });
+
+test('消息确认的统一任务编辑字段不丢失，旧单提醒字段继续兼容',gate,t=>{
+  const [{openDatabase},{createIntakeService}]=runtime;
+  const db=openDatabase(':memory:');t.after(()=>db.close());
+  const intake=createIntakeService(db,{clock});
+  const write=db.prepare('INSERT INTO messages(id,channel,source_scope,source_id,received_at,body,state,deleted_at) VALUES(?,?,?,?,?,?,?,?)');
+  write.run('rich','weixin','demo','wire-rich',clock(),'安排核对','review',null);
+  write.run('legacy-single','weixin','demo','wire-single',clock(),'提醒','review',null);
+  const fields={...draft('安排核对'),priority:'high',milestone:true,tags:'合规',dueDate:'2026-12-21',repeat:'weekly',steps:[{id:'s1',title:'核对',done:false,alert:'2026-12-20T09:00'}],reminders:[{id:'rem1',kind:'due',at:''}]};
+  const task=intake.convertMessage({id:'rich',expectedRevision:intake.getMessage('rich').revision,draft:fields});
+  for(const field of ['priority','milestone','tags','dueDate','repeat','steps','reminders'])assert.deepEqual(task[field],fields[field]);
+  const single=intake.convertMessage({id:'legacy-single',expectedRevision:intake.getMessage('legacy-single').revision,draft:{...draft('旧提醒'),remindAt:'2026-12-20T09:00'}});
+  assert.deepEqual(single.reminders,[{id:'im',kind:'at',at:'2026-12-20T09:00'}]);
+});

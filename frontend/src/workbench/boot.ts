@@ -9,7 +9,7 @@ export function mountOriginalWorkbenchShell() {
   const template = document.createElement('template')
   const logo = document.querySelector<HTMLImageElement>('.sidebar .brand img.brand-mark-local')
   const brandLogo = logo?.getAttribute('src') === '/compass-mark.svg' ? '/compass-mark.svg' : undefined
-  render(h(WorkbenchShell, { version, brandLogo }), template.content as unknown as HTMLElement)
+  render(h(WorkbenchShell, { version, brandLogo, localDesktop:document.body.dataset.niumaLocalLaunch==='true' }), template.content as unknown as HTMLElement)
   document.body.replaceChildren(template.content)
   document.body.dataset.vueWorkbench = 'true'
 }

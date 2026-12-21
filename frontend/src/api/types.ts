@@ -1,6 +1,6 @@
 export type TaskStatus = 'todo' | 'doing' | 'waiting' | 'done' | 'closed'
 export type ReportKind = 'daily' | 'weekly'
-export type TaskAction = 'complete' | 'close' | 'reopen'
+export type TaskAction = 'complete' | 'close' | 'reopen' | 'delete' | 'restore'
 export type CatalogKind = 'projects' | 'lists'
 export type ProjectStatus = 'planned' | 'active' | 'paused' | 'completed'
 export interface ProjectInput {
@@ -31,6 +31,7 @@ export interface TaskStep {
   id: string
   title: string
   done: boolean
+  alert?: string
 }
 
 export interface Task {
@@ -43,6 +44,11 @@ export interface Task {
   listId: string | null
   priority: string
   steps: TaskStep[]
+  tags?: string
+  attachments?: unknown[]
+  repeat?: string
+  repeatAnchor?: number | null
+  reminders?: {id:string;kind:string;at:string}[]
   milestone?: boolean
   startDate: string | null
   startTime: string | null
@@ -67,6 +73,10 @@ export interface TaskInput {
   dueDate: string | null
   dueTime: string | null
   status?: TaskStatus
+  tags?: string
+  steps?: TaskStep[]
+  repeat?: string
+  reminders?: {id:string;kind:string;at:string}[]
 }
 
 export interface ReportItem {
@@ -105,7 +115,16 @@ export interface LegacyLayout {
   showSidebar?:boolean
   sort?:'priority'|'date'|'newest'
 }
+export interface SavedFilter {id:string;revision:number;name:string;query:string;tag:string;list:string;state:string;priority:string;dateMode:string;from:string;to:string;milestone:boolean;attachment:boolean}
+export interface TaskAttachment {taskId:string;id:string;name:string;type:string;size:number}
+export interface TaskActivity {taskId:string;kind:string;detail?:string;whenAt:number}
 export interface Workspace {
+  savedFilters?: SavedFilter[]
+  projectAi?: {target:string;label:string;host:string}|null
+  backup?: {maxBytes:number}
+  attachmentFiles?: boolean
+  taskAttachments?: TaskAttachment[]
+  taskActivities?: TaskActivity[]
   legacyLayout?: LegacyLayout | null
   tasks: Task[]
   projects: CatalogEntry[]
@@ -114,6 +133,8 @@ export interface Workspace {
   day: string
   report: {
     draft: ReportDraft | null
+    canUndo?: boolean
+    manualAi?: boolean
     materials: { items: ReportItem[]; periodStart: string; periodEnd: string }
   }
   reviews: Review[]
@@ -151,6 +172,7 @@ export interface MeetingDetail {
   sourceUrl:string|null
   revision:string
   tasks:SourceTask[]
+  aiSummary?:{label:string;host:string;target:string}
 }
 export interface MeetingPage extends Page<MeetingRow> {
   months:{month:string;count:number}[]
@@ -165,6 +187,7 @@ export interface MessageRow {
   tasks:SourceTask[]
 }
 export interface MessageDetail {
+  reviewReason?:string
   id:string
   channel:string
   receivedAt:number
@@ -178,6 +201,7 @@ export interface MessageDetail {
 export interface MessagePage extends Page<MessageRow> {
   counts:Record<MessageGroup,number>
   channels:string[]
+  months?:string[]
 }
 export interface OperationRow {
   id:string
@@ -191,4 +215,6 @@ export interface OperationRow {
   failureCode:string|null
 }
 export type ScheduledReminder={id:string;taskId:string;number:number;title:string;kind:"task"|"step";at:number;readAt:number|null}
-export type OperationsPage=Page<OperationRow>&{reminders?:ScheduledReminder[];schedulerMode?:"off"|"simulation"|"local";notificationPlan?:{enabled:boolean;deadline:boolean;first:number;second:number;brief:boolean;clock:string};livePush?:{enabled:boolean;bound:boolean;ready:boolean;channel:"weixin";state:"off"|"waiting"|"live"|"unavailable"};kind:'notifications'|'jobs';counts:Record<string,number>;legacyWechat?:{commands:Record<string,number>;outbound:Record<string,number>}}
+export interface ReportSchedulePlan {enabled:boolean;ready:boolean;connected:boolean;reason:string|null;plans:{kind:'daily'|'weekly';configured:boolean;clock:string;weekday:number|null;nextAt:number|null;last:{at:number;periodEnd:string;state:string;code:string|null}|null}[]}
+export interface ModelRun {feature:string;model:string;state:string;startedAt:number;elapsedMs:number;inputTokens:number|null;outputTokens:number|null}
+export type OperationsPage=Page<OperationRow>&{modelRuns?:ModelRun[];workerFailures?:{name:string;lastAt:number}[];assignments?:{batchId:string;at:number;count:number}[];reportPlan?:ReportSchedulePlan;briefSuppressed?:boolean;reminders?:ScheduledReminder[];schedulerMode?:"off"|"simulation"|"local";notificationPlan?:{enabled:boolean;deadline:boolean;first:number;second:number;brief:boolean;clock:string};livePush?:{enabled:boolean;bound:boolean;ready:boolean;channel:"weixin";state:"off"|"waiting"|"live"|"unavailable"};kind:'notifications'|'jobs';counts:Record<string,number>;legacyWechat?:{commands:Record<string,number>;outbound:Record<string,number>}}

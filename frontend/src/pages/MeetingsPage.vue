@@ -1,11 +1,13 @@
 <script setup lang="ts">
+import PageHeading from '../workbench/core/PageHeading.vue'
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api } from '../api/client'
 import type { MeetingRow, MeetingDetail, MeetingPage, TaskInput } from '../api/types'
 import { useWorkspace } from '../stores/workspace'
 import { queryString, useIntakePage } from '../composables/useIntakePage'
-import { formatDateTime,monthLabel } from '../composables/dates'
+import { archiveMonthLabel,groupIntakeRows } from '../composables/intake-archive'
+import { formatDateTime } from '../composables/dates'
 import UiButton from '../components/UiButton.vue'
 import UiField from '../components/UiField.vue'
 import UiSelect from '../components/UiSelect.vue'
@@ -13,7 +15,9 @@ import EmptyState from '../components/EmptyState.vue'
 import PaginationBar from '../components/PaginationBar.vue'
 import SourceTasks from '../components/SourceTasks.vue'
 import TaskEditor from '../components/TaskEditor.vue'
+import type {AttachmentDraft} from '../api/attachment-commands'
 import MeetingDownload from '../components/MeetingDownload.vue'
+import HearingAssistant from '../components/HearingAssistant.vue'
 import {hearingSections} from '../composables/meeting-image.js'
 
 const store=useWorkspace(),route=useRoute()
@@ -27,18 +31,9 @@ const sections=computed(()=>hearingSections(detail.value?.summary??'').filter(se
 const lead=computed(()=>sections.value.find(section=>/结论|决策|共识|关键要点/.test(section.title)))
 const bodySections=computed(()=>sections.value.filter(section=>section!==lead.value))
 const mobileDetail=computed(()=>Boolean(selected.value)&&queryString(route.query.id)===selected.value&&!error.value)
-const grouping=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit'})
-const groupedRecords=computed(()=>{
-  const groups=new Map<string,MeetingRow[]>()
-  for (const row of result.value?.items??[]) {
-    const stamp=row.recordedAt ? new Date(row.recordedAt) : null
-    const key=stamp&&Number.isFinite(stamp.getTime())?grouping.format(stamp):'unknown'
-    const rows=groups.get(key)??[];rows.push(row);groups.set(key,rows)
-  }
-  return [...groups].map(([key,rows])=>({key,label:key==='unknown'?'日期待核对':monthLabel(key),rows}))
-})
+const groupedRecords=computed(()=>groupIntakeRows(result.value?.items??[],row=>row.recordedAt,'month'))
 const clearSearch=()=>change({q:undefined,month:undefined,page:undefined,id:undefined})
-const months=computed(()=>[{value:'',label:'全部月份'},...(result.value?.months??[]).map(row=>({value:row.month,label:(row.month==='unknown'?'日期待核对':monthLabel(row.month))+'（'+row.count+'）'}))])
+const months=computed(()=>[{value:'',label:'全部月份'},...(result.value?.months??[]).filter(row=>row.count>0).map(row=>({value:row.month,label:archiveMonthLabel(row.month)+'（'+row.count+'）'}))])
 const download=ref<MeetingDetail|null>(null)
 const mode=ref<'edit'|'task'|'delete'|null>(null)
 const title=ref(''),summary=ref('')
@@ -59,14 +54,14 @@ async function remove(){
   const meeting=original.value
   if(meeting) await store.write(()=>api.deleteMeeting(meeting),'纪要已删除。',close)
 }
-async function create(draft:TaskInput){
+async function create(draft:TaskInput,attachments?:AttachmentDraft){
   const meeting=original.value
-  if(meeting) await store.write(()=>api.createMeetingTask(meeting.id,draft),'会议任务已创建。',close)
+  if(meeting) await store.write(()=>api.createMeetingTask(meeting.id,draft,attachments),'会议任务已创建。',close)
 }
 </script>
 <template>
   <section class="page">
-    <div class="page-heading"><div><h1>AI 听记</h1><p class="muted">查看会议纪要和原始听记，跟进会议待办。</p></div></div>
+    <PageHeading title="AI 听记" summary="查看会议纪要和原始听记，跟进会议待办。" glyph="mic" tone="knowledge"></PageHeading>
     <div class="hearing-counts" role="status">{{ result?.total ?? 0 }} 条听记 <span v-if="loading" class="muted">· 正在读取…</span></div>
     <div class="hearing-archive" :class="{ 'show-detail':mobileDetail }">
       <section class="content-panel hearing-list-panel" aria-label="会议记录">
@@ -109,10 +104,10 @@ async function create(draft:TaskInput){
         <section v-else-if="mode==='delete'" class="editor-panel hearing-editor"><h2>删除这条纪要？</h2><p class="muted">删除后停止同步，已关联的任务保留。</p><div class="form-footer"><UiButton :disabled="store.busy" @click="close">取消</UiButton><UiButton variant="danger" :disabled="store.busy" @click="remove">确认删除</UiButton></div></section>
         <div v-else-if="mode==='task'" class="hearing-editor"><TaskEditor heading="新建会议任务" :initial="{notes:detail.title}" @save="create" @cancel="close" /></div>
         <template v-else>
-          <section v-if="lead" class="hearing-lead"><h3>{{ lead.title }}</h3><p v-if="lead.ranges?.length" class="muted">回听 {{ lead.ranges.join(' · ') }}</p><p v-for="(line,index) in lead.lines" :key="index">{{ line.replaceAll('**','') }}</p></section>
+          <section v-if="lead" :id="lead.id" class="hearing-lead"><h3>{{ lead.title }}</h3><p v-if="lead.ranges?.length" class="muted">回听 {{ lead.ranges.join(' · ') }}</p><p v-for="(line,index) in lead.lines" :key="index">{{ line.replaceAll('**','') }}</p></section>
           <div class="hearing-document-grid">
-            <aside class="hearing-followup" aria-label="会议跟进"><SourceTasks :tasks="detail.tasks" heading="会议待办" empty-title="暂无会议待办"><template #actions><UiButton :disabled="loading||store.editing||store.busy" @click="start('task')">＋ 手动创建任务</UiButton></template></SourceTasks></aside>
-            <section class="hearing-minutes"><h3>纪要正文</h3><section v-for="section in bodySections" :key="section.id" class="meeting-chapter"><h4 v-if="section.title">{{ section.title }}</h4><p v-if="section.ranges?.length" class="muted">回听 {{ section.ranges.join(' · ') }}</p><p v-for="(line,index) in section.lines" :key="index" class="meeting-text">{{ line.replaceAll('**','') }}</p></section><EmptyState v-if="!sections.length" title="暂无纪要正文" /><p v-else-if="!bodySections.length" class="muted">纪要已在上方要点中展示。</p></section>
+            <aside class="hearing-followup" id="meeting-tasks" aria-label="会议跟进"><SourceTasks :tasks="detail.tasks" heading="会议待办" empty-title="暂无会议待办"><template #actions><UiButton :disabled="loading||store.editing||store.busy" @click="start('task')">＋ 手动创建任务</UiButton></template></SourceTasks><HearingAssistant :meeting="detail"/></aside>
+            <section class="hearing-minutes"><h3>纪要正文</h3><section v-for="section in bodySections" :key="section.id" :id="section.id" class="meeting-chapter"><h4 v-if="section.title">{{ section.title }}</h4><p v-if="section.ranges?.length" class="muted">回听 {{ section.ranges.join(' · ') }}</p><p v-for="(line,index) in section.lines" :key="index" class="meeting-text">{{ line.replaceAll('**','') }}</p></section><EmptyState v-if="!sections.length" title="暂无纪要正文" /><p v-else-if="!bodySections.length" class="muted">纪要已在上方要点中展示。</p></section>
           </div>
         </template>
       </section>

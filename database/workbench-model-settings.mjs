@@ -3,14 +3,15 @@
 import {lstatSync,mkdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {createModelSettings} from '../ai/model-settings.mjs';
-import {boundedModelJson} from '../ai/model-protocol.mjs';
+import {createModelGateway} from '../ai/model-gateway.mjs';
 
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 function stat(path){try{return lstatSync(path);}catch(e){if(e.code==='ENOENT')return null;throw e;}}
-export function createWorkbenchModelSettings(workspace,{fetcher=fetch}={}) {
+export function createWorkbenchModelSettings(workspace,{fetcher=fetch,record,clock}={}) {
   const dir=join(workspace,'model-settings');
   const path=join(dir,'report-ai.json');
-  let service,testing=false,activePort,activeSignal,revision=0;
+  const gateway=createModelGateway({fetcher,record,clock});
+  let service,revision=0;
   function localConfig(create=false) {
     const home=stat(workspace);
     if(!home?.isDirectory()||home.isSymbolicLink())fail(409,'模型设置仅能用在独立工作区');
@@ -19,49 +20,45 @@ export function createWorkbenchModelSettings(workspace,{fetcher=fetch}={}) {
     if(folder&&(!folder.isDirectory()||folder.isSymbolicLink()||(folder.mode&0o077)!==0))fail(409,'独立模型配置目录不安全');
     const file=stat(path);
     if(file&&(!file.isFile()||file.isSymbolicLink()||file.nlink!==1||(file.mode&0o077)!==0||file.size>1024*1024))fail(409,'独立模型配置文件不安全');
-    return service??=createModelSettings({dir,env:{},base:new URL('http://127.0.0.1'),fetcher:async(url,options)=>{
-      const target=new URL(url);
-      const port=Number(target.port||(target.protocol==='https:'?443:80));
-      if([4177,64034,64035,64142,64144,64146,64148,65432,activePort].includes(port))throw Error('不使用已有罗盘或测试工作台作为模型接口');
-      const signals=[options?.signal,activeSignal].filter(Boolean);
-      const response=await fetcher(url,{...options,redirect:'error',...(signals.length?{signal:AbortSignal.any(signals)}:{})});
-      return {ok:response.ok,json:()=>boundedModelJson(response)};
-    }});
+    return service??=createModelSettings({dir,env:{},base:new URL('http://127.0.0.1'),fetcher:gateway.transport});
   }
   const status=()=>({...localConfig().status(true),isolatedSettings:true,automaticUse:false});
   const reportTarget=kind=>{
     const target=localConfig().explicit(kind,true);
     return target?{...target,target:revision+':'+target.target}:null;
   };
+  const reportKind=kind=>['daily','weekly'].includes(kind);
+  const automaticReportTarget=kind=>reportKind(kind)?localConfig().automaticTarget(kind):null;
+  function invoke(kind,method,target,port,input,signal,automatic=false){
+    const resolve=automatic?automaticReportTarget:reportTarget;
+    const valid=()=>Boolean(target)&&resolve(kind)?.target===target;
+    return gateway.run({feature:kind,port,signal,valid,status:!automatic&&reportKind(kind)?422:409},
+      ()=>localConfig().service(kind)[method](input));
+  }
+  async function report(kind,method,target,port,input,signal,automatic=false){
+    if(!reportKind(kind))fail(automatic?409:422,'报告类型无效');
+    return invoke(kind,method,target,port,input,signal,automatic);
+  }
   return {
-    status,reportTarget,
-    automaticReportTarget:kind=>['daily','weekly'].includes(kind)?localConfig().automaticTarget(kind):null,
-    async writeAutomaticReport(kind,target,signal,input) {
-      if(!['daily','weekly'].includes(kind)||signal?.aborted||
-        !target||localConfig().automaticTarget(kind)?.target!==target)fail(409,'自动报告的模型授权已变化。');
-      if(testing)fail(409,'模型正在处理另一项请求。');
-      testing=true;activeSignal=signal;activePort=65432;
-      try{return await localConfig().service(kind).writeWorkReport(input);}
-      finally{testing=false;activeSignal=undefined;activePort=undefined;}
-    },
-    async writeManualReport(kind,target,serverPort,input){
-      if(testing)fail(422,'模型正在处理另一项请求，请稍后再试。');
-      if(!['daily','weekly'].includes(kind)||!target||reportTarget(kind)?.target!==target)fail(422,'写作模型配置已变化，未发送素材。');
-      testing=true;activePort=serverPort;
-      try{return await localConfig().service(kind).writeWorkReport(input);}
-      finally{testing=false;activePort=undefined;}
-    },
+    status,reportTarget,automaticReportTarget,busy:gateway.busy,
+    automationTarget:kind=>['im','project'].includes(kind)?localConfig().automaticTarget(kind):null,
+    assistMessage:(target,port,input,signal)=>invoke('im','imTaskAssist',target,port,input,signal),
+    assistHearing:(target,port,input,signal)=>invoke('hearing','hearingEvidence',target,port,input,signal),
+    assistProject:(target,port,input,signal)=>invoke('project','projectEvidence',target,port,input,signal),
+    writeAutomaticReport:(kind,target,signal,input)=>report(kind,'writeWorkReport',target,65432,input,signal,true),
+    writeManualReport:(kind,target,port,input,signal)=>report(kind,'writeWorkReport',target,port,input,signal),
+    assistManualReport:(kind,target,port,input,signal)=>report(kind,'reportAssist',target,port,input,signal),
     save(payload){
       if(!payload||typeof payload!=='object'||Array.isArray(payload))fail(400,'模型设置无效');
-      localConfig(true).save(payload,true);revision++;return status();
+      localConfig(true).save(payload,true);
+      revision++;
+      gateway.invalidate();
+      return status();
     },
-    async test(input,serverPort){
-      if(testing)fail(409,'另一项模型测试尚未结束');
+    async test(input,port,signal){
       if(!input||typeof input!=='object'||Array.isArray(input)||typeof input.providerId!=='string'||typeof input.model!=='string')
         fail(400,'请选择要测试的模型');
-      testing=true;activePort=serverPort;
-      try{return await localConfig().test(input);}
-      finally{testing=false;activePort=undefined;}
+      return gateway.run({feature:'test',port,signal},()=>localConfig().test(input));
     }
   };
 }

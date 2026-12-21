@@ -7,12 +7,23 @@ import UiField from './UiField.vue'
 import UiSelect from './UiSelect.vue'
 import UiDate from './UiDate.vue'
 import UiTime from './UiTime.vue'
+import TaskExtrasFields from './TaskExtrasFields.vue'
+import TaskAttachmentsField from './TaskAttachmentsField.vue'
+import TaskActivityList from './TaskActivityList.vue'
+import type {AttachmentDraft} from '../api/attachment-commands'
+import {taskExtras,taskExtrasPayload} from '../workbench/core/task-extras-model'
 
 const props = defineProps<{ task?: Task; projectId?: string; listId?: string; initial?: Partial<TaskInput>; heading?: string }>()
-const emit = defineEmits<{ save: [TaskInput]; cancel: [] }>()
+const emit = defineEmits<{ save: [TaskInput, AttachmentDraft?]; cancel: [] }>()
 const store = useWorkspace()
 const readOnly=computed(()=>props.task?.status==='done'||props.task?.status==='closed')
 const titleInput = ref<HTMLInputElement>()
+const extras=ref(taskExtras(props.task,props.initial))
+const error=ref('')
+const files=(store.data?.taskAttachments??[]).filter(f=>f.taskId===props.task?.id)
+const attachmentDraft=ref<AttachmentDraft>({keep:files.map(f=>f.id),files:[]})
+const activity=computed(()=>(store.data?.taskActivities??[]).filter(row=>row.taskId===props.task?.id))
+const attachmentChanged=computed(()=>attachmentDraft.value.files.length>0||attachmentDraft.value.keep.length!==files.length)
 const auto = '__auto__'
 const priorities = [{value:'none',label:'无优先级'},{value:'low',label:'低'},{value:'medium',label:'中'},{value:'high',label:'高'}]
 const initialPriority = props.task?.priority || props.initial?.priority || 'none'
@@ -39,11 +50,15 @@ function entries(rows: CatalogEntry[] = [], current: string) {
   return rows
 }
 const projects = computed(() => entries(store.data?.projects, values.value.projectId))
-const lists = computed(() => entries(store.data?.lists, values.value.listId))
+const lists = computed(() => entries((store.data?.lists??[]).filter(row=>!row.deletedAt&&(!row.archivedAt||row.id===values.value.listId))
+  .map(row=>row.archivedAt?{...row,name:row.name+'（已归档）'}:row),values.value.listId))
 function submit() {
   if(readOnly.value) return
   const form = values.value
+  let extraFields:ReturnType<typeof taskExtrasPayload>
+  try{extraFields=taskExtrasPayload(extras.value,form.startDate,form.dueDate);error.value=''}catch(cause){error.value=cause instanceof Error?cause.message:'请检查任务信息';return}
   emit('save', {
+    ...extraFields,
     title: form.title.trim(), notes: form.notes,
     priority: form.priority,milestone:form.milestone,
     ...(form.projectId === auto ? {} : { projectId: form.projectId || null }),
@@ -53,7 +68,7 @@ function submit() {
     startTime: form.startDate && form.startTime || null,
     dueDate: form.dueDate || null,
     dueTime: form.dueDate && form.dueTime || null,
-  })
+  },attachmentChanged.value?attachmentDraft.value:undefined)
 }
 onMounted(() => titleInput.value?.focus())
 </script>
@@ -76,7 +91,11 @@ onMounted(() => titleInput.value?.focus())
       <UiSelect v-else-if="task" label="任务状态" v-model="values.status" :disabled="store.busy" :options="[{value:'todo',label:'待处理'},{value:'doing',label:'进行中'},{value:'waiting',label:'等反馈'}]" />
     </div>
     <label class="task-milestone-field"><input v-model="values.milestone" type="checkbox" :disabled="store.busy">标记为交付节点</label>
+    <TaskExtrasFields v-model="extras" :disabled="store.busy" :read-only="readOnly"/>
     </fieldset>
+    <TaskAttachmentsField v-model="attachmentDraft" :files="files" :enabled="!!store.data?.attachmentFiles" :read-only="readOnly" :disabled="store.busy"/>
+    <TaskActivityList v-if="task" :rows="activity"/>
+    <p v-if="error || store.error" role="alert" class="is-error">{{ error || store.notice }}</p>
     <footer v-if="!readOnly" class="form-footer"><UiButton variant="primary" type="submit" :disabled="store.busy || !values.title.trim()">{{ task ? '保存任务' : '创建任务' }}</UiButton></footer>
   </form>
 </template>

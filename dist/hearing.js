@@ -5,9 +5,9 @@ const hearingSearch={query:"",draft:"",month:"",items:[],next:null,loading:false
 const hearingSearchPageSize=20;
 const hearingTabSelectionKey="niuma-hearing-tab-selection-v1";
 const hearingModuleName="AI 听记";
-const hearingDateFormat=new Intl.DateTimeFormat("zh-CN",{dateStyle:"medium",timeStyle:"short"});
-const hearingMonthFormat=new Intl.DateTimeFormat("zh-CN",{year:"numeric",month:"long"});
-const hearingListTimeFormat=new Intl.DateTimeFormat("zh-CN",{day:"numeric",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+const hearingDateFormat=new Intl.DateTimeFormat("zh-CN",{timeZone:"Asia/Shanghai",dateStyle:"medium",timeStyle:"short"});
+const hearingMonthFormat=new Intl.DateTimeFormat("zh-CN",{timeZone:"Asia/Shanghai",year:"numeric",month:"long"});
+const hearingListTimeFormat=new Intl.DateTimeFormat("zh-CN",{timeZone:"Asia/Shanghai",day:"numeric",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
 const hearingTime=value=>'<time class="hearing-record-meta" datetime="'+esc(value)+'">'+esc(hearingDateFormat.format(new Date(value)))+'</time>';
 const hearingNewestFirst=(a,b)=>b.recordedAt.localeCompare(a.recordedAt)||b.id.localeCompare(a.id);
 let hearingDetailRequest=0;
@@ -809,6 +809,8 @@ function previewHearingMeetingImage(row) {
 let hearingNarrowDetail=false, hearingListScrollTop=0;
 const filteringHearingArchive=()=>Boolean(hearingSearch.query||hearingSearch.month);
 function hearingArchiveMonths() {
+  const archive=globalThis.NiumaBoardUI?.archiveMonths;
+  if(archive)return archive(hearingRecords.months??[],[...hearingRecords.items,...hearingSearch.items].map(row=>row.recordedAt));
   const loaded=[...hearingRecords.items,...hearingSearch.items].map(row=>dateKey(new Date(row.recordedAt)).slice(0,7));
   return [...new Set([...(hearingRecords.months??[]),...loaded])].sort().reverse();
 }
@@ -879,7 +881,7 @@ function hearingVueModel() {
   const searching=filteringHearingArchive(), source=searching?hearingSearch:hearingRecords;
   const months=new Map();
   for(const row of source.items) {
-    const date=new Date(row.recordedAt),month=hearingMonthFormat.format(date);
+    const date=new Date(row.recordedAt),month=globalThis.NiumaBoardUI?.archiveMonthLabel?.(globalThis.NiumaBoardUI.intakeMonth(row.recordedAt))??hearingMonthFormat.format(date);
     if(!months.has(month)) months.set(month,[]);
     months.get(month).push({id:row.id,title:row.title,datetime:row.recordedAt,stamp:hearingListTimeFormat.format(date),match:row.match});
   }

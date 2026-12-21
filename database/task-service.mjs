@@ -46,6 +46,13 @@ function asTask(row) {
   return {...task, ...taskSchedule(metadata), milestone:metadata.milestone===true,tags:typeof metadata.tags==="string"?metadata.tags:"",steps:taskChecklist(metadata)};
 }
 
+// Scoped to the open SQLite handle. Enqueue in the same transaction as creation.
+const creationHandlers=new WeakMap();
+export function onTaskCreated(db,handler){
+  creationHandlers.set(db,handler);
+  return ()=>{if(creationHandlers.get(db)===handler)creationHandlers.delete(db);};
+}
+
 export function createTaskService(db,{clock=Date.now,id=randomUUID}={}) {
   const byId=db.prepare(select+' WHERE t.id=?');
   const byNumber=db.prepare(select+' WHERE n.number=?');
@@ -168,7 +175,9 @@ export function createTaskService(db,{clock=Date.now,id=randomUUID}={}) {
       if(Object.keys(metadata).length)saveMetadata.run(JSON.stringify(metadata),task.id);
       if(src) sourceWrite.run(...src,task.id);
       event(task.id,'created',task.status==='done'?{...input,occurredOn:task.completedDate}:input,now);
-      return get(task.id);
+      const saved=get(task.id);
+      creationHandlers.get(db)?.(saved);
+      return saved;
     });
   }
   function mutate(taskId,options,apply) {

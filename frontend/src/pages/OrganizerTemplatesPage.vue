@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageHeading from '../workbench/core/PageHeading.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { organizerApi, type TaskTemplate } from '../api/organizer'
 import { useWorkspace } from '../stores/workspace'
@@ -49,14 +50,14 @@ function create(){
 </script>
 <template>
   <section class="page">
-    <div class="page-heading"><div><h1>任务模板</h1><p>把重复工作的项目、清单和子任务一次设好。</p></div><button class="ui-button ui-button--primary" :disabled="busy || hasDraft" @click="edit()">新建模板</button></div>
+    <PageHeading title="任务模板" summary="把重复工作的项目、清单和子任务一次设好。" glyph="layers" tone="planning"><button class="ui-button ui-button--primary" :disabled="busy || hasDraft" @click="edit()">新建模板</button></PageHeading>
     <p v-if="error" role="alert">{{ error }}</p><p v-if="saved" role="status">{{ saved }} <RouterLink v-if="saved.includes('#')" :to="{path:'/tasks',query:{q:'#'+taskNumber}}">查看任务</RouterLink></p><p v-if="loading">正在加载模板…</p>
     <form v-if="form" class="editor-panel" @submit.prevent="save">
       <h2>{{ form.id?'编辑模板':'新建模板' }}</h2>
       <div class="form-grid">
         <label class="ui-field">模板名称<input v-model="form.name" required maxlength="60"></label>
         <label class="ui-field">默认任务名称<input v-model="form.title" maxlength="120"></label>
-        <label class="ui-field">默认清单<select v-model="form.listId"><option value="">收集箱</option><option v-for="row in store.data?.lists" :key="row.id" :value="row.id">{{ row.name }}</option></select></label>
+        <label class="ui-field">默认清单<select v-model="form.listId"><option value="">收集箱</option><option v-for="row in (store.data?.lists??[]).filter(row=>!row.archivedAt&&!row.deletedAt)" :key="row.id" :value="row.id">{{ row.name }}</option></select></label>
         <label class="ui-field">默认项目<select v-model="form.projectId"><option value="">未分配</option><option v-for="row in store.data?.projects" :key="row.id" :value="row.id">{{ row.name }}</option></select></label>
         <label class="ui-field">优先级<select v-model="form.priority"><option value="none">普通</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option></select></label>
         <label class="ui-field">套用后几天截止<input :value="form.dueAfter" @input="form.dueAfter=($event.target as HTMLInputElement).value" type="number" min="0" max="365" step="1" placeholder="0 表示当天，可留空"></label>

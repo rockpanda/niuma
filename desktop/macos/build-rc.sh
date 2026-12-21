@@ -70,13 +70,24 @@ for field in CFBundleDisplayName CFBundleName; do /usr/libexec/PlistBuddy -c "Se
 /usr/libexec/PlistBuddy -c "Set CFBundleVersion $binary_build" "$plist"
 /usr/libexec/PlistBuddy -c "Add NIUMAReleaseVersion string $version" "$plist"
 mkdir -p "$workbench/database/migrations" "$workbench/ai" "$workbench/dist"
-install -m 644 "$project"/database/*.mjs "$workbench/database"
+bash "$project/desktop/macos/copy-runtime-modules.sh" "$workbench/database"
 install -m 644 "$project"/database/migrations/*.sql "$workbench/database/migrations"
 install -m 644 "$project"/ai/*.mjs "$workbench/ai"
 install -m 644 "$project/im-intake.mjs" "$project/archive-search.mjs" "$project/integrations.mjs" "$project/weixin.mjs" "$workbench"
 mkdir -p "$workbench/vendor/QRCode"
 install -m 644 "$project"/vendor/QRCode/* "$workbench/vendor/QRCode/"
-install -m 644 "$project"/dist/* "$workbench/dist"
+if [[ -n "$local_port" ]]; then
+  # Only the server-side classification rules and icon are needed by the local release.
+  install -m 644 "$project/dist/intake-rules.js" "$project/dist/compass-mark.svg" "$workbench/dist"
+  [[ -f "$project/frontend/build/index.html" ]] || { echo '请先构建 Vue 正式入口' >&2; exit 2; }
+else
+  install -m 644 "$project"/dist/* "$workbench/dist"
+fi
+if [[ -f "$project/frontend/build/index.html" ]]; then
+  mkdir -p "$workbench/frontend/build/assets"
+  install -m 644 "$project/frontend/build/index.html" "$workbench/frontend/build/"
+  install -m 644 "$project"/frontend/build/assets/* "$workbench/frontend/build/assets/"
+fi
 install -m 644 "$project/vendor/LICENSE-Vue.txt" "$bundle/Resources/Vue-LICENSE.txt"
 install -m 644 "$desktop/$guide" "$stage/distribution/使用说明.txt"
 /usr/bin/clang "${flags[@]}" -mmacosx-version-min=13.5 -fobjc-arc -Wall -fmodules-cache-path="$stage/clang-cache" \

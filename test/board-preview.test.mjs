@@ -112,3 +112,28 @@ test('AI 项目建议必须有唯一共享证据，保留人工修改且可撤�
  assert.equal(tasks.get(unsupported.id).projectId,null);assert.equal(tasks.get(race.id).projectId,a.id);
  board.undoAssignment(result.batchId);assert.equal(tasks.get(good.id).projectId,null);assert.equal(tasks.get(race.id).projectId,a.id);
 });
+
+test('后建项目归类既有听记任务，同一任务即时进入日报、周报项目素材且编号不变',async t=>{
+ const {createReportService}=await import('../database/report-service.mjs');
+ const {db,post}=await fixture(t);
+ const catalog=createCatalogService(db,{clock}),tasks=createTaskService(db,{clock});
+ const reports=createReportService(db,{clock});
+ db.prepare('INSERT INTO meetings(id,source_key,title,summary) VALUES(?,?,?,?)').run('late','late-key','示航部署会议','确认迁移窗口；整理上线清单');
+ const meetingTask=tasks.create({title:'整理上线清单',source:{kind:'hearing',scope:'fixture',id:'late',itemKey:'checklist'}});
+ const direct=tasks.create({title:'示航迁移方案确认'});
+ assert.equal(tasks.get(meetingTask.id).projectId,null);
+ assert.equal((await post('board/assign-unassigned',{})).status,200);
+ assert.equal(tasks.get(direct.id).projectId,null);
+ const project=catalog.createProject({name:'示例航空',aliases:['示航']});
+ const response=await post('board/assign-unassigned',{});
+ assert.equal(response.status,200);
+ assert.equal((await response.json()).assigned,2);
+ for(const original of [meetingTask,direct]){
+   const current=tasks.get(original.id);
+   assert.equal(current.projectId,project.id);assert.equal(current.number,original.number);
+   for(const kind of ['daily','weekly']){
+     const items=reports.getMaterials(kind,'2026-12-21').items.filter(item=>item.taskId===original.id);
+     assert.equal(items.length,1);assert.equal(items[0].projectName,'示例航空');assert.equal(items[0].number,original.number);
+   }
+ }
+});

@@ -1004,7 +1004,7 @@ function imInboxVueModel() {
     const date=new Date(r.created);
     const meta=imSources[r.source]+(r.archiveReason==="task-completed"?" · 完成后归档":r.status==="ready"?" · 待同步":r.automatic?(r.automaticMethod==="ai"?" · AI 辅助创建":" · 自动创建"):"");
     return {id:r.id,title:tasks.get(r.taskId??"im-"+r.id)?.title??r.draft.title,source:imSources[r.source],wechat:fromWechat(r.source),meta,
-      day:imDay.format(date),stamp:imTime.format(date),match:r.match};
+      day:globalThis.NiumaBoardUI?.intakeDay?.(r.created)??imDay.format(date),stamp:imTime.format(date),match:r.match};
   });
   let detail;
   if(row) {
@@ -1265,15 +1265,33 @@ function openWechatReminders(back) {
     const localDesktop=typeof isLocalDesktopLaunch==="function"&&isLocalDesktopLaunch();
     const message=(mode,live)=>mode==="simulation"?"后台仅写模拟回执。":localDesktop?
       ({live:"已开启微信定时推送。",waiting:"已授权推送，等待微信连接就绪。",unavailable:"微信绑定已变更，请重新确认推送。"}[live?.state]??"微信定时推送未开启。"):"调度未开启，规则只保存在联调库。";
-    function renderPreview({settings,mode,reports,reportDeliveryMode,livePush},notice="") {
+    function renderPreview({settings,mode,reports,reportDeliveryMode,livePush,reportAuthorization,briefSuppressed},notice="") {
       if(!active())return;
-      mount({failed:false,back:Boolean(back),...settings,previewMode:mode,localDesktop,livePush,backgroundIntake:false,
+      mount({failed:false,back:Boolean(back),...settings,previewMode:mode,localDesktop,livePush,reportAuthorization,briefSuppressed,backgroundIntake:false,
         weeklyDay:reports.weeklyDay,reports:["daily","weekly"].map(kind=>({kind,label:kind==="daily"?"日报":"周报",enabled:reports[kind],clock:reports[kind+"Clock"],template:reports[kind+"Template"],status:reportDeliveryMode==="simulation"?"仅模拟发送":"已保存规则，本实例不自动发送"})),status:notice+message(mode,livePush)});
       if(back) $("wechat-notification-back").onclick=back;
       const form=$("wechat-reminders-form"), status=$("wechat-reminders-status");
       const weeklyForm=$("weekly-release-plan-form");
+      // Separate settings sections must not discard edits in other sections.
+      const sectionIds=["wechat-reminders-form","weekly-release-plan-form","report-delivery-plan-form"];
+      const fieldsOf=id=>Array.from($(id)?.elements??[])
+        .filter(el=>el.name&&["INPUT","SELECT","TEXTAREA"].includes(el.tagName))
+        .map(el=>[el.name,el.type==="checkbox"?el.checked:el.value]);
+      // Vue sets DOM properties rather than HTML defaultValue/defaultChecked.
+      // Capture the actual initial controls, not attribute defaults.
+      const initialFields=new Map(sectionIds.map(id=>[id,new Map(fieldsOf(id))]));
+      function refreshSections(result,submitted,notice=""){
+        const drafts=sectionIds.filter(id=>id!==submitted).map(id=>[id,fieldsOf(id)
+          .filter(([name,value])=>value!==initialFields.get(id)?.get(name))]);
+        const details=sectionIds.map(id=>[id,Array.from($(id)?.querySelectorAll("details")??[],el=>el.open)]);
+        renderPreview(result,notice);
+        for(const [id,fields] of drafts)for(const [name,value] of fields){
+          const field=$(id)?.elements.namedItem(name);if(!field)continue;
+          if(field.type==="checkbox")field.checked=value;else field.value=value;
+        }
+        for(const [id,states] of details)Array.from($(id)?.querySelectorAll("details")??[]).forEach((el,index)=>{if(states[index]!==undefined)el.open=states[index];});
+      }
       if(weeklyForm){
-        let revision=reports.revision;
         weeklyForm.onsubmit=async event=>{
           event.preventDefault();
           const button=weeklyForm.querySelector('button[type="submit"]'), f=weeklyForm.elements;
@@ -1281,13 +1299,45 @@ function openWechatReminders(back) {
           if(button.disabled)return;
           button.disabled=true;
           try {
-            const saved=await workbenchSqliteRequest("/api/reports/weekly-plan",{
-              expectedRevision:revision,weeklyDay:Number(f.weeklyDay.value),weeklyClock:f.weeklyClock.value});
-            revision=saved.revision;
-            if(weeklyForm.isConnected)status.textContent="每周计划已保存，不会自动发布。";
+            await workbenchSqliteRequest("/api/reports/weekly-plan",{
+              expectedRevision:reports.revision,weeklyDay:Number(f.weeklyDay.value),weeklyClock:f.weeklyClock.value});
+            const result=await workbenchSqliteRequest(path);
+            if(weeklyForm.isConnected){refreshSections(result,"weekly-release-plan-form");$("weekly-release-plan-status").textContent="每周计划已保存。若已修改授权内容，需重新确认后自动发送。";}
           } catch(error) {
             if(weeklyForm.isConnected)status.textContent=error.message;
           } finally {button.disabled=false;}
+        };
+      }
+      const reportForm=$("report-delivery-plan-form");
+      if(reportForm){
+        const reportStatus=$("report-delivery-status");
+        reportForm.onsubmit=async event=>{
+          event.preventDefault();const f=reportForm.elements,button=reportForm.querySelector('button[type="submit"]');
+          if(button.disabled)return;button.disabled=true;
+          try{
+            await workbenchSqliteRequest("/api/reports/delivery-plan",{expectedRevision:reports.revision,daily:f.daily.checked,dailyClock:f.dailyClock.value,weekly:f.weekly.checked,weeklyDay:reports.weeklyDay,weeklyClock:reports.weeklyClock,dailyTemplate:f.dailyTemplate.value,weeklyTemplate:f.weeklyTemplate.value});
+            const result=await workbenchSqliteRequest(path);
+            if(active()){refreshSections(result,"report-delivery-plan-form");$("report-delivery-status").textContent="报告规则已保存。";}
+          }catch(error){if(active())reportStatus.textContent=error.message;}finally{button.disabled=false;}
+        };
+        const authorize=$("report-delivery-authorize"),revoke=$("report-delivery-revoke");
+        async function changeReportAuthorization(action,button){
+          if(action==="authorize"){
+            const unsaved=reportForm.elements.daily.checked!==reports.daily||reportForm.elements.weekly.checked!==reports.weekly||reportForm.elements.dailyClock.value!==reports.dailyClock||reportForm.elements.dailyTemplate.value!==reports.dailyTemplate||reportForm.elements.weeklyTemplate.value!==reports.weeklyTemplate||Number(weeklyForm.elements.weeklyDay.value)!==reports.weeklyDay||weeklyForm.elements.weeklyClock.value!==reports.weeklyClock;
+            if(unsaved){reportStatus.textContent="请先保存修改后的报告计划。";return;}
+            const proposal=await workbenchSqliteRequest("/api/reports/delivery-authorization");
+            if(!proposal.ready||proposal.signature!==reportAuthorization?.signature){renderPreview(await workbenchSqliteRequest(path));$("report-delivery-status").textContent="计划、模型或微信身份已变化，请核对后重新确认。";return;}
+            const weekdays=["周日","周一","周二","周三","周四","周五","周六"];
+            const detail=proposal.reports.map(r=>(r.kind==="weekly"?weekdays[r.weekday]+" 周报":"每日 日报")+" "+r.time+" · "+r.destination+"（"+r.host+"）").join("\n");
+            if(!window.confirm("罗盘将在计划时间使用以下模型处理本期工作素材，并自动发送到已绑定微信。\n\n"+detail+"\n\n是否授权？"))return;
+          }
+          await workbenchSqliteRequest("/api/reports/delivery-authorization",{action,confirmed:true,...(action==="authorize"?{signature:reportAuthorization.signature}:{})});
+          const result=await workbenchSqliteRequest(path);if(active()){refreshSections(result,null);$("report-delivery-status").textContent=action==="authorize"?"已授权自动发送。":"已停用自动发送，报告计划保留。";}
+        }
+        for(const [button,action] of [[authorize,"authorize"],[revoke,"revoke"]])if(button)button.onclick=async()=>{
+          if(button.disabled)return;
+          button.disabled=true;
+          try{await changeReportAuthorization(action,button);}catch(error){if(active())reportStatus.textContent=error.message;}finally{if(button.isConnected)button.disabled=false;}
         };
       }
       form.onsubmit=async event=>{
@@ -1303,8 +1353,8 @@ function openWechatReminders(back) {
             expectedRevision:settings.revision,enabled:f.enabled.checked,deadline:f.deadline.checked,
             first:Number(f.first.value),second:Number(f.second.value),brief:f.brief.checked,clock:f.clock.value,
             ...(localDesktop?{}:{reports:{expectedRevision:reports.revision,daily:f.daily.checked,dailyClock:f.dailyClock.value,dailyTemplate:f.dailyTemplate.value,weekly:f.weekly.checked,weeklyClock:f.weeklyClock.value,weeklyDay:Number(f.weeklyDay.value),weeklyTemplate:f.weeklyTemplate.value}})});
-          if(changeLive)result.livePush=await workbenchSqliteRequest("/api/settings/wechat-live-push",{enabled:wants,confirmed:true});
-          if(active())renderPreview(result,"已保存。");
+          if(changeLive)await workbenchSqliteRequest("/api/settings/wechat-live-push",{enabled:wants,confirmed:true});
+          if(active())refreshSections(changeLive?await workbenchSqliteRequest(path):result,"wechat-reminders-form","已保存。");
         } catch(error) {
           if(active())status.textContent=error.status===409?"设置已在别处修改。请重新打开本页后保存；本次未覆盖。":error.message;
         } finally {button.disabled=false;}

@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
-import {mkdtempSync,readFileSync,writeFileSync,readdirSync,rmSync,symlinkSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,readdirSync,rmSync,symlinkSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {tmpdir} from 'node:os';
@@ -16,12 +16,14 @@ import {ATTACHMENT_LIMIT} from '../database/attachment-service.mjs';
 const folder=fileURLToPath(new URL('../dist/',import.meta.url));
 const key='synthetic-attachment-preview-key';
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
-async function setup(t){
+async function setup(t,{router=false}={}){
  const root=mkdtempSync(join(tmpdir(),'niuma-attachments-test-')),workspace=join(root,'workspace');
  migrateLegacy({browser:{tasks:[{id:'old',title:'原任务',done:false,created:1,attachments:[{id:'old-file',name:'旧附件.txt',type:'text/plain',size:5}]}],lists:[],attachmentFiles:[{id:'old-file',body:'aGVsbG8='}]},output:workspace});
  const db=openPreviewWorkspace(workspace,{writable:true}),tasks=createTaskService(db);
  let now=Date.now();
- const server=createPreviewServer({db,key,workbenchDirectory:folder,workspaceDirectory:workspace,clock:()=>now});
+ const frontendDirectory=join(root,'frontend');
+ if(router){mkdirSync(join(frontendDirectory,'assets'),{recursive:true});writeFileSync(join(frontendDirectory,'index.html'),'<!doctype html><script src="/assets/app.js"></script>');writeFileSync(join(frontendDirectory,'assets','app.js'),'');}
+ const server=createPreviewServer({db,key,...(router?{frontendDirectory}:{workbenchDirectory:folder}),workspaceDirectory:workspace,clock:()=>now});
  server.listen(0,'127.0.0.1');await once(server,'listening');
  t.after(async()=>{server.closeEventStreams();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));db.close();rmSync(root,{recursive:true,force:true});});
  const origin='http://127.0.0.1:'+server.address().port;
@@ -108,4 +110,49 @@ test('模板和灵感来源创建带附件，重复请求不能替换此前关�
  await req('/api/organizer/ideas/task',{...body,attachments:{keep:[],add:[replay]}},409);
  assert.equal(tasks.list().length,2);
  assert.equal(db.prepare('SELECT count(*) AS n FROM attachments WHERE task_id=?').get(task.id).n,1);
+});
+
+test('Router 授权工作区：消息附件与任务、来源回执原子落库，动态可查询',async t=>{
+ const {req,stage,download,db,tasks}=await setup(t,{router:true});
+ assert.equal((await req('/api/workspace')).attachmentFiles,true);
+ db.prepare('INSERT INTO messages(id,channel,source_scope,source_id,received_at,body,state,deleted_at) VALUES(?,?,?,?,?,?,?,?)').run('msg','weixin','fixture','wire',Date.now(),'合成消息','review',null);
+ const message=await req('/api/messages/detail?id=msg');
+ const token=await stage('合成材料.txt','router content');
+ await req('/api/messages/convert',{id:message.id,expectedRevision:'stale',draft:{title:'不应创建'},attachments:{keep:[],add:[token]}},409);
+ assert.equal(tasks.list().length,1);
+ assert.equal(db.prepare('SELECT state FROM messages WHERE id=?').get('msg').state,'review');
+ const {task}=await req('/api/messages/convert',{id:message.id,expectedRevision:message.revision,draft:{title:'确认消息'},attachments:{keep:[],add:[token]}},201);
+ const snapshot=await req('/api/workspace');
+ assert.equal(snapshot.taskAttachments.find(row=>row.id===token).taskId,task.id);
+ assert.ok(snapshot.taskActivities.some(row=>row.taskId===task.id&&row.kind==='attachments'));
+ assert.equal(await (await download(token)).text(),'router content');
+ const extra=await stage('重复确认.txt','discard');
+ await req('/api/messages/convert',{id:message.id,expectedRevision:message.revision,draft:{title:'重复'},attachments:{keep:[],add:[extra]}},409);
+ assert.equal(tasks.list().length,2);
+ await req('/api/attachments/discard',{token:extra});
+ const updated=await req('/api/tasks/update',{id:task.id,expectedRevision:task.revision,patch:{},attachments:{keep:[],add:[]}},200);
+ assert.equal((await download(token)).status,404);
+ assert.ok(updated.task.revision>task.revision);
+ const after=await req('/api/workspace');
+ assert.ok(after.taskActivities.some(row=>row.taskId===task.id&&row.kind==='attachments'&&row.detail.includes('移除')));
+});
+
+test('Router 持久化双修订通知/报告计划，运行页显示已保存但不自动发送',async t=>{
+ const {req}=await setup(t,{router:true});
+ const route='/api/settings/notifications';
+ const initial=await req(route);
+ assert.equal(initial.mode,'off');assert.equal(initial.reportDeliveryMode,'off');
+ const {revision,...base}=initial.settings,{revision:rr,...reports}=initial.reports;
+ const input={...base,expectedRevision:revision,first:48,clock:'21:30',reports:{...reports,expectedRevision:rr,weekly:true,weeklyDay:0,weeklyClock:'22:45'}};
+ const saved=await req(route,input);
+ assert.equal(saved.settings.clock,'21:30');assert.equal(saved.reports.weeklyClock,'22:45');
+ await req(route,{...input,expectedRevision:saved.settings.revision,clock:'20:15'},409);
+ const after=await req(route);
+ assert.deepEqual(after,saved);
+ const operations=await req('/api/operations?kind=jobs');
+ assert.equal(operations.schedulerMode,'off');assert.equal(operations.notificationPlan.clock,'21:30');
+ assert.equal(operations.reportPlan.enabled,false);assert.equal(operations.reportPlan.reason,'PREVIEW_ONLY');
+ assert.equal(operations.reportPlan.plans.find(p=>p.kind==='weekly').clock,'22:45');
+ assert.equal(operations.reportPlan.plans.find(p=>p.kind==='weekly').nextAt,null);
+ assert.equal(operations.livePush,undefined);
 });

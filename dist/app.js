@@ -45,7 +45,7 @@ const views = [
   ["today","今日","sun"], ["upcoming","最近 7 天","calendar"], ["inbox","收集箱","inbox"],
   ["all","全部任务","layers"], ["done","已完成","checkcircle"]
 ];
-const navModules = [
+const navModules = globalThis.NiumaBoardUI?.formalNavModules ?? [
   ["task",["hearing","im","today","upcoming","inbox","all","done","filters","matrix"]],
   ["project",["projects","board","week","month","templates","collab"]],
   ["knowledge",["notes","review","reports"]]
@@ -284,13 +284,15 @@ const projectOptions = () => [["","未分配项目"],...(data.projects??[]).map(
 const listName = id => listFor(id)?.name ?? "收集箱";
 const listColor = id => listFor(id)?.color ?? "#a5a1b6";
 function taskOnDay(task,day) {
+  if(globalThis.NiumaBoardUI?.taskOnCalendarDay)return globalThis.NiumaBoardUI.taskOnCalendarDay(task,day);
   const first=task.startDate||task.date, last=task.date||task.startDate;
   return Boolean(first&&day>=first&&(day<last||day===last&&(day===first||task.time!=="00:00")));
 }
-const rowInToday = t => taskOnDay(t,today) || (!t.done && t.date && t.date < today) || (t.done && t.completedDate === today);
-const rowUpcoming = t => (t.date||t.startDate) >= today && (t.startDate||t.date) <= shifted(6);
-const completedInWorkspace=t=>!t.closedAt&&t.done&&!listFor(t.list)?.deletedAt;
+const rowInToday = t => globalThis.NiumaBoardUI?.taskInToday ? globalThis.NiumaBoardUI.taskInToday(t,today) : taskOnDay(t,today) || (!t.done && t.date && t.date < today) || (t.done && t.completedDate === today);
+const rowUpcoming = t => globalThis.NiumaBoardUI?.taskInUpcoming ? globalThis.NiumaBoardUI.taskInUpcoming(t,today,shifted(6)) : (t.date||t.startDate) >= today && (t.startDate||t.date) <= shifted(6);
+const completedInWorkspace=t=>globalThis.NiumaBoardUI?.completedInTaskScope ? globalThis.NiumaBoardUI.completedInTaskScope(t,listFor(t.list)) : !t.closedAt&&t.done&&!listFor(t.list)?.deletedAt;
 function scope(t) {
+  if(globalThis.NiumaBoardUI?.taskInWorkspaceScope)return globalThis.NiumaBoardUI.taskInWorkspaceScope(t,listFor(t.list),{view,today,through:shifted(6),selectedDate});
   if(t.closedAt) return !listFor(t.list)?.deletedAt&&(view==="all"||view==="list:"+t.list);
   if(view.startsWith("list:")) return t.list===view.slice(5);
   if(view==="done") return completedInWorkspace(t);
@@ -369,30 +371,47 @@ function renderNav() {
     im:advanced?.imNavCount?.(),
     all:tasks.filter(t=>!t.done).length, done:data.tasks.filter(completedInWorkspace).length
   };
+  const ui=globalThis.NiumaBoardUI;
+  const vueNavigation=typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()&&typeof ui?.renderWorkbenchNavigation==="function";
+  const groups=[];
   for(const [group,ids] of navModules) {
     const active=ids.includes(currentEntry)||(group==="task"&&(inList||view==="date"));
     const section=$(group+"-module");
-    section.toggleAttribute("data-current",active);
-    if(active&&viewChanged) section.open=true;
+    const open=Boolean(section.open||active&&viewChanged);
     const buttons=ids.flatMap(id=>{
       if(isRemoteSyncWorkspace()&&["im","hearing","collab"].includes(id)||
         id==="collab"&&typeof isLocalDesktopLaunch==="function"&&isLocalDesktopLaunch())return [];
       const entry=views.find(row=>row[0]===id)??advanced?.viewEntry(id);
       if(!entry) return [];
       const [,label,glyph]=entry;
-      return [{id,label:id==="month"?"日历":label,glyph:moduleGlyphs[id]??glyph,count:counts[id],current:currentEntry===id}];
+      const canonical=vueNavigation?ui.formalNavItem?.(id):undefined;
+      return [{id,label:canonical?.formalLabel??canonical?.label??(id==="month"?"日历":label),glyph:moduleGlyphs[id]??glyph,count:counts[id],current:currentEntry===id}];
     });
-    if(!mountWorkbenchCore(group+"-nav",{kind:"nav",buttons})) {
-      $(group+"-nav").innerHTML=buttons.map(row=>button(row.id,row.label,icon(row.glyph),row.count)).join("");
+    if(vueNavigation) groups.push({id:group,label:{"task":"任务管理","project":"项目与排程","knowledge":"知识与复盘"}[group],open,current:active,buttons});
+    else {
+      section.toggleAttribute("data-current",active);
+      section.open=open;
+      if(!mountWorkbenchCore(group+"-nav",{kind:"nav",buttons})) {
+        $(group+"-nav").innerHTML=buttons.map(row=>button(row.id,row.label,icon(row.glyph),row.count)).join("");
+      }
     }
   }
-  $("list-module").toggleAttribute("data-current",inList);
-  if(inList&&viewChanged) $("list-module").open=true;
+  const listsOpen=Boolean($("list-module").open||inList&&viewChanged);
   const listNav=[{id:"lists",label:"清单管理",glyph:"layers",current:currentEntry==="lists"},...activeLists().map(l=>({
     id:"list:"+l.id,label:l.name,color:l.color,count:tasks.filter(t=>!t.done&&t.list===l.id).length,current:currentEntry==="list:"+l.id
   }))];
-  if(!mountWorkbenchCore("list-nav",{kind:"nav",buttons:listNav})) $("list-nav").innerHTML=listNav.map(l=>
-    button(l.id,l.label,l.glyph?icon(l.glyph):'<i class="list-dot" style="color:'+l.color+'"></i>',l.count)).join("");
+  if(vueNavigation) {
+    ui.renderWorkbenchNavigation(scrollArea,{groups,lists:{open:listsOpen,current:inList,buttons:listNav}});
+    // Native details can be changed by the existing keyboard/click adapter.
+    // Reconcile their open state even when virtual props have not changed.
+    for(const group of groups) $(group.id+"-module").open=group.open;
+    $("list-module").open=listsOpen;
+  } else {
+    $("list-module").toggleAttribute("data-current",inList);
+    $("list-module").open=listsOpen;
+    if(!mountWorkbenchCore("list-nav",{kind:"nav",buttons:listNav})) $("list-nav").innerHTML=listNav.map(l=>
+      button(l.id,l.label,l.glyph?icon(l.glyph):'<i class="list-dot" style="color:'+l.color+'"></i>',l.count)).join("");
+  }
   if(scrollArea?.clientHeight) {
     scrollArea.scrollTop=scrollTop;
     if(viewChanged) keepCurrentNavInView(scrollArea);
@@ -401,8 +420,14 @@ function renderNav() {
   $("profile-name").textContent=data.settings.name;
   $("avatar").textContent=data.settings.name===defaults.name?"工":[...data.settings.name][0];
   $("crumb-current").textContent=currentTitle();
+  const operationsLink=$("operations-nav-link");
+  if(vueNavigation&&operationsLink) {
+    if(view==="operations")operationsLink.setAttribute("aria-current","page");
+    else operationsLink.removeAttribute("aria-current");
+  }
 }
 $("sidebar-navigation").onclick=event=>{
+  if(event.target.closest("#add-list")?.id==="add-list"){toggleNav(false);listEditor();return;}
   const section=event.target.closest("summary")?.parentElement;
   if(!sidebarGroupIds.includes(section?.id)) return;
   event.preventDefault();
@@ -451,6 +476,7 @@ function renderOverview(rows) {
 }
 const taskIsOverdue=t=>Boolean(!t.closedAt&&!t.done&&t.date&&t.date<today);
 function matchingFilter(t) {
+  if(typeof globalThis.NiumaBoardUI?.taskListMatches==="function")return globalThis.NiumaBoardUI.taskListMatches(t,{view,today,filter});
   if(t.closedAt) return ["any","closed"].includes(filter);
   if(filter==="closed") return false;
   if(filter==="scheduled"&&view==="today") return !t.done&&!taskIsOverdue(t);
@@ -536,6 +562,7 @@ function completedWindow(day,period) {
   return null;
 }
 function completedSummary(tasks,mode,period,day=today) {
+  if(globalThis.NiumaBoardUI?.summarizeCompleted)return globalThis.NiumaBoardUI.summarizeCompleted(tasks,data.lists,data.projects??[],mode,period,day);
   const window=completedWindow(day,period);
   const rows=tasks.filter(task=>completedInWorkspace(task)&&(!window||task.completedDate>=window[0]&&task.completedDate<=window[1]))
     .sort((a,b)=>b.completedDate.localeCompare(a.completedDate)||b.created-a.created);
@@ -558,6 +585,11 @@ function completedRow(task,mode,selected) {
     '</strong><small>'+esc(context)+'</small></span><span class="completed-task-chevron">'+icon("right")+'</span></button></li>';
 }
 function renderCompleted() {
+  const archive=globalThis.NiumaBoardUI?.buildCompletedArchive?.(data.tasks,data.lists,data.projects??[],completedState,today);
+  if(archive&&mountWorkbenchCore("tasks",{kind:"completed",result:archive.model})) {
+    Object.assign(completedState,{group:archive.group,page:archive.model.page,mode:archive.model.mode,period:archive.model.period});
+    return;
+  }
   const {mode,period}=completedState;
   const {rows,groups}=completedSummary(data.tasks,mode,period);
   const selected=groups.find(g=>g.id===completedState.group);
@@ -582,17 +614,6 @@ function renderCompleted() {
   const groupsHtml=rows.length?groupButton("*","全部完成",rows.length,!selected,"checkcircle","success")+groups.map(group=>
       groupButton("g:"+group.id,group.name,group.rows.length,selected?.id===group.id,
         group.id?(mode==="project"?"folder":"layers"):"inbox",group.id?(mode==="project"?"project":"planning"):"neutral")).join(""):"";
-  const groupModels=rows.length?[{id:"*",label:"全部完成",count:rows.length,pressed:!selected,glyph:"checkcircle",tone:"success"},...groups.map(group=>({
-    id:"g:"+group.id,label:group.name,count:group.rows.length,pressed:selected?.id===group.id,
-    glyph:group.id?(mode==="project"?"folder":"layers"):"inbox",tone:group.id?(mode==="project"?"project":"planning"):"neutral"
-  }))]:[];
-  if(mountWorkbenchCore("tasks",{kind:"completed",result:{mode,period,page,pages,count:rows.length,range:rangeLabel,groupCount:groups.length,
-    title:selected?.name??"完成明细",totalChosen:chosen.length,groups:groupModels.map(row=>({...row,share:100*row.count/rows.length})),
-    days:[...days].map(([day,items])=>({day,label:day?dateLabel(day)+(day.slice(0,4)!==today.slice(0,4)?" · "+day.slice(0,4):""):"",
-      rows:items.map(task=>{
-        const project=projectFor(task.projectId)?.name||"未分配项目",list=listName(task.list);
-        return {id:task.id,title:task.title,context:selected?(mode==="project"?list:project):[...new Set([project,list])].join(" · ")};
-      })}))}})) return;
   $("tasks").innerHTML='<section class="completed-workspace completion-archive" aria-label="完成任务总览">'+
     '<div class="completion-overview"><div class="completion-summary">'+visualMark("checkcircle","success","module")+
     '<div><div class="completion-number"><strong>'+rows.length+'</strong><span> 项完成</span></div>'+
@@ -616,6 +637,8 @@ function renderCompleted() {
       pageButton("completed-next","下一页","right",page===pages)+'</footer>':"")+'</section></section>';
 }
 function taskGroups(rows) {
+  if(typeof globalThis.NiumaBoardUI?.buildTaskListGroups==="function")
+    return globalThis.NiumaBoardUI.buildTaskListGroups(rows,{view,today,filter,sort:data.settings.sort,priorityOrder:Object.keys(priorities)});
   const visible=rows.filter(matchingFilter).sort(compareTasks);
   return [
     ["overdue","已逾期",visible.filter(taskIsOverdue)],
@@ -653,11 +676,8 @@ function renderTasks(rows) {
   $("quick").hidden=view==="done"||Boolean(activeListView()?.archivedAt);
   $("quick").style.display=$("quick").hidden?"none":"";
   const empty=filter==="any"?(view==="today"?"今天还没有安排。可以快速新建一项任务。":"这里还没有任务"):"没有符合当前筛选的任务";
-  if(mountWorkbenchCore("tasks",{kind:"tasks",empty,groups:groups.filter(([, ,items])=>items.length).map(([id,title,items])=>{
-    const show=taskGroupLimits.get(id)??taskGroupPageSize, folded=collapsed.has(id);
-    return {id,title,collapsed:folded,count:items.length,show,more:Math.max(0,Math.min(items.length-show,taskGroupPageSize)),
-      cards:folded?[]:items.slice(0,show).map(workbenchTaskCard)};
-  })})) return;
+  const pages=globalThis.NiumaBoardUI?.taskListPage?.(groups,collapsed,taskGroupLimits,taskGroupPageSize);
+  if(pages&&mountWorkbenchCore("tasks",{kind:"tasks",empty,groups:pages.map(({rows,...group})=>({...group,cards:rows.map(workbenchTaskCard)}))})) return;
   $("tasks").innerHTML=groups.filter(g=>g[2].length).map(([id,label,items])=>{
     const limit=taskGroupLimits.get(id)??taskGroupPageSize, hidden=collapsed.has(id);
     const remaining=items.length-limit;
@@ -708,9 +728,20 @@ function render() {
   const showSidebar=view==="today"&&data.settings.showSidebar;
   $("hero").hidden=Boolean(custom)&&view!=="templates";
   $("work").setAttribute("aria-label",currentTitle());
-  document.querySelector(".task-toolbar").hidden=Boolean(custom)||view==="done";
+  const toolbarHidden=Boolean(custom)||view==="done";
+  document.querySelector(".task-toolbar").hidden=toolbarHidden;
+  if(toolbarHidden) {
+    const host=$("task-actions");
+    coreRegionOwners.get(host)?.unmountWorkbenchCore?.(host);
+    coreRegionOwners.delete(host);
+  }
   $("tasks").hidden=Boolean(custom);
-  if(custom) { $("quick").hidden=true; $("quick").style.display="none"; }
+  if(custom) {
+    const host=$("tasks");
+    coreRegionOwners.get(host)?.unmountWorkbenchCore?.(host);
+    coreRegionOwners.delete(host);
+    $("quick").hidden=true; $("quick").style.display="none";
+  }
   else renderTasks(rows);
   document.querySelector(".right").hidden=!showSidebar;
   document.querySelector(".canvas").classList.toggle("no-right",!showSidebar);
@@ -778,12 +809,18 @@ function autoListForNewTask(task) {
 function taskEditor(existing,preset) {
   const t=existing??{...defaultRow(),...planner?.taskDefaults(),...preset};
   const list=listFor(t.list);
+  const sqlite=typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite();
   const automaticListOption=existing?null:"auto-"+t.id;
+  const automaticProjectOption=sqlite&&!existing?"auto-project-"+t.id:null;
+  const editorProjectOptions=[...(automaticProjectOption?[[automaticProjectOption,"自动分配"]]:[]),...projectOptions()];
+  const explicitUnassigned=view==="board"&&typeof boardProject!=="undefined"&&boardProject==="";
+  const editorProjectValue=t.projectId||(explicitUnassigned?"":automaticProjectOption||"");
   const editorListOptions=[...(automaticListOption?[[automaticListOption,"自动分配"]]:[]),...listOptions(existing?list:null)];
   const hearingSource=typeof hearingSourceForTask==="function"?hearingSourceForTask(t):null;
   if(list?.deletedAt) return toast("请先到清单管理的「已归档」恢复该清单");
   const referenceButton=existing?'<span id="task-reference-slot"></span>':"";
   const ui=globalThis.NiumaBoardUI;
+  const readOnly=Boolean(sqlite&&existing&&(t.done||t.closedAt)&&typeof ui?.renderWorkbenchTaskEditor==="function");
   if(typeof ui?.renderWorkbenchTaskEditor==="function") {
     modal(existing?"任务详情":"新建任务",'<div id="task-vue-editor" style="display:contents"></div>',referenceButton);
     const fieldModel=(name,label,value,options)=>({name,label,value,options});
@@ -794,11 +831,11 @@ function taskEditor(existing,preset) {
       return {message,date:at.toISOString(),label:at.toLocaleString("zh-CN",{hour12:false,year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"})};
     }):[];
     ui.renderWorkbenchTaskEditor($("task-vue-editor"),{
-      id:t.id,title:t.title,existing:Boolean(existing),tags:t.tags,notes:t.notes,hearing:hearingSource,closed:Boolean(t.closedAt),
+      id:t.id,title:t.title,existing:Boolean(existing),tags:t.tags,notes:t.notes,hearing:hearingSource,closed:Boolean(t.closedAt),done:Boolean(t.done),readOnly,
       personal:document.body?.dataset?.hearingPersonal==="true",milestone:Boolean(t.milestone),advanced:Boolean(advanced),planner:Boolean(planner),
       info:[
         fieldModel("list","所属清单",t.list||automaticListOption||"",editorListOptions),
-        fieldModel("projectId","所属项目",t.projectId??"",projectOptions()),
+        fieldModel("projectId","所属项目",editorProjectValue,editorProjectOptions),
         fieldModel("priority","优先级",t.priority,Object.entries(priorities).map(([id,value])=>[id,value[0]]))
       ],
       schedule:[...(planner?[dateModel("startDate","开始日期","date"),dateModel("startTime","开始时间","time")]:[]),
@@ -818,7 +855,7 @@ function taskEditor(existing,preset) {
     '<div class="task-editor-columns"><div class="task-editor-column">'+
       '<div class="fields" role="group" aria-label="任务信息">'+
         field("所属清单",'<select name="list">'+options(editorListOptions,t.list||automaticListOption||"")+'</select>')+
-        field("所属项目",'<select name="projectId">'+options(projectOptions(),t.projectId??"")+'</select>')+
+        field("所属项目",'<select name="projectId">'+options(editorProjectOptions,editorProjectValue)+'</select>')+
         field("优先级",'<select name="priority">'+options(Object.entries(priorities).map(([id,value])=>[id,value[0]]),t.priority)+'</select>')+
         taskTagFields(t)+
         field("备注",'<textarea name="notes" rows="3" maxlength="3000">'+esc(t.notes)+'</textarea>',true)+
@@ -836,7 +873,6 @@ function taskEditor(existing,preset) {
     (t.closedAt?'<button type="button" class="secondary" id="reopen-closed-task">重新打开任务</button><button type="button" class="secondary" id="finish-closed-task">标为已完成</button>':"")+
     '<button type="submit" class="primary">保存任务</button></div></form>',referenceButton);
   const form=$("task-form");
-  const sqlite=typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite();
   if(existing&&typeof syncWorkspaceTaskNumbers==="function") {
     const slot=$("task-reference-slot");
     void (sqlite?Promise.resolve():syncWorkspaceTaskNumbers()).then(()=>{
@@ -863,12 +899,19 @@ function taskEditor(existing,preset) {
   const taskEditorIsCurrent=()=>localStorage.getItem(key)===lastWorkspaceValue&&
     (!existing||openedWorkspace===lastWorkspaceValue||data.tasks.find(task=>task.id===t.id)===existing);
   const staleTaskEditor=()=>toast("任务在其他页面已更新。先关闭详情，再打开查看最新状态。");
-  form.elements.title.focus();
-  bindTaskTagChooser(form);
-  advanced?.bindTaskFields(form);
-  planner?.bindTaskFields(form,t);
+  if(readOnly) {
+    $("dismiss-task-detail").onclick=()=>dialog.close();
+    $("dismiss-task-detail").focus();
+    planner?.bindTaskFields(form,t,{readOnly:true});
+  } else {
+    form.elements.title.focus();
+    bindTaskTagChooser(form);
+    advanced?.bindTaskFields(form);
+    planner?.bindTaskFields(form,t);
+  }
   form.addEventListener("submit",async event=>{
     event.preventDefault();
+    if(readOnly)return;
     const submit=form.querySelector("[type=submit]");
     if(submit.disabled) return;
     if(!sqlite&&!taskEditorIsCurrent()) return staleTaskEditor();
@@ -883,24 +926,22 @@ function taskEditor(existing,preset) {
       projectId:form.elements.projectId.value,
       tags:splitTaskTags(form.elements.tags.value).join("，"),notes:form.elements.notes.value.trim(),milestone:form.elements.milestone.checked};
     const automatic=Boolean(automaticListOption&&next.list===automaticListOption);
+    const automaticProject=Boolean(automaticProjectOption&&next.projectId===automaticProjectOption);
+    if(automaticProject) next.projectId="";
     if(automatic) next.list=sqlite?"":autoListForNewTask({...next,list:""});
     if(!existing||title!==t.title||next.list!==t.list||next.projectId!==(t.projectId??"")||next.notes!==t.notes||next.tags!==t.tags) next.sample=false;
     if(planner&&!planner.readRange(form,next)) return;
     advanced?.readTaskFields(form,t,next);
     if(sqlite) {
       try {planner?.readReminders(form,next);} catch(error) {return toast(error.message);}
-      const draft=nativeWorkbenchDraft(next);
-      if(automatic)delete draft.listId;
-      const path=existing?"/api/tasks/update":t.hearingRecordId?"/api/meetings/task":t.organizerSource?"/api/organizer/"+t.organizerSource.kind+"/task":"/api/tasks/create";
-      const body=existing?{id:t.id,expectedRevision:t.sqliteRevision,patch:draft}:t.hearingRecordId?{id:t.hearingRecordId,draft}:t.organizerSource?
-        {id:t.organizerSource.id,expectedRevision:t.organizerSource.expectedRevision,requestKey:t.id,draft}:{...draft,id:t.id};
+      const draft=nativeWorkbenchDraft(next,{automaticList:automatic,automaticProject});
       submit.disabled=true;
       let prepared;
       try {
         prepared=await planner?.prepareSqliteAttachments(form);
         if(!form.isConnected||!dialog.open)return;
-        if(prepared)body.attachments=prepared.edit;
-        await runWorkbenchSqliteMutation(path,body,existing?"已保存任务":"已新建任务",{onSaved:()=>{if(form.isConnected)dialog.close();}});
+        const command=globalThis.NiumaBoardUI.classicTaskSave(t,draft,Boolean(existing),prepared?.edit);
+        await runWorkbenchTaskCommand(command,existing?"已保存任务":"已新建任务",{onSaved:()=>{if(form.isConnected)dialog.close();}});
       } catch(error) {toast(error.message||"附件保存失败");}
       finally {await prepared?.release();submit.disabled=false;}
       return;
@@ -935,7 +976,7 @@ function taskEditor(existing,preset) {
     dialog.close();
     persist("已标为完成");
   };
-  if(t.closedAt) $("reopen-closed-task").onclick=()=>{
+  if(t.closedAt||readOnly&&t.done) $("reopen-closed-task").onclick=()=>{
     if(sqlite) return workbenchSqliteTaskTransition(t,"reopen","已重新打开任务",{onSaved:()=>dialog.close()});
     if(localStorage.getItem(key)!==lastWorkspaceValue) return toast("其他标签页已更新，请刷新后再试");
     const live=data.tasks.find(task=>task.id===t.id);
@@ -1504,20 +1545,21 @@ function search(initial="") {
 }
 document.addEventListener("change",event=>{
   const {id,value}=event.target;
+  const focusId=event.target.hasAttribute?.("data-vue-control")?id+"-value":id;
   if(id==="completed-period"&&view==="done"&&["all","week","month"].includes(value)) {
     Object.assign(completedState,{period:value,group:null,page:1});
     renderCompleted();
-    $("completed-period")?.focus();
+    $(focusId)?.focus();
     return;
   }
   if(id==="task-status-filter"&&Object.hasOwn(filters,value)) {
-    filter=value;collapsed.clear();taskGroupLimits.clear();render();saveTabView();$(id)?.focus();
+    filter=value;collapsed.clear();taskGroupLimits.clear();render();saveTabView();$(focusId)?.focus();
   }
   if(id==="task-sort-order"&&Object.hasOwn(sorts,value)) {
     data.settings.sort=value;taskGroupLimits.clear();
     if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) saveWorkbenchSqlitePreferences();
     else persist();
-    $(id)?.focus();
+    $(focusId)?.focus();
   }
 });
 function toggleNav(open) {
@@ -1537,10 +1579,12 @@ $("quick").onsubmit=event=>{
   if(!title) return reportInput(input,"请输入任务名称");
   const t={...defaultRow(),title,sample:false};
   if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) {
-    const draft=nativeWorkbenchDraft(t);
-    if(!t.list) delete draft.listId;
-    if(!t.projectId) delete draft.projectId;
-    void runWorkbenchSqliteMutation("/api/tasks/create",{...draft,id:t.id},"已新建任务",{onSaved:()=>{input.value="";}});
+    const draft=nativeWorkbenchDraft(t,{automaticList:!t.list,automaticProject:!t.projectId});
+    const raw=input.value,button=event.currentTarget.querySelector("[type=submit]");
+    if(workbenchSqliteState.busy||button.disabled)return;
+    button.disabled=true;
+    void runWorkbenchTaskCommand(globalThis.NiumaBoardUI.classicTaskSave(t,draft,false),"已新建任务",
+      {onSaved:()=>{if(input.value===raw)input.value="";}}).finally(()=>{button.disabled=false;});
     return;
   }
   if(!t.list) t.list=autoListForNewTask(t);
@@ -1550,7 +1594,6 @@ $("quick").onsubmit=event=>{
   input.value="";
   persist("已新建任务");
 };
-$("add-list").onclick=()=>{toggleNav(false);listEditor();};
 $("settings").onclick=()=>{toggleNav(false);settings();};
 $("search-open").onclick=()=>{toggleNav(false);search();};
 $("mobile-nav").onclick=()=>toggleNav(!document.querySelector(".shell").classList.contains("nav-open"));
@@ -1645,7 +1688,7 @@ document.addEventListener("click",event=>{
   }
   if(item.taskMore) {
     const group=item.taskMore;
-    if(!["overdue","open","done"].includes(group)) return;
+    if(!["overdue","open","done","closed"].includes(group)) return;
     const limit=taskGroupLimits.get(group)??taskGroupPageSize;
     taskGroupLimits.set(group,limit+taskGroupPageSize);
     renderTasks(data.tasks.filter(scope));

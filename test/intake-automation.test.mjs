@@ -108,3 +108,35 @@ test('明确日期地点的拍摄安排直接入库；模糊时间段不猜时�
   assert.equal(explicit.tasks[0].startTime,'15:00');
   assert.equal(explicit.tasks[0].dueTime,null);
 });
+
+test('昨日进展按原任务记录，今日计划单独创建，同名歧义保留待确认且不部分写入',async t=>{
+  const f=setup(t);
+  const original=f.tasks.create({title:'示航迁移',projectId:f.project.id});
+  const text='昨日进展：示航迁移：已通过评审，今日计划：准备示航迁移汇报材料';
+  await f.receive('progress',text);await f.receive('progress',text);
+  assert.equal(f.tasks.list().length,2);
+  const rows=f.tasks.activities(original.id).filter(row=>row.kind==='progress');
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].detail,'已通过评审');
+  assert.equal(rows[0].occurredAt,Date.parse('2026-12-19T00:00:00+08:00'));
+  f.tasks.create({title:'示航迁移',projectId:f.project.id});
+  assert.equal((await f.receive('ambiguous',text)).state,'review');
+  assert.equal(f.tasks.list().length,3);
+});
+
+test('过期授权的积压消息不会占满重试批次或切到新模型',async t=>{
+  const db=openDatabase(':memory:');t.after(()=>db.close());
+  let now=clock(),grant='first',calls=0;
+  const auto=createIntakeAutomation(db,{clock:()=>now,authorization:()=>grant,
+    assist:async({text})=>{
+      calls++;
+      return grant==='first'?{state:'retryable'}:{intent:'task',confidence:'high',action:text};
+    }});
+  for(let i=0;i<9;i++){
+    await auto.receive({kind:'weixin',scope:'fixture',id:'pending-'+i,body:'示航迁移材料需要过一遍'});
+  }
+  grant='second';now+=31000;
+  await auto.tick();await auto.tick();
+  assert.equal(calls,9);
+  assert.equal(db.prepare("SELECT count(*) n FROM automation_jobs WHERE state='cancelled' AND last_error_code='AUTHORIZATION_CHANGED'").get().n,9);
+});

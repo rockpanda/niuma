@@ -9,7 +9,7 @@ Object.assign(icons, {
   note:'<path d="M5 3h14v18H5zM8 8h8m-8 4h8m-8 4h5"/>'
 });
 
-const repeatOptions={none:"不重复",daily:"每天",weekdays:"工作日",weekly:"每周",monthly:"每月"};
+const repeatOptions=globalThis.NiumaBoardUI?.taskRepeatOptions?Object.fromEntries(globalThis.NiumaBoardUI.taskRepeatOptions.map(({value,label})=>[value,label])):{none:"不重复",daily:"每天",weekdays:"工作日",weekly:"每周",monthly:"每月"};
 const reminderOptions={none:"不提醒",due:"到期时","10":"提前 10 分钟","30":"提前 30 分钟","60":"提前 1 小时","1440":"提前 1 天"};
 const stages={todo:"待处理",doing:"进行中",waiting:"等反馈",done:"已完成"};
 const toolsNav=[
@@ -126,8 +126,7 @@ function finishTaskWithResult(task,result,workspace=data,source="") {
   return Boolean(text);
 }
 function changeStage(t,newStage) {
-  if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) return runWorkbenchSqliteMutation("/api/board/stage",
-    {id:t.id,expectedRevision:t.sqliteRevision,status:newStage},newStage==="done"?"已完成任务":"已移至「"+stages[newStage]+"」");
+  if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) return runWorkbenchTaskCommand(globalThis.NiumaBoardUI.taskCommands.boardMove(globalThis.NiumaBoardUI.classicTaskRef(t),newStage),newStage==="done"?"已完成任务":"已移至「"+stages[newStage]+"」");
   if(localStorage.getItem(key)!==lastWorkspaceValue) {
     if(typeof refreshOpenWorkspaceView==="function") refreshOpenWorkspaceView();
     return toast("状态已在其他页面更新，请在最新看板上重试。");
@@ -375,14 +374,15 @@ function catalogTaskGroup(title,items,empty,kind,expanded) {
 }
 function catalogOverview() {
   const items=data.projects??[], tasks=activeTasks();
-  const lateTasks=tasks.filter(t=>projectFor(t.projectId)&&overdue(t)).sort(dueOrder);
+  const shared=globalThis.NiumaBoardUI?.catalogOverviewModel?.(items,tasks,today,projectFilter);
+  const lateTasks=shared?.lateTasks??tasks.filter(t=>projectFor(t.projectId)&&overdue(t)).sort(dueOrder);
   const metric=projectMetric.scope==="@projects"&&projectMetric.key==="late"?
     catalogMetricDetail("项目逾期任务",lateTasks,{showProject:true,empty:"暂无项目逾期任务"}):{};
   return {model:{kind:"projects",heading:catalogHeading("项目总览","按项目查看进度、风险和交付节点。"),
       filter:projectFilter,statuses:[["all","全部状态"],...Object.entries(projectStatuses)],
       metrics:catalogMetricModel(overviewMetricItems(items,lateTasks),"@projects"),detail:metric.detail,
-      hasProjects:Boolean(items.length),unassigned:tasks.filter(t=>!t.projectId).length,
-      items:items.filter(p=>projectFilter==="all"||projectStatus(p)===projectFilter).map(p=>{
+      hasProjects:Boolean(items.length),unassigned:shared?.unassigned??tasks.filter(t=>!t.projectId).length,
+      items:shared?shared.rows.map(({project,progress,late,next})=>({...catalogProject(project),progress,late,nextDate:next?.date,nextLabel:next?shortDate(next.date):""})):items.filter(p=>projectFilter==="all"||projectStatus(p)===projectFilter).map(p=>{
         const related=tasks.filter(t=>t.projectId===p.id),late=related.filter(overdue).length;
         const next=related.filter(t=>!t.done&&t.milestone&&t.date>=today).sort(dueOrder)[0];
         return {...catalogProject(p),progress:projectProgress(related),late,nextDate:next?.date,nextLabel:next?shortDate(next.date):""};
@@ -470,16 +470,17 @@ function projects() {
 function projectOverview(p,useVue=false) {
   const tasks=activeTasks().filter(t=>t.projectId===p.id);
   const archivedLists=[...new Set(data.tasks.filter(t=>t.projectId===p.id&&listState(listFor(t.list))==="archived").map(t=>t.list))];
-  const progress=projectProgress(tasks);
-  const late=tasks.filter(overdue).sort(dueOrder);
-  const waiting=tasks.filter(t=>!t.done&&!overdue(t)&&stage(t)==="waiting").sort(compareTasks);
-  const milestones=tasks.filter(t=>t.milestone).sort((a,b)=>Number(a.done)-Number(b.done)||dueOrder(a,b));
+  const shared=globalThis.NiumaBoardUI?.projectTaskSlices?.(tasks,today,compareTasks);
+  const progress=shared?.progress??projectProgress(tasks);
+  const late=shared?.late??tasks.filter(overdue).sort(dueOrder);
+  const waiting=shared?.waiting??tasks.filter(t=>!t.done&&!overdue(t)&&stage(t)==="waiting").sort(compareTasks);
+  const milestones=shared?.milestones??tasks.filter(t=>t.milestone).sort((a,b)=>Number(a.done)-Number(b.done)||dueOrder(a,b));
   const slices={
-    open:["待完成任务",tasks.filter(t=>!t.done).sort(compareTasks)],
-    done:["已完成任务",tasks.filter(t=>t.done).sort((a,b)=>b.completedDate.localeCompare(a.completedDate))],
+    open:["待完成任务",shared?.open??tasks.filter(t=>!t.done).sort(compareTasks)],
+    done:["已完成任务",shared?.done??tasks.filter(t=>t.done).sort((a,b)=>b.completedDate.localeCompare(a.completedDate))],
     late:["逾期任务",late],
     milestones:["交付节点",milestones],
-    allTasks:["全部项目任务",[...tasks].sort(compareTasks)],
+    allTasks:["全部项目任务",shared?.allTasks??[...tasks].sort(compareTasks)],
     risk:["风险与待跟进",[...late,...waiting]]
   };
   const shown=projectMetric.scope===view&&Object.hasOwn(slices,projectMetric.key)?slices[projectMetric.key]:null;
@@ -557,11 +558,12 @@ function boardCardModel(t) {
     overdue:Boolean(due&&overdue(t))
   };
 }
-const boardTasks=()=>activeTasks().filter(t=>(boardProject==="*"||(t.projectId??"")===boardProject)&&
+const boardTasks=()=>globalThis.NiumaBoardUI?.boardTaskScope?.(activeTasks(),boardProject,boardList,compareTasks)??activeTasks().filter(t=>(boardProject==="*"||(t.projectId??"")===boardProject)&&
   (boardList==="*"||t.list===boardList)).sort(compareTasks);
 function boardLanes() {
   const tasks=boardTasks();
-  return Object.entries(stages).map(([id,label])=>({id,label,items:tasks.filter(t=>stage(t)===id)}));
+  const lanes=globalThis.NiumaBoardUI?.groupBoardTasks?.(tasks);
+  return Object.entries(stages).map(([id,label])=>({id,label,items:lanes?.[id]??tasks.filter(t=>stage(t)===id)}));
 }
 function board(lanes=boardLanes(),useVueGrid=false,useVueToolbar=false) {
   const project=projectFor(boardProject);
@@ -592,8 +594,8 @@ function addBoardTask(form) {
   const input=form.elements.title, lane=form.dataset.boardAdd;
   const title=input.value.trim();
   if(!title) return reportInput(input,"请输入任务名称");
-  if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) return runWorkbenchSqliteMutation("/api/board/tasks",
-    {title,status:lane,...(boardProject!=="*"?{projectId:boardProject||null}:{}),...(boardList!=="*"?{listId:boardList||null}:{})},
+  if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) return runWorkbenchTaskCommand(globalThis.NiumaBoardUI.taskCommands.boardCreate(
+    {title,status:lane,...(boardProject!=="*"?{projectId:boardProject||null}:{}),...(boardList!=="*"?{listId:boardList||null}:{})}),
     "已在「"+stages[lane]+"」新建任务",{onSaved:()=>{input.value="";}});
   const task={...defaultRow(),title,sample:false};
   planner?.recordSave(null,task);

@@ -4,16 +4,13 @@ import PageHeading from './PageHeading.vue'
 import EmptyState from '../../components/EmptyState.vue'
 import TaskCard from './CoreTaskCard.vue'
 import Completed from './CoreCompleted.vue'
+import NavButtons from './NavButtons.vue'
+import CoreSelect from './CoreSelect.vue'
 import type { CoreModel } from './types'
 defineProps<{ model: CoreModel }>()
 </script>
 <template>
-  <template v-if="model.kind === 'nav'">
-    <button v-for="item in model.buttons" :key="item.id" class="nav-btn" :data-view="item.id" :aria-current="item.current ? 'page' : undefined">
-      <Icon v-if="item.glyph" :name="item.glyph" /><i v-else-if="item.color" class="list-dot" :style="{ color: item.color }"></i><span class="nav-title">{{ item.label }}</span>
-      <small v-if="item.id === 'im'" data-im-nav-count title="待确认消息" :hidden="item.count == null">{{ item.count }}</small><small v-else-if="item.count != null">{{ item.count }}</small>
-    </button>
-  </template>
+  <NavButtons v-if="model.kind === 'nav'" :buttons="model.buttons"/>
   <PageHeading v-else-if="model.kind === 'hero'" :title="model.title" :summary="model.summary" :glyph="model.glyph" :tone="model.tone" :date="model.date">
     <template v-if="model.templateAction" #default><button class="primary tool-button" id="template-add" type="button"><Icon name="plus"/>新建模板</button></template>
   </PageHeading>
@@ -23,8 +20,8 @@ defineProps<{ model: CoreModel }>()
     </button>
   </template>
   <template v-else-if="model.kind === 'toolbar'">
-    <span class="task-toolbar-select"><select id="task-status-filter" aria-label="筛选任务" data-control-icon="filter" :value="model.filter"><option v-for="[key, label] in model.filters" :key="key" :value="key">{{ label }}</option></select></span>
-    <span class="task-toolbar-select"><select id="task-sort-order" aria-label="排序方式" data-control-icon="sort" :value="model.sort"><option v-for="[key, label] in model.sorts" :key="key" :value="key">{{ label }}</option></select></span>
+    <span class="task-toolbar-select"><CoreSelect id="task-status-filter" label="筛选任务" glyph="filter" :value="model.filter" :options="model.filters"/></span>
+    <span class="task-toolbar-select"><CoreSelect id="task-sort-order" label="排序方式" glyph="sort" :value="model.sort" :options="model.sorts"/></span>
   </template>
   <template v-else-if="model.kind === 'tasks'">
     <section v-for="group in model.groups" :key="group.id" class="group">

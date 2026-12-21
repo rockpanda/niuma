@@ -80,8 +80,12 @@ export function manualDailyNotes(db,reports,period){
     const draft=reports.getReport('daily',day);
     if(!draft?.body)continue;
     const generated=db.prepare('SELECT generated_block FROM report_body_history WHERE report_id=?').get(draft.id)?.generated_block;
-    const content=(generated?draft.body.replace(generated,''):draft.body)
-      .replace(/【本期工作汇总】[\s\S]*?【工作汇总结束】/gu,'');
+    const adopted=db.prepare("SELECT body FROM report_candidates WHERE kind='daily' AND period_start=? AND state='adopted'").get(day)?.body;
+    // A scheduled daily candidate is generated from the same task material as
+    // the weekly report. Remove its unchanged generated region, not user notes.
+    let content=adopted&&draft.body.includes(adopted)?draft.body.replace(adopted,''):draft.body;
+    if(generated)content=content.replace(generated,'');
+    content=content.replace(/【本期工作汇总】[\s\S]*?【工作汇总结束】/gu,'');
     let category;
     for(const value of listText(content)){
       const heading=reportHeadings(value)[0];
@@ -91,4 +95,11 @@ export function manualDailyNotes(db,reports,period){
     }
   }
   return rows;
+}
+
+// Identical evidence and template contract for manual and scheduled writing.
+export function reportModelInput({kind,start,end,items,reviews,dailyNotes,template}){
+  return {type:kind==='daily'?'day':'week',start,end,template,
+    projectNames:[...new Set(items.map(item=>item.project).filter(Boolean))],
+    text:JSON.stringify({items,reviews,dailyNotes},null,2)};
 }

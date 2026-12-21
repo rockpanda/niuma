@@ -179,7 +179,12 @@ export function createIntakeService(db,{clock=Date.now}={}) {
     const restorable=row.state==='archived_review'||
       (row.state==='archived_task'||row.state==='archived')&&links.some(link=>link.task.deletedAt===null&&openStatuses.has(link.task.status))&&
         !links.some(link=>['task-completed','task-deleted'].includes(link.reason));
-    return {id:row.id,channel:row.channel,receivedAt:row.received_at,body:row.body??'',group,
+    const reason=group==='pending'?db.prepare(`SELECT j.last_error_code code FROM audit_logs a
+      JOIN automation_jobs j ON a.id='im-assist-source:'||j.id
+      WHERE a.operation='im_assist_source' AND a.entity_id=? ORDER BY a.occurred_at DESC LIMIT 1`).get(id)?.code:null;
+    const reviewReason=reason==='EVIDENCE_INSUFFICIENT'?'模型判断缺少明确的原文依据，请核对后建任务。':
+      reason==='MODEL_UNAVAILABLE'?'模型未能完成判断，请手动核对。':'未能唯一确认事项或对应任务，请核对原文。';
+    return {...(group==='pending'?{reviewReason}:{}),id:row.id,channel:row.channel,receivedAt:row.received_at,body:row.body??'',group,
       revision:sha([row.state,row.body,links.map(link=>[link.task.id,link.task.revision])]),
       canArchive:['pending','task'].includes(group),canRestore:restorable,
       tasks:links.map(link=>taskShape(link.task))};
@@ -199,7 +204,8 @@ export function createIntakeService(db,{clock=Date.now}={}) {
         projectId:draft.projectId,listId:draft.listId});
       const task=tasks.create({title:draft.title,notes:draft.notes??row.body??'',...assignment,
         startDate:draft.startDate,startTime:draft.startTime,dueDate:draft.dueDate,dueTime:draft.dueTime,
-        reminders:draft.remindAt===undefined||draft.remindAt===''?undefined:[{id:'im',kind:'at',at:draft.remindAt}],actor:'web',
+        priority:draft.priority,milestone:draft.milestone,tags:draft.tags,steps:draft.steps,repeat:draft.repeat,manualProjectChoice:draft.projectId===null,
+        reminders:draft.reminders??(draft.remindAt===undefined||draft.remindAt===''?undefined:[{id:'im',kind:'at',at:draft.remindAt}]),actor:'web',
         source:{kind,scope:row.source_scope,id:row.source_id,itemKey:'original'}});
       db.prepare("UPDATE messages SET state='imported' WHERE id=?").run(id);
       return task;

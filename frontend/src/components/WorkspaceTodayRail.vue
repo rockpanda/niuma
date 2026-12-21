@@ -4,6 +4,8 @@ import {RouterLink} from 'vue-router'
 import {useWorkspace} from '../stores/workspace'
 import {today,monthDays,shiftMonth,monthLabel} from '../composables/dates'
 import WorkspaceIcon from './WorkspaceIcon.vue'
+import { scopeTask, taskIsOpen, taskViewFields } from '../composables/task-views'
+import { taskOnCalendarDay } from '../composables/task-scope'
 
 const workspace=useWorkspace()
 const day=ref(today()),month=ref(day.value.slice(0,7))
@@ -11,13 +13,13 @@ const refreshDate=()=>{const next=today();if(next!==day.value&&month.value===day
 let timer:ReturnType<typeof setInterval>
 onMounted(()=>{timer=setInterval(refreshDate,30000);window.addEventListener('focus',refreshDate)})
 onUnmounted(()=>{clearInterval(timer);window.removeEventListener('focus',refreshDate)})
-const openTasks=computed(()=>(workspace.data?.tasks??[]).filter(t=>!t.deletedAt&&t.status!=='done'&&t.status!=='closed'))
+const openTasks=computed(()=>{
+ const lists=new Map((workspace.data?.lists??[]).map(list=>[list.id,list]))
+ return (workspace.data?.tasks??[]).filter(t=>taskIsOpen(t)&&scopeTask(t,'all',day.value,day.value,lists.get(t.listId??'')))
+})
 const marks=computed(()=>{
  const scheduled=openTasks.value.filter(t=>t.startDate||t.dueDate)
- return new Set(monthDays(month.value).filter(date=>scheduled.some(task=>{
-  const start=task.startDate??task.dueDate!,end=task.dueDate??task.startDate!
-  return start<=date&&date<=end
- })))
+ return new Set(monthDays(month.value).filter(date=>scheduled.some(task=>taskOnCalendarDay(taskViewFields(task),date))))
 })
 const milestones=computed(()=>openTasks.value.filter(t=>t.milestone&&t.dueDate).sort((a,b)=>a.dueDate!.localeCompare(b.dueDate!)||(a.dueTime??'').localeCompare(b.dueTime??'')||a.number-b.number))
 </script>

@@ -1,3 +1,6 @@
+import {createWorkspaceRefreshQueue,subscribeWorkspaceEvents} from '../frontend/src/api/workspace-live.ts';
+import {projectClassicWorkspace,classicLegacyPreferences} from '../frontend/src/workbench/workspace-projection.ts';
+import {requestWorkspaceJson} from '../frontend/src/api/transport.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
@@ -79,6 +82,7 @@ test('原界面同一 SQLite 快照读取模板、灵感、筛选器、任务活
    localStorage:{getItem(){return null},setItem(){legacyWrites++}},defaults:{},colors:['#111'],priorities:{none:['无'],high:['高'],low:['低']},
    fetch:(url,opts)=>fetch(url,{...opts,headers:{...opts?.headers,cookie,...(opts?.method==='POST'?{origin}:{})}}),
    render(){},toast(){},view:'today',dialog:{open:false}};
+ ctx.NiumaBoardUI={createWorkspaceRefreshQueue,subscribeWorkspaceEvents,projectClassicWorkspace,classicLegacyPreferences,requestWorkspaceJson:(path,body)=>requestWorkspaceJson(path,body,{origin:ctx.location.origin,fetchImpl:ctx.fetch})};
  runInNewContext(readFileSync(new URL('../dist/workbench-sqlite.js',import.meta.url),'utf8')+'\nglobalThis.refresh=refreshWorkbenchSqlite;globalThis.mutate=runWorkbenchSqliteMutation;',ctx);
  assert.equal(await ctx.refresh(),true);
  assert.equal(ctx.data.taskTemplates[0].id,template.id);
@@ -90,4 +94,34 @@ test('原界面同一 SQLite 快照读取模板、灵感、筛选器、任务活
  assert.equal(ctx.data.customFilters.length,1);
  await ctx.mutate('/api/filters/delete',{id:filter.id,expectedRevision:1},'删除');
  assert.equal(ctx.data.customFilters.length,0);assert.equal(legacyWrites,0);
+});
+
+test('独立 Router 工作区的筛选器和附件元数据同样由授权 SQLite 快照读取', {timeout:10000}, async t=>{
+ const db=openDatabase(':memory:'),key='synthetic-router-key';
+ const server=createPreviewServer({db,key});
+ server.listen(0,'127.0.0.1');await once(server,'listening');
+ t.after(async()=>{server.closeEventStreams();server.closeAllConnections();await new Promise(r=>server.close(r));db.close();});
+ const origin='http://127.0.0.1:'+server.address().port;
+ const session=await fetch(origin+'/api/session',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({key})});
+ assert.equal(session.status,200);
+ const cookie=session.headers.get('set-cookie').split(';')[0];
+ async function request(path,body){
+   const response=await fetch(origin+path,{headers:{cookie,...(body?{origin,'content-type':'application/json'}:{})},...(body?{method:'POST',body:JSON.stringify(body)}:{})});
+   const json=await response.json();if(!response.ok)throw Object.assign(Error(json.error),{status:response.status});return json;
+ }
+ const {id:ignored,...fields}=sampleRule;
+ const {filter}=await request('/api/filters/save',fields);
+ const {task}=await request('/api/tasks/create',{title:'合成项目任务',dueDate:'2026-12-21'});
+ db.prepare('INSERT INTO attachments VALUES(?,?,?,?,?,?,?)').run('router-file',task.id,'示例.txt','text/plain',3,'synthetic-digest','blobs/synthetic-digest');
+ let snapshot=await request('/api/workspace?kind=daily&day=2026-12-21');
+ assert.deepEqual(snapshot.savedFilters,[filter]);
+ assert.equal(snapshot.taskAttachments[0].taskId,task.id);
+ assert.equal(snapshot.taskAttachments[0].name,'示例.txt');
+ const {filter:updated}=await request('/api/filters/save',{...fields,name:'新名称',id:filter.id,expectedRevision:filter.revision});
+ await assert.rejects(request('/api/filters/delete',{id:filter.id,expectedRevision:filter.revision}),{status:409});
+ await request('/api/filters/delete',{id:filter.id,expectedRevision:updated.revision});
+ snapshot=await request('/api/workspace?kind=daily&day=2026-12-21');
+ assert.deepEqual(snapshot.savedFilters,[]);
+ assert.equal(snapshot.tasks.length,1);
+ assert.equal(snapshot.taskAttachments.length,1);
 });

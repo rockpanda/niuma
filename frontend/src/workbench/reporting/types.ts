@@ -12,6 +12,7 @@ export interface ReportCandidateModel {
 export interface ReportModel {
   kind: 'day'|'week'; day: string; start: string; end: string; min: string; isCurrent: boolean
   hearingNotice: string; updateNotice: string; writing: boolean; text: string; bodyNotice: string
+  localDesktop?: boolean;
   hasText: boolean; generationLabel: string; generating: boolean; canUndo: boolean; updating: boolean
   sqlite?:boolean; bodyReadOnly?:boolean; bodyUpdateDisabled?:boolean; saveStatus?:string; saveDisabled?:boolean; integrationNote?:string
   candidate?:ReportCandidateModel|null

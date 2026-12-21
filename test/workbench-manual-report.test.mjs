@@ -12,8 +12,13 @@ test('正式报告按模板更新，模型调用需两次明确操作，且保�
   const fake=createServer(async(req,res)=>{
     const chunks=[];
     for await(const c of req)chunks.push(c);
-    calls.push(JSON.parse(Buffer.concat(chunks)));
+    const request=JSON.parse(Buffer.concat(chunks));calls.push(request);
     res.setHeader('Content-Type','application/json');
+    const payload=JSON.parse(request.messages.at(-1).content);
+    if(typeof payload.draft==='string'){
+      const response=payload.draft==='原样文本'?payload.draft:payload.draft+'，已完成核对。';
+      res.end(JSON.stringify({choices:[{finish_reason:'stop',message:{content:response}}]}));return;
+    }
     res.end(JSON.stringify({choices:[{finish_reason:'stop',message:{content:JSON.stringify({sections:[
       {name:'产品方案建设',items:[{project:'合成项目全称',summary:'完善架构设计并核对方案结构。'}]}
     ]})}}]}));
@@ -59,4 +64,22 @@ test('正式报告按模板更新，模型调用需两次明确操作，且保�
   assert.equal(calls.length,1);
   const undone=await api('/api/reports/body-update',{kind:'week',day,action:'undo',expectedRevision:applied.report.revision});
   assert.equal(undone.report.body,local.report.body);
+  let draft=(await api('/api/reports/save',{kind:'week',day,body:'保留前言\n架构设计\n保留结尾',expectedRevision:undone.report.revision})).report;
+  for(const mode of ['polish','rewrite','expand']){
+    const start=draft.body.indexOf('架构设计'),end=start+'架构设计'.length;
+    const before=draft.body,callCount=calls.length;
+    const plan=await api(path,{action:'prepare-assist',kind:'week',day,expectedRevision:draft.revision,mode,start,end});
+    assert.equal(plan.text,'架构设计');assert.equal(calls.length,callCount);
+    assert.equal(Boolean(plan.material),mode==='expand');
+    const preview=await api(path,{action:'generate',token:plan.token});
+    assert.equal(preview.text,'架构设计，已完成核对。');
+    const payload=JSON.parse(calls.at(-1).messages.at(-1).content);assert.equal(payload.draft,'架构设计');assert.equal(Boolean(payload.source),mode==='expand');
+    assert.equal((await api('/api/workspace?kind=week&day='+day)).report.draft.body,before);
+    const result=await api(path,{action:'apply',token:plan.token});
+    draft=result.report;assert.equal(draft.body,before.slice(0,start)+preview.text+before.slice(end));
+  }
+  draft=(await api('/api/reports/save',{kind:'week',day,body:'原样文本',expectedRevision:draft.revision})).report;
+  const same=await api(path,{action:'prepare-assist',kind:'week',day,expectedRevision:draft.revision,mode:'polish',start:0,end:draft.body.length});
+  await api(path,{action:'generate',token:same.token},422);
+  assert.equal((await api('/api/workspace?kind=week&day='+day)).report.draft.body,'原样文本');
 });

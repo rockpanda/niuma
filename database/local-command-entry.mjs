@@ -48,7 +48,7 @@ async function startTerminalBackend({ipcDir,workspace,port=localDesktopRelease.p
   const path=join(ipcDir,'open.sock');
   if(await command(path,'VERSION')!==null)throw Error('罗盘已在另一个终端启动');
   unlinkSocket(path);
-  const app=await startDesktopCandidate({workspace,key:key(),localRelease:true,port});
+  const app=await startDesktopCandidate({workspace,key:key(),localRelease:true,port,routed:true});
   let closing;
   function open(){
     browserOpen(app.origin+'/#niuma-open='+app.issueDesktopLaunch());
@@ -89,6 +89,9 @@ async function selfTest(){
     assert.equal(await command(active.path,'VERSION'),generation);
     assert.equal(await command(active.path,'OPEN'),'OPENED');
     const url=new URL(opened[0]);
+    const page=await (await fetch(url.origin)).text();
+    assert.ok(page.includes('data-niuma-version="v'+localDesktopRelease.version+'"'));
+    assert.doesNotMatch(page,/src="\/?(?:app|advanced|reports)\.js/);
     assert.equal((await fetch(url.origin+'/api/workspace')).status,401);
     const login=await fetch(url.origin+'/api/desktop-session',{method:'POST',
       headers:{origin:url.origin,'content-type':'application/json'},body:JSON.stringify({ticket:url.hash.slice('#niuma-open='.length)})});
