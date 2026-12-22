@@ -27,6 +27,7 @@ test('听记分页、正文搜索、月份与校对修订；删除后拒绝来�
   assert.equal(intake.listMeetings({month:'2026-12',page:2}).items.length,3);
   assert.deepEqual(intake.listMeetings().months.map(x=>x.month),['2026-12','2026-11']);
   assert.equal(intake.listMeetings({q:'迁移工作'}).items[0].id,'meeting');
+  assert.equal(intake.listMeetings({focus:'nov'}).page,2);
   assert.equal(intake.getMeeting('nov').sourceUrl,null);
   const original=intake.getMeeting('meeting');
   const updated=intake.updateMeeting({id:'meeting',title:'新标题',summary:'新正文',expectedRevision:original.revision});
@@ -173,4 +174,57 @@ test('消息确认的统一任务编辑字段不丢失，旧单提醒字段继�
   for(const field of ['priority','milestone','tags','dueDate','repeat','steps','reminders'])assert.deepEqual(task[field],fields[field]);
   const single=intake.convertMessage({id:'legacy-single',expectedRevision:intake.getMessage('legacy-single').revision,draft:{...draft('旧提醒'),remindAt:'2026-12-20T09:00'}});
   assert.deepEqual(single.reminders,[{id:'im',kind:'at',at:'2026-12-20T09:00'}]);
+});
+
+test('听记富文本待办只提取文字，旧标题参与去重，普通任务原样保留',gate,t=>{
+  const [{openDatabase},{createIntakeService},{createWorkspaceAdapters},{createTaskService}]=runtime;
+  const db=openDatabase(':memory:');t.after(()=>db.close());
+  const intake=createIntakeService(db,{clock}),adapter=createWorkspaceAdapters(db,{clock}),tasks=createTaskService(db,{clock});
+  adapter.acceptMeetingRecord({id:'record',key:'provider',title:'例会',summary:'核对',recordedAt:'2026-12-01T00:00:00Z'});
+  const title=JSON.stringify({mark:[],value:'核对事项'});
+  const plain=tasks.create({title});
+  assert.equal(plain.title,title);
+  const source={kind:'hearing',scope:'test',id:'record',confirmed:true};
+  const item=adapter.acceptDraft({...source,draft:draft(title)}).task;
+  assert.equal(db.prepare('SELECT title FROM tasks WHERE id=?').get(item.id).title,'核对事项');
+  db.prepare('UPDATE tasks SET title=? WHERE id=?').run(title,item.id);
+  assert.equal(intake.getMeeting('record').tasks[0].title,'核对事项');
+  assert.equal(adapter.acceptDraft({...source,itemKey:'retry',draft:draft('核对事项')}).task.id,item.id);
+  assert.equal(tasks.list().length,2);
+});
+
+test('微信与钉钉任务双向定位，跨页和状态变化保持来源隔离',gate,t=>{
+  const [{openDatabase},{createIntakeService},,{createTaskService}]=runtime;
+  const db=openDatabase(':memory:');t.after(()=>db.close());
+  const intake=createIntakeService(db,{clock}),tasks=createTaskService(db,{clock});
+  const add=db.prepare('INSERT INTO messages(id,channel,source_scope,source_id,received_at,body,state) VALUES(?,?,?,?,?,?,?)');
+  for(const kind of ['weixin','dingtalk']){
+    add.run(kind,kind,'same','one',clock(),'隐藏正文','ready');
+    for(const itemKey of ['a','b'])tasks.create({title:kind+itemKey,source:{kind,scope:'same',id:'one',itemKey}});
+  }
+  for(let i=0;i<21;i++){
+    const id='other'+i;
+    add.run(id,'weixin','same',id,clock()+i+1,'隐藏正文','ready');
+    tasks.create({title:id,source:{kind:'weixin',scope:'same',id,itemKey:'x'}});
+  }
+  const linked=intake.getMessage('weixin').tasks;
+  assert.equal(linked.length,2);
+  const verify=(group,page,n)=>{
+    const links=intake.messageOrigins().filter(x=>x.messageId==='weixin');
+    assert.equal(links.length,n);
+    assert.ok(!JSON.stringify(links).includes('隐藏正文'));
+    for(const row of links){
+      assert.ok(linked.some(x=>x.id===row.taskId));
+      assert.equal(row.inboxGroup,group);
+      assert.equal(row.page,page);
+      assert.ok(intake.listMessages({group,page}).items.some(m=>m.id===row.messageId));
+    }
+  };
+  const move=(i,action)=>tasks.transition(linked[i].id,action,{expectedRevision:tasks.get(linked[i].id).revision});
+  verify('task',2,2);
+  move(0,'complete');verify('task',2,2);
+  move(1,'close');verify('archived',1,2);
+  move(1,'reopen');verify('task',2,2);
+  move(1,'delete');verify('archived',1,1);
+  move(1,'restore');verify('task',2,2);
 });

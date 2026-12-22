@@ -66,8 +66,8 @@ test('本地版仅接受短时一次性启动凭证；测试版仍使用手输�
   assert.equal(icon.status,200);
   assert.match(icon.headers.get('content-type'),/^image\/svg\+xml/);
   const logo=await icon.text();
-  assert.match(logo,/#4664DC/);
-  assert.match(logo,/#FFB675/);
+  assert.match(logo,/#434856/);
+  assert.match(logo,/#C2B0FF/);
   assert.equal(preview.issueDesktopLaunch,undefined);
   const previewHTML=await (await fetch(preview.origin)).text();
   assert.doesNotMatch(previewHTML,/data-niuma-local-launch|compass-mark\.svg/);

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import WorkspaceIcon from './WorkspaceIcon.vue'
 import { useConfirm } from '../components/use-confirm'
 const confirmAction = useConfirm()
 import {computed,onUnmounted,ref,watch} from 'vue'
@@ -13,7 +14,7 @@ const groups=computed(()=>mode.value?hearingEvidence(props.meeting,mode.value,su
 function clear(){epoch++;controller?.abort();controller=undefined;pending.value=false;mode.value=null;answer.value='';error.value=''}
 watch([()=>props.meeting.id,()=>props.meeting.revision,()=>props.meeting.aiSummary?.target],()=>{clear();question.value=''})
 onUnmounted(clear)
-function jump(id:string){document.getElementById(id)?.scrollIntoView({block:'nearest'})}
+function jump(id:string){document.getElementById(id)?.scrollIntoView({block:'start'})}
 function local(next:HearingMode){clear();submitted.value=question.value.trim();mode.value=next}
 async function model(ask=false){
   const meeting=props.meeting,target=meeting.aiSummary,q=question.value.trim()
@@ -28,9 +29,9 @@ async function model(ask=false){
 </script>
 <template>
   <section class="hearing-assistant-panel">
-    <div class="section-heading"><h3>提炼与问询</h3><UiButton v-if="pending||mode||answer||error" @click="clear">{{ pending?'取消等待':'收起结果' }}</UiButton></div>
-    <div class="assistant-actions"><UiButton @click="local('insights')">深度洞察</UiButton><UiButton @click="local('summary')">提炼重点</UiButton><UiButton @click="local('followups')">后续事项</UiButton></div>
-    <form class="assistant-question" @submit.prevent="local('question')"><input v-model="question" aria-label="向当前听记提问" required maxlength="200" placeholder="向当前听记提问"><UiButton variant="primary" type="submit">提问</UiButton></form>
+    <div class="section-heading"><h3><WorkspaceIcon name="chat"/>提炼与问询</h3><UiButton v-if="pending||mode||answer||error" @click="clear">{{ pending?'取消等待':'收起结果' }}</UiButton></div>
+    <div class="assistant-actions"><UiButton @click="local('insights')">洞察</UiButton><UiButton @click="local('summary')">重点</UiButton><UiButton @click="local('followups')">跟进</UiButton></div>
+    <form class="assistant-question" @submit.prevent="local('question')"><input v-model="question" aria-label="向当前听记提问" required maxlength="200" :placeholder="meeting.aiSummary?'输入关键词或问题':'输入关键词查找原文'"><UiButton variant="primary" type="submit">查找</UiButton></form>
     <div v-if="meeting.aiSummary" class="assistant-actions"><UiButton :disabled="pending" @click="model()">用模型提炼</UiButton><UiButton :disabled="pending||!question.trim()" @click="model(true)">模型问询</UiButton></div>
     <p v-if="pending" role="status">正在提炼，不修改原纪要…</p>
     <p v-if="error" role="alert">{{ error }}</p><p v-if="answer" class="assistant-answer">{{ answer }}</p>
@@ -38,5 +39,13 @@ async function model(ask=false){
   </section>
 </template>
 <style scoped>
-.hearing-assistant-panel{display:grid;gap:10px;margin-top:16px;padding:12px;border:1px solid var(--line);border-radius:8px;min-width:0}.assistant-actions{display:flex;flex-wrap:wrap;gap:6px}.assistant-question{display:flex;gap:6px}.assistant-question input{flex:1;min-width:0}.assistant-answer{white-space:pre-wrap;overflow-wrap:anywhere}.hearing-assistant-panel ul{padding-left:18px;margin:8px 0}.hearing-assistant-panel li{margin-bottom:8px;overflow-wrap:anywhere}.hearing-assistant-panel li a{display:block;font-size:12px}
+.hearing-assistant-panel{display:grid;margin-top:16px;border:1px solid #413c52;min-width:0}.assistant-actions{display:flex;flex-wrap:wrap;gap:6px}.assistant-question{display:flex;gap:6px}.assistant-question input{flex:1;min-width:0}.assistant-answer{white-space:pre-wrap;overflow-wrap:anywhere}.hearing-assistant-panel ul{padding-left:18px;margin:8px 0}.hearing-assistant-panel li{margin-bottom:8px;overflow-wrap:anywhere}.hearing-assistant-panel li a{display:block;font-size:12px}
+.hearing-assistant-panel{background:linear-gradient(135deg,#242232,#1e202b);border-radius:12px;padding:14px;gap:12px}
+.hearing-assistant-panel h3{display:flex;align-items:center;gap:7px;font-size:15px;margin:0}
+.hearing-assistant-panel h3 svg{width:17px;height:17px;color:var(--aqua)}
+.hearing-assistant-panel .ui-button{font-size:12px;padding:5px 8px;min-height:31px}
+.assistant-actions .ui-button{flex:1;white-space:nowrap;color:#d8cdfb;background:#312d42;border:1px solid #484156}
+.assistant-question input{background:var(--surface-subtle);color:var(--text);border:1px solid var(--line);padding:8px;border-radius:7px;font-size:13px}
+.hearing-assistant-panel h4{margin:0}
+.hearing-assistant-panel section,.assistant-answer{line-height:1.75;font-size:14px}
 </style>

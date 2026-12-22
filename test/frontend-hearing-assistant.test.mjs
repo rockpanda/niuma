@@ -14,3 +14,9 @@ test('本机听记提炼仅展示选中纪要、未完成关联任务与可定�
   assert.ok(answer[0].items[0].id.startsWith('hearing-chapter-'));
   assert.deepEqual(hearingEvidence(meeting,'question','火星天气')[0].items,[]);
 });
+
+test('听记重点跳过时间和分隔线，保留引用中的实际内容',()=>{
+  const row={summary:'## 讨论要点\n🕒 14:12 – 14:20\n> - **范围**清单\n---',tasks:[]};
+  const items=hearingEvidence(row,'summary')[0].items;
+  assert.deepEqual(items.map(item=>item.text),['范围清单']);
+});

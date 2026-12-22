@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {useConfirm} from '../components/use-confirm'
 import {modelFeatures} from '../api/model-commands'
+import WorkspaceIcon from '../components/WorkspaceIcon.vue'
 import PageHeading from '../workbench/core/PageHeading.vue'
 import { computed,onBeforeUnmount,ref,watch } from 'vue'
 import { RouterLink,useRoute,useRouter } from 'vue-router'
@@ -51,12 +52,27 @@ onBeforeUnmount(()=>{seq++})
 </script>
 <template>
   <section class="page">
-    <PageHeading title="提醒与运行" summary="查看已配置的计划和后台执行回执" glyph="clock" tone="planning"><UiButton :disabled="loading" @click="load">{{ loading?'读取中…':'刷新记录' }}</UiButton></PageHeading>
-    <section v-if="result?.notificationPlan||result?.reportPlan" class="content-panel operation-plan">
-      <div class="section-heading"><h2>当前提醒计划 <small>北京时间</small></h2></div>
-      <dl v-if="result?.notificationPlan" class="operation-plan-grid"><div><dt>推送状态</dt><dd>{{pushPlanStatus(result)}}</dd></div><div><dt>每日任务简报</dt><dd>{{briefPlanLabel(result)}}</dd></div><div><dt>任务截止提醒</dt><dd>{{deadlinePlanLabel(result.notificationPlan)}}</dd></div></dl>
-      <template v-if="result?.reportPlan"><div class="section-heading"><h2>报告发布计划</h2><small>{{reportPlanStatus(result.reportPlan)}}</small></div><dl class="operation-plan-grid"><div v-for="item in result.reportPlan.plans" :key="item.kind"><dt>{{item.kind==='daily'?'日报':'周报'}}</dt><dd>{{reportScheduleLabel(item)}}<small v-if="item.nextAt">下次 {{formatDateTime(item.nextAt)}}</small><small v-if="item.last">{{formatDateTime(item.last.at)}} · {{reportRunLabels[item.last.state]??'未完成'}}<template v-if="item.last.code"> · {{operationReasons[item.last.code]??'请检查报告配置和工作素材'}}</template></small></dd></div></dl></template>
-    </section>
+    <PageHeading title="提醒与运行" summary="计划时间均为北京时间" glyph="clock" tone="planning"><UiButton :disabled="loading" @click="load">{{ loading?'读取中…':'刷新记录' }}</UiButton></PageHeading>
+    <div v-if="result?.notificationPlan||result?.reportPlan" class="operation-plan">
+      <section v-if="result.notificationPlan" class="plan">
+        <header><WorkspaceIcon name="bell"/><h2>当前提醒计划</h2><RouterLink :to="{name:'settings',query:{section:'notify'}}">设置提醒 <WorkspaceIcon name="right"/></RouterLink></header>
+        <p>{{pushPlanStatus(result)}}</p>
+        <dl>
+          <div><dt>每日任务简报</dt><dd>{{briefPlanLabel(result)}}</dd></div>
+          <div><dt>任务截止提醒</dt><dd>{{deadlinePlanLabel(result.notificationPlan)}}</dd></div>
+        </dl>
+      </section>
+      <section v-if="result.reportPlan" class="plan reports">
+        <header><WorkspaceIcon name="report"/><h2>报告发布计划</h2><RouterLink :to="{name:'settings',query:{section:'reports'}}">设置报告 <WorkspaceIcon name="right"/></RouterLink></header>
+        <p>{{reportPlanStatus(result.reportPlan)}}</p>
+        <dl><div v-for="item in result.reportPlan.plans" :key="item.kind"><dt>{{item.kind==='daily'?'日报':'周报'}}</dt>
+          <dd>{{reportScheduleLabel(item)}}
+            <small v-if="item.nextAt">下次 {{formatDateTime(item.nextAt)}}</small>
+            <small v-if="item.last">{{formatDateTime(item.last.at)}} · {{reportRunLabels[item.last.state]??'未完成'}}<template v-if="item.last.code"> · {{operationReasons[item.last.code]??'请检查报告配置和工作素材'}}</template></small>
+          </dd>
+        </div></dl>
+      </section>
+    </div>
     <section v-if="reminders.length" class="content-panel">
       <div class="section-heading"><h2>任务与子任务提醒 <small>{{ pending.length }} 条未读</small></h2><UiButton v-if="reminders.length>pending.length" @click="showRead=!showRead">{{ showRead?'只看未读':'包含已读' }}</UiButton></div>
       <EmptyState v-if="!displayedReminders.length" title="暂无未读提醒"/>
@@ -100,4 +116,21 @@ onBeforeUnmount(()=>{seq++})
   </section>
 </template>
 
-<style scoped>.operation-plan-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:0 0 14px}.operation-plan-grid dt{font-size:12px;color:var(--muted);margin-bottom:5px}.operation-plan-grid dd{margin:0;overflow-wrap:anywhere}.operation-plan-grid dd small{display:block;color:var(--muted);margin-top:4px}@media(max-width:600px){.operation-plan-grid{grid-template-columns:1fr}}</style>
+<style scoped>
+.operation-plan{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:14px}
+.plan{--tone:var(--amber);background:linear-gradient(120deg,color-mix(in srgb,var(--tone) 7%,var(--surface)),var(--surface) 75%);padding:16px 18px;border-radius:12px;border:1px solid var(--line)}
+.reports{--tone:var(--aqua)}
+.plan header,.plan a,.plan dl div{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.plan header>svg,.plan a{color:var(--tone)}
+.plan header>svg{width:20px;height:20px}
+.plan a{margin-left:auto;gap:2px;font-size:13px;text-decoration:none;padding-block:5px}
+.plan a:hover{text-decoration:underline}
+.plan p,.plan dt,.plan small{color:var(--muted);font-size:12px}
+.plan p{margin:6px 0 14px}
+.plan dl{margin:0}
+.plan dl div{border-top:1px solid var(--line);padding:10px 0;align-items:baseline}
+.plan dl div:last-child{padding-bottom:0}
+.plan dd{margin:0 0 0 auto;text-align:right;font-size:13px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.plan small{display:block;margin-top:5px}
+@media(max-width:480px){.plan{padding:12px}.plan h2{font-size:14px}}
+</style>

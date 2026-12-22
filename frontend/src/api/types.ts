@@ -44,6 +44,9 @@ export interface Task {
   listId: string | null
   priority: string
   steps: TaskStep[]
+  starred?: boolean
+  snoozeUntil?: string
+  updatedAt?: number
   tags?: string
   attachments?: unknown[]
   repeat?: string
@@ -79,6 +82,17 @@ export interface TaskInput {
   reminders?: {id:string;kind:string;at:string}[]
 }
 
+export interface ProofEdit {
+  id:string; text:string; category:string; mergeInto:string; excluded:boolean; weekly:boolean
+}
+export interface ProofRow extends Partial<ProofEdit> {
+  id:string; text:string; category:string; date:string; original?:string; source?:string
+  projectId?:string|null; listId?:string|null; project?:string|null; list?:string|null; status?:TaskStatus; number?:number; evidence?:string[]
+}
+export interface ReportProof {
+  rows:ProofRow[]
+  sections:{id:string;label:string;glyph:string}[]
+}
 export interface ReportItem {
   itemKey: string
   taskId: string
@@ -124,6 +138,8 @@ export interface Workspace {
   backup?: {maxBytes:number}
   attachmentFiles?: boolean
   taskAttachments?: TaskAttachment[]
+  messageOrigins?: {taskId:string;messageId:string;channel:string;inboxGroup:'task'|'archived';page:number}[]
+  taskOrigins?: {taskId:string;hearingRecordId:string;hearingRecordTitle:string}[]
   taskActivities?: TaskActivity[]
   legacyLayout?: LegacyLayout | null
   tasks: Task[]
@@ -135,6 +151,7 @@ export interface Workspace {
     draft: ReportDraft | null
     canUndo?: boolean
     manualAi?: boolean
+    proof: ReportProof
     materials: { items: ReportItem[]; periodStart: string; periodEnd: string }
   }
   reviews: Review[]

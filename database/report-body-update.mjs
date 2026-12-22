@@ -1,3 +1,4 @@
+import {correctedMaterials} from './report-proof.mjs';
 import {reportMaterialFrame,renderReportCandidate} from './report-candidate-worker.mjs';
 import {inTransaction} from './sqlite.mjs';
 
@@ -23,7 +24,7 @@ export function createReportBodyUpdate(db,reports,{manual}={}) {
         else persist.run(report.id,history.prior_block,null,null,null);
         return {report,canUndo:false,state:'undone'};
       }
-      const materials=reports.getMaterials(kind,day), data=manual?.material(kind,day)??reportMaterialFrame(materials);
+      const materials=reports.getMaterials(kind,day), data=manual?.material(kind,day)??reportMaterialFrame(correctedMaterials(reports,materials));
       if(!data.items.length&&!data.reviews?.length&&!data.dailyNotes?.length)return {report:previous,canUndo:canUndo(previous),state:'empty',materials};
       if(data.items.length>500||JSON.stringify(data).length>150000)fail(413,'本期素材过多，正文未改动。');
       if(prepared&&manual.signature(data)!==prepared.signature)fail(409,'模板或素材已变化，请重新生成；正文未改动。');

@@ -1,3 +1,4 @@
+import {isEvidence} from './report-proof.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {createJobService} from './job-service.mjs';
 import {createReportService} from './report-service.mjs';
@@ -15,9 +16,10 @@ const sourceStatus=row=>row.completedInPeriod?'本期完成':row.closedInPeriod?
 // this candidate. Do not send raw transcript/source IDs, task descriptions or prior drafts to the model.
 export function reportMaterialFrame(material) {
   return {kind:material.kind,start:material.periodStart,end:material.periodEnd,
-    items:material.items.map(row=>({number:row.number,title:singleLine(row.title,160),
+    ...(material.notes?{reviews:material.notes}:{}),
+    items:material.items.map(row=>({number:row.number,title:singleLine(row.title,row.section?Infinity:160),
       project:singleLine(row.projectName,80)||'未分配项目',status:sourceStatus(row),when:row.occurredOn,
-      evidence:row.activities.filter(a=>a.kind==='progress'||a.kind==='complete'||a.kind==='close').slice(-3)
+      evidence:row.activities.filter(isEvidence).slice(-3)
         .map(a=>({when:a.occurredOn,note:singleLine(a.detail,240)})).filter(a=>a.note)}))};
 }
 export function renderReportCandidate(data) {
@@ -34,6 +36,7 @@ export function renderReportCandidate(data) {
       for(const item of row.evidence)text.push('  '+item.when+' '+item.note);
     }
   }
+  for(const note of data.reviews??[])text.push('- '+note.text);
   return text.join('\n');
 }
 

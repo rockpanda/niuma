@@ -1,20 +1,17 @@
 <script setup lang="ts">
 import type {TaskExtras} from '../workbench/core/task-extras-model'
-import {taskRepeatOptions,taskReminderOptions} from '../workbench/core/task-extras-model'
+import {taskReminderOptions} from '../workbench/core/task-extras-model'
 import UiSelect from './UiSelect.vue'
 import UiDate from './UiDate.vue'
 import UiTime from './UiTime.vue'
 import UiButton from './UiButton.vue'
-import UiField from './UiField.vue'
 const fields=defineModel<TaskExtras>({required:true})
-defineProps<{disabled?:boolean;readOnly?:boolean}>()
+defineProps<{section:'steps'|'reminders';disabled?:boolean;readOnly?:boolean}>()
 const addStep=()=>fields.value.steps.push({id:crypto.randomUUID(),title:'',done:false,date:'',time:''})
 const addReminder=()=>fields.value.reminders.push({id:crypto.randomUUID(),kind:'due',date:'',time:''})
 </script>
 <template>
-  <UiField label="标签"><input v-model="fields.tags" maxlength="100" placeholder="输入标签，逗号分隔" :disabled="disabled||readOnly"></UiField>
-  <UiSelect label="重复" v-model="fields.repeat" :options="taskRepeatOptions" :disabled="disabled||readOnly"/>
-  <section class="task-extra-section">
+  <section v-if="section==='steps'" class="task-extra-section">
     <header class="section-heading"><h3>子任务 <small>{{ fields.steps.filter(s=>s.done).length }}/{{ fields.steps.length }}</small></h3><UiButton v-if="!readOnly" :disabled="disabled||fields.steps.length>=100" @click="addStep">＋ 添加子任务</UiButton></header>
     <p v-if="!fields.steps.length" class="muted">暂无子任务</p>
     <div v-for="(step,index) in fields.steps" :key="step.id" class="extra-row">
@@ -22,7 +19,7 @@ const addReminder=()=>fields.value.reminders.push({id:crypto.randomUUID(),kind:'
       <div v-if="!readOnly||step.date" class="extra-moment"><UiDate label="事项提醒日期" :model-value="step.date" @update:model-value="step.date=$event;if(!$event)step.time=''" :disabled="disabled||readOnly"/><UiTime label="事项提醒时间" v-model="step.time" :disabled="disabled||readOnly||!step.date"/></div>
     </div>
   </section>
-  <section class="task-extra-section">
+  <section v-else class="task-extra-section">
     <header class="section-heading"><h3>任务提醒 <small>{{ fields.reminders.length }}/5</small></h3><UiButton v-if="!readOnly" :disabled="disabled||fields.reminders.length>=5" @click="addReminder">＋ 添加提醒</UiButton></header>
     <p v-if="!fields.reminders.length" class="muted">未设置提醒</p>
     <div v-for="(reminder,index) in fields.reminders" :key="reminder.id" class="extra-row">

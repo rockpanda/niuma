@@ -41,6 +41,7 @@ const paths:Record<string,string> = {
   menu:'<path d="M4 6h16M4 12h16M4 18h16"/>',
   bell:'<path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/>',
   board:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m6-16v16"/>',
+  info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.2"/>',
   grid:'<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M12 4v16M4 12h16"/>',
   note:'<path d="M5 3h14v18H5zM8 8h8m-8 4h8m-8 4h5"/>'
 }

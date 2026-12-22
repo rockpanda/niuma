@@ -42,16 +42,17 @@ export function createIntakeService(db,{clock=Date.now}={}) {
   const messageLinks=db.prepare(`SELECT DISTINCT t.id,s.receipt_json FROM task_sources s JOIN tasks t ON t.id=s.task_id
     WHERE s.source_kind=? AND s.source_scope=? AND s.source_id=? ORDER BY t.id,s.receipt_json`);
   // Classify from persisted receipts and live task state. Page previews do not read full message bodies.
+  const sourceJoin=`s.source_scope=m.source_scope AND s.source_id=m.source_id
+      AND s.source_kind=CASE WHEN m.channel IN ('weixin','dingtalk','feishu') THEN m.channel ELSE 'legacy' END`;
   const messageView=`WITH relevant AS (
-    SELECT * FROM messages WHERE deleted_at IS NULL AND channel NOT IN ('hearing','harness','mcp')
+    SELECT id,channel,source_scope,source_id,state,received_at FROM messages WHERE deleted_at IS NULL AND channel NOT IN ('hearing','harness','mcp')
       AND ($channel='' OR channel=$channel) AND ($q='' OR instr(lower(coalesce(body,'')),lower($q))>0)
       AND ($id='' OR id=$id) AND ($month='' OR ${messageMonthSql}=$month)
   ), links AS (
     SELECT m.id,count(t.id) AS linked,
       coalesce(sum(CASE WHEN t.deleted_at IS NULL AND t.status IN ('todo','doing','waiting') THEN 1 ELSE 0 END),0) AS active,
       coalesce(max(CASE WHEN json_extract(s.receipt_json,'$.archiveReason') IN ('task-completed','task-deleted') THEN 1 ELSE 0 END),0) AS automatic
-    FROM relevant m LEFT JOIN task_sources s ON s.source_scope=m.source_scope AND s.source_id=m.source_id
-      AND s.source_kind=CASE WHEN m.channel IN ('weixin','dingtalk','feishu') THEN m.channel ELSE 'legacy' END
+    FROM relevant m LEFT JOIN task_sources s ON ${sourceJoin}
     LEFT JOIN tasks t ON t.id=s.task_id GROUP BY m.id
   ), classified AS (
     SELECT m.*,CASE
@@ -65,6 +66,19 @@ export function createIntakeService(db,{clock=Date.now}={}) {
       ELSE 'reconcile' END AS group_name
     FROM relevant m JOIN links l ON l.id=m.id
   ) `;
+  // Match the unfiltered inbox order. Rank before joining so multi-task
+  // messages occupy one slot. Never put message bodies in the workspace snapshot.
+  const origins=db.prepare(messageView+`, ranked AS (
+    SELECT id,channel,source_scope,source_id,group_name,
+      row_number() OVER (PARTITION BY group_name ORDER BY received_at DESC,id) AS position
+    FROM classified WHERE group_name IN ('task','archived')
+  ) SELECT DISTINCT s.task_id AS taskId,m.id AS messageId,m.channel,m.group_name AS inboxGroup,
+      1+CAST((m.position-1)/$size AS INTEGER) AS page
+    FROM ranked m JOIN task_sources s ON ${sourceJoin}
+    JOIN tasks t ON t.id=s.task_id WHERE t.deleted_at IS NULL ORDER BY s.task_id,m.id`);
+  function messageOrigins(){
+    return origins.all({channel:'',q:'',id:'',month:'',size:pageSize});
+  }
   function linkedMeeting(row) {
     return meetingLinks.all(row.id,row.source_key).map(link=>tasks.get(link.id));
   }
@@ -79,7 +93,7 @@ export function createIntakeService(db,{clock=Date.now}={}) {
   const taskShape=task=>({id:task.id,number:task.number,title:task.title,status:task.status,
     projectId:task.projectId,listId:task.listId,dueDate:task.dueDate,dueTime:task.dueTime,deletedAt:task.deletedAt});
 
-  function listMeetings({q='',month='',page=1}={}) {
+  function listMeetings({q='',month='',page=1,focus=''}={}) {
     q=queryText(q);
     page=pageOf(page);
     if(month!==''&&month!=='unknown'&&!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) fail(400,'月份无效');
@@ -89,6 +103,12 @@ export function createIntakeService(db,{clock=Date.now}={}) {
     const filtered=predicate+(month?` AND ${monthSql}=?`:'');
     if(month) args.push(month);
     const total=db.prepare('SELECT count(*) AS total FROM meetings WHERE '+filtered).get(...args).total;
+    if(validId(focus)){
+      const match=db.prepare(`SELECT pos FROM (
+        SELECT id,row_number() OVER (ORDER BY coalesce(julianday(recorded_at),0) DESC,id) AS pos
+        FROM meetings WHERE ${filtered}) WHERE id=?`).get(...args,focus);
+      if(match)page=Math.ceil(match.pos/pageSize);
+    }
     const pagination=pageResult(page,total);
     const rows=db.prepare(`SELECT id,source_key,title,recorded_at,substr(summary,1,160) AS excerpt FROM meetings WHERE ${filtered}
       ORDER BY coalesce(julianday(recorded_at),0) DESC,id LIMIT ? OFFSET ?`).all(...args,pageSize,pagination.offset);
@@ -165,7 +185,7 @@ export function createIntakeService(db,{clock=Date.now}={}) {
       counts[count.group_name]=count.count;
     }
     const pagination=pageResult(page,counts[group]);
-    const rows=db.prepare(messageView+`SELECT id,channel,source_scope,source_id,received_at,substr(body,1,160) AS excerpt
+    const rows=db.prepare(messageView+`SELECT id,channel,source_scope,source_id,received_at,(SELECT substr(body,1,160) FROM messages WHERE id=classified.id) AS excerpt
       FROM classified WHERE group_name=$group ORDER BY received_at DESC,id LIMIT $limit OFFSET $offset`).all({
         ...params,group,limit:pageSize,offset:pagination.offset});
     const items=rows.map(row=>({id:row.id,channel:row.channel,receivedAt:row.received_at,excerpt:row.excerpt,
@@ -232,5 +252,5 @@ export function createIntakeService(db,{clock=Date.now}={}) {
     });
   }
 
-  return {listMeetings,getMeeting,updateMeeting,deleteMeeting,createMeetingTask,listMessages,getMessage,convertMessage,archiveMessage,deleteArchivedMessage};
+  return {messageOrigins,listMeetings,getMeeting,updateMeeting,deleteMeeting,createMeetingTask,listMessages,getMessage,convertMessage,archiveMessage,deleteArchivedMessage};
 }

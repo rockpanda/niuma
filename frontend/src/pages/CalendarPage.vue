@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import PageHeading from '../workbench/core/PageHeading.vue'
-import {computed,nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
+import {computed,nextTick,ref,watch} from 'vue'
 import {RouterLink,useRoute,useRouter} from 'vue-router'
 import {useWorkspace} from '../stores/workspace'
-import {today,validDay,monthDays,monthLabel,shiftMonth,shiftDay,parseDay} from '../composables/dates'
+import {validDay,monthDays,monthLabel,shiftMonth,shiftDay,parseDay} from '../composables/dates'
 import type {Task} from '../api/types'
 import { taskViewFields } from '../composables/task-views'
 import { taskOnCalendarDay } from '../composables/task-scope'
@@ -15,14 +15,10 @@ import UiSelect from '../components/UiSelect.vue'
 import EmptyState from '../components/EmptyState.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 const store=useWorkspace(),route=useRoute(),router=useRouter()
-const current=ref(today())
+const current=computed(()=>store.minute.slice(0,10))
 const calendarDay=(value:unknown):value is string=>validDay(value)&&value>='1900-01-01'&&value<='9999-12-31'
 const selected=computed(()=>calendarDay(route.query.day)?route.query.day:current.value)
 const dayLabel=(day:string)=>new Intl.DateTimeFormat('zh-CN',{month:'long',day:'numeric',weekday:'long',timeZone:'Asia/Shanghai'}).format(parseDay(day))
-function refreshDate(){current.value=today()}
-let timer:ReturnType<typeof setInterval>
-onMounted(()=>{timer=setInterval(refreshDate,30000);window.addEventListener('focus',refreshDate)})
-onUnmounted(()=>{clearInterval(timer);window.removeEventListener('focus',refreshDate)})
 const month=computed(()=>selected.value.slice(0,7))
 const days=computed(()=>monthDays(month.value))
 const timeline=computed(()=>route.query.mode==='timeline')
@@ -42,7 +38,7 @@ const attachmentIds=computed(()=>new Set((store.data?.taskAttachments??[]).map(a
 function matchesFilter(t:Task){
   const mode=effectiveFilter.value
   const rule=mode.startsWith('list:')||mode==='inbox'?{list:mode}:resolveFilter(store.data?.savedFilters??[],mode)
-  return calendarRuleMatches({...taskViewFields(t),attachments:attachmentIds.value.has(t.id)?[true]:t.attachments},rule,current.value,lists.value.find(l=>l.id===t.listId)?.name)
+  return calendarRuleMatches({...taskViewFields(t),attachments:attachmentIds.value.has(t.id)?[true]:t.attachments},rule,store.minute,lists.value.find(l=>l.id===t.listId)?.name)
 }
 const active=computed(()=>(store.data?.tasks??[]).filter(t=>t.deletedAt===null&&t.status!=='closed'&&(!t.listId||activeListIds.value.has(t.listId))&&matchesFilter(t)))
 function scheduled(t:Task,day:string){
@@ -90,7 +86,7 @@ function hourTarget(hour:number){
     <PageHeading class="calendar-heading" :title="timeline?'日历时间轴':'日历月视图'" :summary="timeline?dayLabel(selected):monthLabel(month)" glyph="calendar" tone="planning"><div class="planner-controls"><UiButton @click="move(-1)">‹ {{ timeline?'上一天':'上个月' }}</UiButton><UiButton @click="select(current)">今天</UiButton><UiButton @click="move(1)">{{ timeline?'下一天':'下个月' }} ›</UiButton><UiDate label="跳转日期" :model-value="selected" :clearable="false" @update:model-value="select" /></div></PageHeading>
     <div class="planner-controls planner-secondary">
       <div class="planner-tabs" role="group" aria-label="切换日历视图"><UiButton :aria-pressed="!timeline" @click="change({mode:undefined})">月视图</UiButton><UiButton :aria-pressed="timeline" @click="change({mode:'timeline'})">时间轴</UiButton></div>
-      <UiSelect label="筛选器" :model-value="effectiveFilter" :options="filterOptions" @update:model-value="change({filter:$event==='all'?undefined:$event,list:undefined})" />
+      <UiSelect label="筛选器" compact :model-value="effectiveFilter" :options="filterOptions" @update:model-value="change({filter:$event==='all'?undefined:$event,list:undefined})" />
     </div>
     <div v-if="!timeline" class="month-frame"><div class="month-grid">
       <span v-for="day in ['周一','周二','周三','周四','周五','周六','周日']" :key="day" class="month-weekday">{{ day }}</span>

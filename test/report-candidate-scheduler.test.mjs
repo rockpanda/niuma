@@ -46,3 +46,14 @@ test('工作日只生成日报；tick 不并发，未确认或未到重试点继
   assert.equal(calls,2);
   assert.throws(()=>createReportCandidateScheduler({worker:{generate(){}},weeklyTime:'25:00'}),TypeError);
 });
+
+test('跨午夜分别生成当日日报和上周周报，窗口结束后不追补',async()=>{
+  let now=Date.parse('2026-12-21T00:01:00+08:00');
+  const create=()=>createReportCandidateScheduler({clock:()=>now,dailyTime:'00:01',weeklyTime:'23:59',
+    worker:{generate:async()=>({state:'ready'})}});
+  const timer=create();
+  assert.deepEqual((await timer.tick()).map(x=>[x.kind,x.day]),[['daily','2026-12-21'],['weekly','2026-12-20']]);
+  assert.deepEqual(await timer.tick(),[]);
+  now+=8*60000;
+  assert.deepEqual((await create().tick()).map(x=>x.kind),['daily']);
+});

@@ -1,3 +1,4 @@
+import {hearingTaskTitle} from './task-service.mjs';
 import intakeRules from '../dist/intake-rules.js';
 import { randomUUID } from 'node:crypto';
 import { inTransaction } from './sqlite.mjs';
@@ -100,9 +101,11 @@ export function createReportService(db,{clock=Date.now,id=randomUUID}={}) {
       WHERE task_id=? AND coalesce(occurred_at,recorded_at)>=? AND coalesce(occurred_at,recorded_at)<?
       ORDER BY coalesce(occurred_at,recorded_at),id`);
     const sources=db.prepare('SELECT source_kind,source_scope,source_id,item_key FROM task_sources WHERE task_id=? ORDER BY source_kind,source_scope,source_id,item_key');
-    const items=rows.filter(row=>!intakeRules.isPrivateWorkspaceTask(
-      {title:row.title,list:row.list_id},row.list_id?[{id:row.list_id,name:row.list_name}]:[]
-    )).map(row=>{
+    const items=[];
+    for(const row of rows){
+      const links=sources.all(row.id);
+      const title=links.some(s=>s.source_kind==='hearing')?hearingTaskTitle(row.title):row.title;
+      if(intakeRules.isPrivateWorkspaceTask({title,list:row.list_id},row.list_id?[{id:row.list_id,name:row.list_name}]:[]))continue;
       const evidence=activities.all(row.id,from,to).map(x=>({id:x.id,kind:x.kind,detail:x.detail,
         occurredOn:dayOf(x.occurred_at??x.recorded_at),recordedAt:x.recorded_at,dateBasis:x.occurred_at===null?'recorded':'occurred'}));
       const within=d=>d!==null&&d>=p.periodStart&&d<=p.periodEnd;
@@ -110,11 +113,11 @@ export function createReportService(db,{clock=Date.now,id=randomUUID}={}) {
       const closedInPeriod=row.status==='closed'&&row.closed_at>=from&&row.closed_at<to;
       const occurredOn=completedInPeriod?row.completed_date:closedInPeriod?dayOf(row.closed_at):
         evidence.at(-1)?.occurredOn??(within(row.due_date)?row.due_date:within(row.start_date)?row.start_date:dayOf(row.created_at));
-      return {itemKey:'task:'+row.id,taskId:row.id,number:row.number,title:row.title,notes:row.notes,
+      items.push({itemKey:'task:'+row.id,taskId:row.id,number:row.number,title,notes:row.notes,
         status:row.status,projectId:row.project_id,projectName:row.project_name,listId:row.list_id,listName:row.list_name,
         occurredOn,dueDate:row.due_date,completedInPeriod,closedInPeriod,activities:evidence,
-        sources:sources.all(row.id).map(s=>({kind:s.source_kind,scope:s.source_scope,id:s.source_id,itemKey:s.item_key}))};
-    });
+        sources:links.map(s=>({kind:s.source_kind,scope:s.source_scope,id:s.source_id,itemKey:s.item_key}))});
+    }
     return {...p,items};
   }
   function listReviews({kind,projectId,from,to}={}) {
@@ -153,5 +156,6 @@ export function createReportService(db,{clock=Date.now,id=randomUUID}={}) {
       return asReview(db.prepare('SELECT r.*,p.name AS project_name FROM reviews r LEFT JOIN projects p ON p.id=r.project_id WHERE r.id=?').get(reviewId));
     });
   }
-  return {getReport,listReports,saveReport,getMaterials,listReviews,saveReview};
+  function asOf(periodEnd){return [periodEnd,dayOf(clock())].sort()[0]}
+  return {getReport,listReports,saveReport,getMaterials,listReviews,saveReview,asOf};
 }

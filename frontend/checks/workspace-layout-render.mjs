@@ -17,6 +17,16 @@ try {
     assert.match(header,/<svg[^>]*aria-hidden="true"[^>]*>[\s\S]+?<\/svg>/)
     return header
   }
+  const {inToday}=await vite.ssrLoadModule('/src/composables/task-focus.ts')
+  const pausedTask={status:'doing',snoozeUntil:'2026-12-23T09:00'}
+  const before='2026-12-23T08:59',wake='2026-12-23T09:00'
+  assert.equal(inToday(pausedTask,true,before),false)
+  assert.equal(inToday(pausedTask,false,wake),true)
+  const overdueTask={...pausedTask,dueDate:'2026-12-23',dueTime:'08:30'}
+  assert.equal(inToday(overdueTask,true,before),true)
+  const midnight={status:'doing',startDate:'2026-12-22',dueDate:'2026-12-23',dueTime:'00:00'}
+  assert.equal(inToday(midnight,false,'2026-12-23T00:00'),false)
+  assert.equal(inToday(midnight,false,'2026-12-23T00:01'),true)
   const nav=await load('workbench/core/WorkbenchNavigation.vue')
   const {workspaceNav,formalNavModules}=await vite.ssrLoadModule('/src/workspace-navigation.ts')
   const groupLabels=['任务管理','项目与排程','知识与复盘']
@@ -57,11 +67,14 @@ try {
   assert.match(routedForm,/保存筛选器/)
   const extras=await load('components/TaskExtrasFields.vue')
   const {taskExtras}=await vite.ssrLoadModule('/src/workbench/core/task-extras-model.ts')
-  const extrasHtml=await render(extras,{modelValue:taskExtras(undefined,{steps:[{id:'s',title:'核对',done:false}],reminders:[{id:'r',kind:'at',at:''}]})})
-  assert.match(extrasHtml,/子任务名称 1/)
-  assert.match(extrasHtml,/事项提醒日期/)
+  const modelValue=taskExtras(undefined,{steps:[{id:'s',title:'核对',done:false}],reminders:[{id:'r',kind:'at',at:''}]})
+  const stepsHtml=await render(extras,{modelValue,section:'steps'})
+  const extrasHtml=await render(extras,{modelValue,section:'reminders'})
+  assert.match(stepsHtml,/子任务名称 1/)
+  assert.doesNotMatch(extrasHtml,/子任务名称 1/)
+  assert.match(stepsHtml,/事项提醒日期/)
   assert.match(extrasHtml,/提醒日期/)
-  assert.doesNotMatch(extrasHtml,/08:30|17:30/)
+  assert.doesNotMatch(stepsHtml+extrasHtml,/08:30|17:30/)
   const attachments=await load('components/TaskAttachmentsField.vue')
   const file={taskId:'sample-task',id:'sample-file',name:'合成附件.txt',type:'text/plain',size:12}
   const attached=await render(attachments,{modelValue:{keep:[file.id],files:[]},files:[file],enabled:true})
@@ -71,8 +84,10 @@ try {
   const activity=await load('components/TaskActivityList.vue')
   const emptyHistory=await render(activity,{rows:[]})
   assert.match(emptyHistory,/暂无任务动态/)
-  const extrasReadonly=await render(extras,{modelValue:taskExtras(),readOnly:true})
-  assert.doesNotMatch(extrasReadonly,/添加子任务|添加提醒/)
+  for(const section of ['steps','reminders']){
+    const extrasReadonly=await render(extras,{section,modelValue:taskExtras(),readOnly:true})
+    assert.doesNotMatch(extrasReadonly,/添加子任务|添加提醒/)
+  }
   const taskEditor=await load('workbench/core/TaskEditor.vue')
   const editorModel={id:'fixture-task',title:'合成任务',existing:true,tags:'合成标签',notes:'合成备注',hearing:null,
     info:[{name:'projectId',label:'所属项目',value:'',options:[['','未分配项目']]}],

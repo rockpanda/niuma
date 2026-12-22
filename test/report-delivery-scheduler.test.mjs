@@ -84,3 +84,20 @@ test('旧候选素材变化时，定时发送前最多额外生成一次当前�
   assert.notEqual(f.worker.read({kind:'weekly',day}).id,first.candidate.id);
   await f.scheduler().tick();assert.equal(count,2);assert.equal(f.calls(),1);
 });
+
+test('周日深夜生成跨到周一，按原周期发送一次且不突破授权和时限',async t=>{
+  for(const mode of ['normal','disabled','expired','new-grant']){
+    const f=setup(t,{polish:async()=>{
+      f.move(mode==='expired'?10000:20000);
+      if(mode==='disabled')f.setPolicy({enabled:false});
+      if(mode==='new-grant')f.setPolicy({enabledSince:f.clock()});
+      return {state:'ok',body};
+    }});
+    f.setPolicy({weeklyTime:'23:59'});
+    f.move(120*60000+(mode==='expired'?590000:50000));
+    await f.scheduler().tick();
+    await f.scheduler().tick();
+    assert.equal(f.calls(),mode==='normal'?1:0,mode);
+    if(mode==='normal')assert.equal(f.notification().schedule_key,'weekly:'+day);
+  }
+});

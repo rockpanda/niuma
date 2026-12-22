@@ -5,7 +5,7 @@ import {createReportService} from './report-service.mjs';
 import {legacyWechatScheduleKey,checkLegacyWechatOutbound} from './legacy-wechat-outbound.mjs';
 import {inTransaction} from './sqlite.mjs';
 
-const minute=60000,zone=480*minute;
+import {reportWindows} from './report-window.mjs';
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const isTime=time=>typeof time==='string'&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time);
 const codes={discarded:'CANDIDATE_DISCARDED','model-unverified':'MODEL_UNVERIFIED',stale:'MATERIAL_CHANGED',
@@ -35,12 +35,10 @@ export function createReportDeliveryScheduler(db,{worker,binding,send,readPolicy
   const pending=db.prepare("SELECT id,idempotency_key AS key FROM automation_jobs WHERE kind=? AND substr(idempotency_key,1,?)=? AND (state='queued' OR (state='running' AND lease_until<=?))");
   let ticking=false;
   function plans() {
-    const policy=validatePolicy(readPolicy()),now=clock(),local=new Date(now+zone),day=local.toISOString().slice(0,10),rows=[];
+    const policy=validatePolicy(readPolicy()),rows=[];
     if(!policy.enabled)return rows;
-    for(const [type,time] of [['daily',policy.dailyTime],['weekly',policy.weeklyTime]]) {
-      if(!time||type==='weekly'&&local.getUTCDay()!==policy.weeklyDay)continue;
-      const at=Date.parse(day+'T'+time+':00+08:00');
-      if(at>now||now>=at+policy.graceMinutes*minute||at<=Math.max(policy.enabledSince,policy[type+'Since']))continue;
+    for(const {type,day,at} of reportWindows(clock(),policy)){
+      if(at<=Math.max(policy.enabledSince,policy[type+'Since']))continue;
       const periodEnd=reports.getMaterials(type,day).periodEnd,scheduleKey=type+':'+periodEnd;
       rows.push({type,day,at,periodEnd,scheduleKey,key:scope+digest(scheduleKey),identity:JSON.stringify(policy)});
     }

@@ -1,4 +1,4 @@
-import type { CatalogKind, ReportKind, Task, TaskAction, TaskInput, Workspace, MeetingPage, MeetingDetail, MessagePage, MessageDetail, OperationsPage, MessageGroup, Page, Review } from './types'
+import type { ProofEdit, CatalogKind, ReportKind, Task, TaskAction, TaskInput, Workspace, MeetingPage, MeetingDetail, MessagePage, MessageDetail, OperationsPage, MessageGroup, Page, Review } from './types'
 import type { CatalogEntry, ProjectInput, SavedFilter } from './types'
 
 import { filterWrite, type FilterFields } from '../workbench/planning/filter-model'
@@ -15,7 +15,7 @@ function request<T>(path: string, body?: object): Promise<T> {
 const sendTaskCommand=<T= {task:Task}>(command:TaskCommand)=>requestWorkspaceJson<T>(command.path,command.body)
 
 export const api = {
-  meetings: (query:{q:string;month:string;page:string}) => request<MeetingPage>('meetings?'+new URLSearchParams(query)),
+  meetings: (query:{q:string;month:string;page:string;focus?:string}) => request<MeetingPage>('meetings?'+new URLSearchParams(query)),
   meeting: (id:string) => request<MeetingDetail>('meetings/detail?'+new URLSearchParams({id})),
   updateMeeting: (meeting:MeetingDetail,title:string,summary:string) => request('meetings/update',{id:meeting.id,expectedRevision:meeting.revision,title,summary}),
   deleteMeeting: (meeting:MeetingDetail) => request('meetings/delete',{id:meeting.id,expectedRevision:meeting.revision}),
@@ -24,6 +24,7 @@ export const api = {
   message: (id:string) => request<MessageDetail>('messages/detail?'+new URLSearchParams({id})),
   convertMessage: (message:MessageDetail,draft:TaskInput,attachments?:AttachmentDraft) => withAttachmentDraft(attachments,edit=>sendTaskCommand(taskCommands.create(draft,{kind:'message',id:message.id,expectedRevision:message.revision},edit))),
   archiveMessage: (message:MessageDetail,restore=false) => request('messages/archive',{id:message.id,expectedRevision:message.revision,restore}),
+  deleteArchivedMessage: (message:MessageDetail) => request('messages/delete',{id:message.id,expectedRevision:message.revision,confirmed:true}),
   reviews: (query:Record<string,string>) => request<Page<Review>>('reviews?'+new URLSearchParams(query)),
   createReview: (input:{id?:string;kind:'daily'|'project';projectId:string|null;occurredOn:string;body:Record<string,unknown>}) => request<{review:Review}>('reviews/save',input),
   operations: (kind:'notifications'|'jobs',page:string) => request<OperationsPage>('operations?'+new URLSearchParams({kind,page})),
@@ -35,6 +36,8 @@ export const api = {
   assignBoardTasks: (target?:string) => request<{assigned:number;remaining:number;batchId:string|null}>('board/assign-unassigned',target?{target}:{}),
   undoBoardAssignment: (batchId:string) => request<{undone:number;skipped:number}>('board/undo-assignment',{batchId}),
   createTask: (input: TaskInput,attachments?:AttachmentDraft) => withAttachmentDraft(attachments,edit=>sendTaskCommand(taskCommands.create(input,undefined,edit))),
+  batchTasks: (items:{id:string;expectedRevision:number;action?:'complete';patch?:Partial<Pick<Task,'starred'|'tags'|'priority'|'projectId'|'listId'|'dueDate'|'status'>> & {snoozeUntil?:string|null}}[]) =>
+    request<{count:number}>('tasks/batch',{items}),
   updateTask: (task: Task, patch: TaskInput,attachments?:AttachmentDraft) => withAttachmentDraft(attachments,edit=>sendTaskCommand(taskCommands.update(task,patch,edit))),
   setTaskStep: (task: Task, stepId: string, done: boolean) => sendTaskCommand(taskCommands.checklist(task,stepId,done)),
   progress: (task: Task, text: string) => sendTaskCommand(taskCommands.progress(task,text)),
@@ -52,6 +55,7 @@ export const api = {
   prepareReportAssist:(context:ReportContext,mode:ReportWriteMode,start:number,end:number)=>{const c=reportCommands.assist(context,mode,start,end);return requestWorkspaceJson<ReportAssistPlan>(c.path,c.body)},
   generateReport:(token:string)=>{const c=reportCommands.generate(token);return requestWorkspaceJson<{text:string}>(c.path,c.body)},
   applyReport:(token:string)=>{const c=reportCommands.apply(token);return requestWorkspaceJson<ReportBodyResult>(c.path,c.body)},
+  saveProof: (context:ReportContext,edit:ProofEdit)=> request('reports/proof',{...context,edit}),
   saveReport: (kind: ReportKind, day: string, body: string, expectedRevision: number) =>
     request('reports/save', { kind, day, body, expectedRevision }),
 }

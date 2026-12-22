@@ -1,9 +1,9 @@
 <script setup lang="ts" generic="T extends string">
 import { computed, ref } from 'vue'
 import UiPopover from './UiPopover.vue'
-const props = defineProps<{ label: string; options: {value:T;label:string;disabled?:boolean;hidden?:boolean}[]; disabled?: boolean; placeholder?: string; compact?: boolean; classic?: boolean; embedded?:boolean; alignEnd?:boolean; controlId?: string }>()
+const props = defineProps<{ label: string; disableSearch?:boolean; options: {value:T;label:string;disabled?:boolean;hidden?:boolean}[]; disabled?: boolean; placeholder?: string; compact?: boolean; classic?: boolean; embedded?:boolean; alignEnd?:boolean; controlId?: string }>()
 const available = computed(()=>props.options.filter(o=>!o.hidden))
-const searchable = computed(()=>!props.classic && available.value.length >= 10)
+const searchable = computed(()=>!props.classic && !props.disableSearch && available.value.length >= 10)
 const query = ref('')
 const visible = computed(()=>{
   const term = query.value.trim().toLowerCase()

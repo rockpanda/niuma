@@ -224,7 +224,7 @@ export function createWorkspaceHttpServer(options,compose){
         if(pathname==='/api/filters') return send(200,{filters:filtersService.list()});
         if(pathname==='/api/organizer') return send(200,organizer.list());
         const page=searchParams.get('page')??1, q=searchParams.get('q')??'', id=searchParams.get('id')??'';
-        if(pathname==='/api/meetings') return send(200,intake.listMeetings({q,page,month:searchParams.get('month')??''}));
+        if(pathname==='/api/meetings') return send(200,intake.listMeetings({q,page,focus:searchParams.get('focus'),month:searchParams.get('month')??''}));
         if(pathname==='/api/meetings/detail') return send(200,meetingView(intake.getMeeting(id)));
         if(pathname==='/api/messages') return send(200,intake.listMessages({q,page,month:searchParams.get('month')??'',channel:searchParams.get('channel')??'',group:searchParams.get('group')??'pending'}));
         if(pathname==='/api/messages/detail') return send(200,intake.getMessage(id));

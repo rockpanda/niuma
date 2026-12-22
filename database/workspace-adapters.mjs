@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {validMoment} from './task-schedule.mjs';
-import {createTaskService} from './task-service.mjs';
+import {createTaskService,hearingTaskTitle} from './task-service.mjs';
 import {createCatalogService} from './catalog-service.mjs';
 import {inTransaction} from './sqlite.mjs';
 import {createJobService} from './job-service.mjs';
@@ -52,7 +52,8 @@ export function createWorkspaceAdapters(db, options={}) {
 
   // Trusted channel adapters call this only after provider validation. It does not receive tokens.
   function acceptDraft(input) {
-    const {kind,scope,id,itemKey='original',body,draft,confirmed,recordId,idempotencyKey}=input??{};
+    const {kind,scope,id,itemKey='original',body,draft:rawDraft,confirmed,recordId,idempotencyKey}=input??{};
+    const draft=kind==='hearing'&&rawDraft?{...rawDraft,title:hearingTaskTitle(rawDraft.title)}:rawDraft;
     if(!known.has(kind)||![scope,id,itemKey].every(v=>text(v,240))||
       body!==undefined&&typeof body!=='string'||String(body??'').length>4000) throw inputError(400,'来源无效');
     if(['hearing','harness','mcp'].includes(kind)&&confirmed!==true) throw inputError(403,'这条来源须明确确认');
@@ -73,7 +74,7 @@ export function createWorkspaceAdapters(db, options={}) {
       if(stored) return stored.deletedAt!==null?{state:'deleted'}:{state:'duplicate',task:tasks.get(stored.taskId)};
       // Explicitly confirmed tasks from the same meeting retain their identity when a receiver changes its replay key.
       if(record&&draft?.title) {
-        const prior=meetingTasks.all(record.id,record.source_key).find(row=>cleanTitle(row.title)===cleanTitle(draft.title));
+        const prior=meetingTasks.all(record.id,record.source_key).find(row=>cleanTitle(hearingTaskTitle(row.title))===cleanTitle(draft.title));
         if(prior) return prior.deleted_at!==null?{state:'deleted'}:{state:'duplicate',task:tasks.get(prior.id)};
       }
       for(const row of [existing,legacy]) {

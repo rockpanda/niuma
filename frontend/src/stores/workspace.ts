@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { api, ApiError } from '../api/client'
 import type { ReportKind, Workspace } from '../api/types'
 
+import { beijing } from '../composables/task-focus'
 import { today } from '../composables/dates'
 export { today }
 export const statusLabels = { todo: '待处理', doing: '进行中', waiting: '等反馈', done: '已完成', closed: '已关闭' }
@@ -20,6 +21,7 @@ export const useWorkspace = defineStore('workspace', () => {
   const error = ref(false)
   const kind = ref<ReportKind>('daily')
   const day = ref(today())
+  const minute = ref(beijing())
   let sequence = 0
 
   function tell(message: string, isError = false) {
@@ -129,6 +131,6 @@ export const useWorkspace = defineStore('workspace', () => {
     void refresh(true)
   }
 
-  return { data, generation, online, authenticated, checking, busy, editing, notice, noticeVersion, error, kind, day,
+  return { data, minute, generation, online, authenticated, checking, busy, editing, notice, noticeVersion, error, kind, day,
     tell, refresh, login, write, setPeriod, requestRefresh }
 })

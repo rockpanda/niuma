@@ -88,7 +88,8 @@ export function scheduledTaskAlerts(task) {
   const start=instant(task.startDate+'T'+(task.startTime||'09:00'));
   const entry=(kind,id,title,at)=>({id:kind+':'+encodeURIComponent(task.id)+':'+encodeURIComponent(id)+':'+at,
     kind,taskId:task.id,number:task.number,title,at});
-  return [...task.reminders.map(r=>entry('task',r.id,task.title,r.kind==='at'?instant(r.at):
+  return [...(task.snoozeUntil?[entry('task','snooze',task.title,instant(task.snoozeUntil))]:[]),
+    ...task.reminders.map(r=>entry('task',r.id,task.title,r.kind==='at'?instant(r.at):
     r.kind==='start'?start:r.kind==='due'?end:end-Number(r.kind)*60000)),
     ...task.steps.filter(s=>!s.done&&s.alert).map(s=>entry('step',s.id,s.title,instant(s.alert)))].filter(row=>Number.isFinite(row.at));
 }

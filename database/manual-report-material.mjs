@@ -1,3 +1,4 @@
+import {isEvidence,correctedMaterials} from './report-proof.mjs';
 import {createHash} from 'node:crypto';
 import {dailyTemplate,effectiveWeeklyTemplate} from '../ai/report-template.mjs';
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -29,22 +30,23 @@ export function reportHeadings(template){
 function chooseCategory(value){
   return patterns.find(([,match])=>match.test(value))?.[0]??'presales';
 }
-export function makeManualReportMaterial(reports,kind,day,template,currentDaily){
-  const material=reports.getMaterials(kind,day);
+export function makeManualReportMaterial(reports,kind,day,template,currentDaily,proof=false){
+  const raw=reports.getMaterials(kind,day);
+  const material=proof?correctedMaterials(reports,raw):raw;
   const resolved=template||(material.kind==='weekly'?effectiveWeeklyTemplate():dailyTemplate);
   const items=material.items.filter(r=>!r.closedInPeriod&&!/^(?:测试任务|演示任务|占位任务)(?:\s*\d+)?$/u.test(r.title.trim()))
     .map(r=>{
-      const title=line(r.title,160).replace(/^【跟进引导】\s*/u,'');
+      const title=line(r.title,r.section?Infinity:160).replace(/^【跟进引导】\s*/u,'');
       const project=line(r.projectName,80);
-      const category=chooseCategory(title+' '+line(r.listName,60));
-      const evidence=r.activities.filter(a=>['progress','complete'].includes(a.kind)).slice(-3).map(a=>line(a.detail)).filter(Boolean);
+      const category=r.section??chooseCategory(title+' '+line(r.listName,60));
+      const evidence=r.activities.filter(a=>a.kind!=='close'&&isEvidence(a)).slice(-3).map(a=>line(a.detail)).filter(Boolean);
       const status=r.completedInPeriod?'本期完成':r.status==='done'?'此前完成，本期有跟进':r.status==='doing'?'进行中':r.status==='waiting'?'等反馈':'待推进';
       return {number:r.number,title,project,category,status,evidence};
     });
-  const reviews=reports.listReviews({kind:'daily',from:material.periodStart,to:material.periodEnd}).flatMap(r=>
+  const reviews=proof?[]:reports.listReviews({kind:'daily',from:material.periodStart,to:material.periodEnd}).flatMap(r=>
     [['wins',null],['issues','risk'],['next','next']].flatMap(([key,cat])=>listText(r.body?.[key]).map(text=>({text,category:cat??chooseCategory(text)}))));
   return {kind:material.kind,start:material.periodStart,end:material.periodEnd,template:resolved,
-    items,reviews,dailyNotes:currentDaily?.(material)??[]};
+    items,reviews:[...reviews,...(material.notes??[])],dailyNotes:currentDaily?.(material)??[]};
 }
 export const materialSignature=material=>digest(material);
 export function renderManualReport(material){

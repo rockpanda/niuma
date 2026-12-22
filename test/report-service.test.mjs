@@ -84,3 +84,46 @@ test('项目复盘及每日复盘可以按历史日期和项目查阅',gate,t=>{
   assert.throws(()=>api.saveReview({id:p.id,kind:'daily',occurredOn:'2026-12-16',body:'变化'}),e=>e.status===409);
   assert.throws(()=>api.saveReview({kind:'project',occurredOn:'2026-12-16',body:'未关联'}),e=>e.status===400);
 });
+
+test('校对保留原任务、旧素材与正文，合并去重并允许排除和恢复',gate,async t=>{
+  const {db,api}=setup(t);
+  const {saveProof,proofSheet}=await import('../database/report-proof.mjs');
+  const {makeManualReportMaterial,renderManualReport}=await import('../database/manual-report-material.mjs');
+  const ctx={kind:'daily',day:'2026-12-18'};
+  for(const [i,title] of ['培训','归档','投标'].entries())insertTask(db,title,i+1,{due:ctx.day});
+  db.prepare("INSERT INTO task_activities(id,task_id,kind,detail,occurred_at,recorded_at) VALUES('a','培训','complete','board:done',?,?)").run(Date.parse(ctx.day),Date.parse(ctx.day));
+  const before=api.getMaterials(ctx.kind,ctx.day);
+  api.saveReport({...ctx,body:'手写正文',expectedRevision:0,items:[{itemKey:'legacy:draft',snapshot:{keep:true}}]});
+  const apply=(expectedRevision,edit)=>saveProof(api,{...ctx,expectedRevision,edit});
+  apply(1,{id:'task:培训',text:'组织培训',category:'training'});
+  apply(2,{id:'task:归档',text:'整理课件',category:'knowledge',mergeInto:'task:培训'});
+  assert.throws(()=>apply(3,{id:'task:培训',text:'培训',category:'training',mergeInto:'task:归档'}),/合并/);
+  const omit={id:'task:投标',text:'投标',category:'presales',excluded:true};
+  assert.throws(()=>apply(1,omit),e=>e.status===409);
+  const result=apply(3,omit);
+  assert.equal(result.body,'手写正文');
+  assert.equal(result.items[0].snapshot.keep,true);
+  assert.deepEqual(api.getMaterials(ctx.kind,ctx.day),before);
+  assert.deepEqual(proofSheet(api,before,result).rows[0].evidence,[]);
+  const render=()=>renderManualReport(makeManualReportMaterial(api,ctx.kind,ctx.day,null,null,true));
+  assert.match(render(),/组织培训；整理课件/);
+  assert.equal(render().match(/整理课件/g).length,1);
+  assert.doesNotMatch(render(),/投标|board:/);
+  apply(4,{...omit,excluded:false});
+  assert.match(render(),/投标/);
+});
+
+test('仅明确勾选的日报补充随本周素材进入手动生成，校对不改自动报告输入',gate,async t=>{
+  const {api}=setup(t);
+  const {saveProof}=await import('../database/report-proof.mjs');
+  const {makeManualReportMaterial}=await import('../database/manual-report-material.mjs');
+  const day='2026-12-18';
+  api.saveReview({kind:'daily',occurredOn:day,body:{summary:'组织培训',issues:'问题待核对',nextSteps:'核对反馈'}});
+  for(const [i,text] of ['随周报','仅日报'].entries()){
+    saveProof(api,{kind:'daily',day,expectedRevision:i,edit:{category:'training',text,weekly:i===0}});
+  }
+  const weekly=(date,proof=true)=>makeManualReportMaterial(api,'weekly',date,null,null,proof).reviews.map(r=>r.text);
+  assert.deepEqual(weekly('2026-12-14'),['组织培训','问题待核对','核对反馈','随周报']);
+  assert.deepEqual(weekly('2026-12-21'),[]);
+  assert.ok(!weekly(day,false).includes('随周报'));
+});

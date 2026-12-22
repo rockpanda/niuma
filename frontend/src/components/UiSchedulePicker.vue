@@ -37,7 +37,7 @@ function apply(close:()=>void){const result=scheduleValue(props.kind,day.value,h
 <template>
   <UiPopover :label="label" :display="display" :disabled="disabled" :compact="compact" :classic="classic" :embedded="embedded" :align-end="alignEnd" :control-id="controlId" :scheduled="reminder&&!!model" :tooltip="reminder?label+(model?' · '+model.replace('T',' '):''):undefined" wide @open="open">
     <template #leading><Icon v-if="classic" :name="glyph||(timeOnly?'clock':reminder?'bell':'calendar')"/></template>
-    <template #chevron><Icon v-if="classic" name="down"/><span v-else aria-hidden="true" class="picker-chevron">⌄</span></template>
+    <template v-if="classic" #chevron><Icon name="down"/></template>
     <template #default="{close}">
       <div ref="content" class="schedule-panel">
         <template v-if="!timeOnly">

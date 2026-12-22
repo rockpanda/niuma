@@ -164,3 +164,21 @@ test('指令回执在模拟通道超时后不可重发，重启不会重复修�
  assert.equal(sends,1);
  assert.equal(createTaskService(db,{clock:now}).get(task.id).revision,2);
 });
+
+test('历史听记标题在任务与日周报一致，保留手写 JSON 和原始记录',gate,t=>{
+ const [{openDatabase},,,{createTaskService},{createReportService}]=runtime;
+ const db=openDatabase(':memory:');t.after(()=>db.close());
+ const tasks=createTaskService(db,{clock:now}), reports=createReportService(db,{clock:now});
+ const raw=JSON.stringify([{mark:[],value:'云平台'},{mark:[],value:'迁移方案'}]);
+ const hearing=tasks.create({title:raw,source:{kind:'hearing',scope:'synthetic',id:'minutes',itemKey:'point'}});
+ const plain=tasks.create({title:raw});
+ assert.equal(hearing.title,'云平台迁移方案');
+ for(const kind of ['daily','weekly']){
+  const {items}=reports.getMaterials(kind,'2026-12-19');
+  const item=items.find(x=>x.taskId===hearing.id);
+  assert.equal(item.title,hearing.title);
+  assert.equal(item.sources[0].id,'minutes');
+  assert.equal(items.find(x=>x.taskId===plain.id).title,raw);
+ }
+ assert.equal(db.prepare('SELECT title FROM tasks WHERE id=?').get(hearing.id).title,raw);
+});

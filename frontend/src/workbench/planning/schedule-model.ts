@@ -1,4 +1,4 @@
-import { taskOnCalendarDay, taskInUpcoming, type ScopedTask } from '../../composables/task-scope.ts'
+import { pastDeadline, taskOnCalendarDay, taskInUpcoming, type ScopedTask } from '../../composables/task-scope.ts'
 import { shiftDay } from '../../composables/dates.ts'
 export interface CalendarTask extends ScopedTask {startTime?:string|null; title?:string;notes?:string;tags?:string;steps?:readonly {title:string}[];priority?:string;milestone?:boolean;stage?:string;attachments?:readonly unknown[]}
 export interface CalendarRule {name?:string;query?:string;tag?:string;list?:string;state?:string;priority?:string;dateMode?:string;from?:string;to?:string;milestone?:boolean;attachment?:boolean}
@@ -15,7 +15,8 @@ export function placeCalendarIntervals<T extends CalendarTask>(items:readonly T[
   for(const e of events){const available=lanes.findIndex(end=>end<=e.start);e.lane=available<0?lanes.length:available;lanes[e.lane]=Math.max(e.start+25,e.end)}
   return {events,laneCount:Math.max(1,lanes.length)}
 }
-export function calendarRuleMatches(t:CalendarTask,rule:CalendarRule|null|undefined,today:string,listName=''){
+export function calendarRuleMatches(t:CalendarTask,rule:CalendarRule|null|undefined,asOf:string,listName=''){
+  const today=asOf.slice(0,10)
   if(!rule)return true
   const query=(rule.query||'').trim().toLocaleLowerCase(),tag=(rule.tag||'').trim().toLocaleLowerCase()
   if(query&&![t.title,t.notes,t.tags,listName,...(t.steps||[]).map(s=>s.title)].some(s=>(s||'').toLocaleLowerCase().includes(query)))return false
@@ -26,7 +27,7 @@ export function calendarRuleMatches(t:CalendarTask,rule:CalendarRule|null|undefi
   if(rule.milestone&&!t.milestone||rule.attachment&&!t.attachments?.length)return false
   if(rule.dateMode==='today')return taskOnCalendarDay(t,today)
   if(rule.dateMode==='week')return taskInUpcoming(t,today,shiftDay(today,6))
-  if(rule.dateMode==='late')return Boolean(!t.done&&t.date&&t.date<today)
+  if(rule.dateMode==='late')return !t.done&&!t.closedAt&&!t.deletedAt&&pastDeadline(t.date,t.time,asOf)
   if(rule.dateMode==='none')return !t.date&&!t.startDate
   if(rule.dateMode==='range'){const first=t.startDate||t.date,last=t.date||t.startDate;return Boolean(first&&last&&(!rule.from||last>=rule.from)&&(!rule.to||first<=rule.to))}
   return true

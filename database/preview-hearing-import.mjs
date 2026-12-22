@@ -1,5 +1,6 @@
 import {createHash,randomUUID,timingSafeEqual} from 'node:crypto';
 import {createWorkspaceAdapters} from './workspace-adapters.mjs';
+import {hearingTaskTitle} from './task-service.mjs';
 import {inTransaction} from './sqlite.mjs';
 
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
@@ -39,7 +40,7 @@ export function createPreviewHearingImport(db,{token,ownerKey,clock=Date.now,sco
     if(!supplied||!timingSafeEqual(proof,Buffer.from(hash(supplied),'hex'))) fail(401,'听记预览导入授权无效');
   };
   function normalized(kind,b) {
-    if(!key(b.idempotencyKey)||!required(b.title,120)) fail(400,'无效的导入键或任务标题');
+    if(!key(b.idempotencyKey)||!required(kind==='task'?hearingTaskTitle(b.title):b.title,120)) fail(400,'无效的导入键或任务标题');
     if(kind==='record') {
       const {recordedAt,sourceUrl=''}=b;
       if(!required(b.summary,12000)||typeof recordedAt!=='string'||!/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.test(recordedAt)||

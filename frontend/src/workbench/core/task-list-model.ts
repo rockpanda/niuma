@@ -9,6 +9,7 @@ export interface ListTask {
   completedDate?: string | null
   priority: string
   milestone?: boolean
+  overdue?: boolean
   created?: number
 }
 
@@ -17,7 +18,7 @@ export type ListContext = {view: string; today: string; filter: string; sort: st
 export type TaskGroup<T> = [GroupId, string, T[]]
 
 export function taskListOverdue(task: ListTask, today: string) {
-  return Boolean(!task.closedAt && !task.done && task.date && task.date < today)
+  return task.overdue ?? Boolean(!task.closedAt && !task.done && task.date && task.date < today)
 }
 
 export function taskListMatches(task: ListTask, context: Pick<ListContext, 'view'|'today'|'filter'>) {

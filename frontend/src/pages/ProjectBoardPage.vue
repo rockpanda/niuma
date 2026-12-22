@@ -10,7 +10,7 @@ import { statusLabels,useWorkspace } from '../stores/workspace'
 import { usePreferences } from '../stores/preferences'
 import { catalogTasks,boardTaskScope,groupBoardTasks } from '../workbench/catalog/project-model'
 import { taskViewFields } from '../composables/task-views'
-import { today } from '../composables/dates'
+import { overdueAt } from '../composables/task-focus'
 import UiButton from '../components/UiButton.vue'
 import UiSelect from '../components/UiSelect.vue'
 import WorkspaceIcon from '../components/WorkspaceIcon.vue'
@@ -134,7 +134,7 @@ async function undo(){
 const nameFor=(kind:'projects'|'lists',id:string|null)=>store.data?.[kind].find(item=>item.id===id)?.name
 const dateFor=(task:Task)=>task.dueDate??task.startDate
 function dateLabel(date:string){
-  return date===today()?'今天':Number(date.slice(5,7))+'月'+Number(date.slice(8))+'日'
+  return date===store.minute.slice(0,10)?'今天':Number(date.slice(5,7))+'月'+Number(date.slice(8))+'日'
 }
 function listLabel(task:Task){return list.value==='*'?(nameFor('lists',task.listId)||'收集箱'):''}
 function projectLabel(task:Task){return project.value==='*'&&task.projectId?nameFor('projects',task.projectId)??'':''}
@@ -175,7 +175,7 @@ const taskEditor = ref<InstanceType<typeof TaskEditor>>()
               <span v-if="projectLabel(task)" class="board-meta-label board-meta-project" :title="'项目：'+projectLabel(task)"><WorkspaceIcon name="layers"/><span>{{ projectLabel(task) }}</span></span>
               <span v-if="listLabel(task)&&listLabel(task)!==projectLabel(task)" class="board-meta-label board-meta-list" :title="'清单：'+listLabel(task)"><i :style="{background:lists.find(item=>item.id===task.listId)?.color}"/><span>{{ listLabel(task) }}</span></span>
             </div>
-            <time v-if="dateFor(task)" class="board-meta-date" :class="{'is-overdue':task.status!=='done'&&task.dueDate&&task.dueDate<today()}" :datetime="dateFor(task)!" :title="(task.dueDate?'截止 ':'开始 ')+dateFor(task)"><WorkspaceIcon name="calendar"/>{{ dateLabel(dateFor(task)!) }}</time>
+            <time v-if="dateFor(task)" class="board-meta-date" :class="{'is-overdue':overdueAt(task,store.minute)}" :datetime="dateFor(task)!" :title="(task.dueDate?'截止 ':'开始 ')+dateFor(task)"><WorkspaceIcon name="calendar"/>{{ dateLabel(dateFor(task)!) }} {{ task.dueDate?task.dueTime:task.startTime }}</time>
           </div>
         </article>
         <div v-if="lane.items.length>pageSize" class="board-more">

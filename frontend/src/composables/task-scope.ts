@@ -18,6 +18,11 @@ export interface TaskViewRecord extends ScopedTask {
 }
 export interface ScopeList { id: string; archivedAt?: number | null; deletedAt?: number | null }
 export interface ScopeContext { view: string; today: string; through: string; selectedDate?: string }
+// A day-only snapshot compares calendar dates. At minute precision, a task
+// remains on time throughout its due minute, or the entire day if untimed.
+export function pastDeadline(date:string|null|undefined,time:string|null|undefined,asOf:string) {
+  return !!date && date+'T'+(time||'23:59') < asOf
+}
 export function taskOnCalendarDay(task: ScopedTask, day: string) {
   const first=task.startDate||task.date, last=task.date||task.startDate
   // A scheduled interval ending at midnight does not occupy the next day.

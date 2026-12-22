@@ -1,3 +1,4 @@
+import {saveProof} from './report-proof.mjs';
 import {fail,readBody,whileConnected} from './workspace-request.mjs';
 import {reportHeadings} from './manual-report-material.mjs';
 
@@ -6,6 +7,7 @@ export function registerReportRoutes(routes,{reports},{reportBody,manualReport,r
     if(req.method!=='POST')fail(404,'接口不存在');
     return send(200,operation(await readBody(req)));
   });
+  write('/api/reports/proof',body=>({report:saveProof(reports,body)}));
   if(reportBody)write('/api/reports/body-update',body=>reportBody.update(body));
   write('/api/reports/save',({kind,day,body,expectedRevision})=>({
     report:reports.saveReport({kind,day,body,expectedRevision})

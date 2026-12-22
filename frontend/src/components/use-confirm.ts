@@ -5,7 +5,7 @@ import UiButton from './UiButton.vue'
 export function useConfirm() {
   let cancel: (() => void) | undefined
   onScopeDispose(() => cancel?.())
-  return (message: string) => new Promise<boolean>(resolve => {
+  return (message: string, dangerLabel?: string) => new Promise<boolean>(resolve => {
     if (cancel) return resolve(false)
     const host = document.createElement('div')
     document.body.append(host)
@@ -26,7 +26,7 @@ export function useConfirm() {
       h('p', { style: { overflowWrap: 'anywhere' } }, message),
       h('div', { class: 'form-footer' }, [
         h(UiButton, { autofocus: true, onClick: () => finish(false) }, () => '取消'),
-        h(UiButton, { variant: 'primary', onClick: () => finish(true) }, () => '确认'),
+        h(UiButton, { variant: dangerLabel ? 'danger' : 'primary', onClick: () => finish(true) }, () => dangerLabel ?? '确认'),
       ]),
     ]), host)
     const dialog = host.querySelector('dialog')!

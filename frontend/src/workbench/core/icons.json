@@ -498,5 +498,9 @@
         "d": "M5 3h14v18H5zM8 8h8m-8 4h8m-8 4h5"
       }
     }
-  ]
+  ],
+  "expandView": [{"tag":"path","attrs":{"d":"M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"}}],
+  "collapseView": [{"tag":"path","attrs":{"d":"M4 8h4V4m8 0v4h4M4 16h4v4m8 0v-4h4"}}],
+  "undo": [{"tag":"path","attrs":{"d":"M9 5 4 10l5 5M4 10h10a6 6 0 0 1 6 6v3"}}],
+  "refresh": [{"tag":"path","attrs":{"d":"M20 10a8 8 0 0 0-14-3L4 10m0-5v5h5m-5 4a8 8 0 0 0 14 3l2-3m0 5v-5h-5"}}]
 }

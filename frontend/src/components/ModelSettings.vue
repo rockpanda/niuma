@@ -8,6 +8,7 @@ import UiButton from './UiButton.vue'
 import UiSelect from './UiSelect.vue'
 const emit=defineEmits<{dirty:[boolean]}>()
 const store=useWorkspace()
+defineProps<{view:'ai'|'routes'|'automation'}>()
 const saved=ref<ModelSettings|null>(null),draft=ref<ModelDraft|null>(null)
 const selected=ref(''),testSelection=ref(''),loading=ref(false),feedback=ref(''),failed=ref(false)
 const choices=computed(()=>modelChoices(draft.value?.providers??[]))
@@ -77,15 +78,15 @@ onMounted(load)
 </script>
 <template>
   <div class="model-settings">
-    <h2>AI 模型设置</h2>
+    <h2>{{ view==='ai'?'AI 模型接口':view==='routes'?'功能分配':'测试与授权' }}</h2>
     <p v-if="loading" role="status">正在读取模型配置…</p>
     <template v-if="draft&&saved">
       <p v-if="saved.readError" role="alert">现有配置无法读取，请先从本机备份恢复；不允许覆盖。</p>
-      <p v-else class="muted">配置保存在独立工作区。保存不会触发模型请求，也不会启用自动发送。</p>
-      <section class="model-card">
-        <div class="model-heading"><h3>模型接口</h3><UiButton :disabled="disabled||draft.providers.length>=12" @click="add">新增接口</UiButton></div>
+      <p v-else-if="view!=='automation'" class="muted">保存不会请求模型或开启发送。重新保存会撤销已有后台 AI 授权。</p>
+      <section v-if="view==='ai'" class="model-card provider">
+        <div class="model-heading"><h3>服务商</h3><UiButton :disabled="disabled||draft.providers.length>=12" @click="add">新增接口</UiButton></div>
         <template v-if="provider">
-          <UiSelect label="接口" v-model="selected" :options="draft.providers.map((p,i)=>({value:p.id,label:p.name||'新接口 '+(i+1)}))" :disabled="disabled"/>
+          <UiSelect label="当前接口" v-model="selected" :options="draft.providers.map((p,i)=>({value:p.id,label:p.name||'新接口 '+(i+1)}))" :disabled="disabled"/>
           <label class="ui-field"><span>接口名称</span><input v-model="provider.name" maxlength="60" :disabled="disabled" placeholder="例如：硅基流动"/></label>
           <UiSelect label="接口协议" v-model="provider.format" :options="[...protocols]" :disabled="disabled"/>
           <label class="ui-field"><span>API 地址</span><input v-model="provider.baseUrl" maxlength="2048" :disabled="disabled" placeholder="https://example.com/v1" autocomplete="off"/></label>
@@ -96,13 +97,17 @@ onMounted(load)
         </template>
         <p v-else class="muted">尚未配置模型接口。</p>
       </section>
-      <section class="model-card">
-        <h3>功能模型分配</h3>
+      <section v-if="view==='routes'" class="model-card model-routes">
+        <h3>功能模型分配</h3><p class="muted">{{ choices.length?'未单独指定的功能将使用默认模型。':'请先在「模型接口」填写模型名称。' }}</p>
         <UiSelect label="默认模型" v-model="draft.defaultRoute" :options="options(draft.defaultRoute,'不配置默认模型')" :disabled="disabled"/>
         <UiSelect v-for="(label,feature) in modelFeatures" :key="feature" :label="label" v-model="draft.routes[feature]" :options="options(draft.routes[feature],'使用默认模型')" :disabled="disabled"/>
         <p v-if="orphaned" role="alert">存在已移除的模型，请重新分配后保存。</p>
       </section>
-      <div class="form-footer"><UiButton :disabled="!dirty||store.busy" @click="cancel">取消修改</UiButton><UiButton variant="primary" :disabled="!dirty||disabled||orphaned" @click="save">保存模型设置</UiButton></div>
+      <Teleport v-if="dirty" to="#settings-actions" defer><UiButton :disabled="store.busy" @click="cancel">取消修改</UiButton><UiButton variant="primary" :disabled="!dirty||disabled||orphaned" @click="save">保存模型设置</UiButton></Teleport>
+      <p v-if="orphaned&&view!=='routes'" role="alert">模型已移除，请在「功能分配」中重新选择。</p>
+      <template v-if="view==='automation'">
+        <p v-if="dirty" class="muted">请先保存或取消修改，再测试连接和管理授权。</p>
+        <p v-else-if="!choices.length" class="muted">请先添加模型接口并保存。</p>
       <section v-if="saved.automation?.length && choices.length" class="model-card">
         <h3>后台 AI 授权</h3>
         <p class="muted">默认关闭。授权在重启后继续有效，重新保存模型设置会撤销这两项授权。</p>
@@ -119,6 +124,7 @@ onMounted(load)
         <p class="muted">手动测试仅向所选接口发送固定短句，不发送任务、会议或报告内容。</p>
         <div class="form-footer"><UiButton :disabled="disabled||!testSelection" @click="testModel">测试连接</UiButton></div>
       </section>
+      </template>
     </template>
     <UiButton v-else-if="!loading" @click="load">重新读取</UiButton>
     <p v-if="feedback" :role="failed?'alert':'status'" class="muted">{{ feedback }}</p>
@@ -130,4 +136,18 @@ onMounted(load)
 .model-heading,.key-toggle{display:flex;align-items:center;gap:8px}
 .model-heading{justify-content:space-between}
 .key-toggle input{width:16px;height:16px;accent-color:var(--accent)}
+@container settings (min-width:560px){
+  .model-routes{gap:14px 18px}
+  .model-routes > :is(h3,p){grid-column:1/-1}
+}
+.model-settings{grid-template-columns:minmax(0,1fr)}
+
+.model-card{overflow-wrap:anywhere;grid-template-columns:minmax(0,1fr)}
+.model-heading{flex-wrap:wrap}
+.model-card>.form-footer{margin:0}
+.provider>.form-footer button{color:var(--red);background:none;border-color:transparent}
+@container settings (min-width:560px){
+  .model-card:is(.provider,.model-routes){grid-template-columns:repeat(2,minmax(0,1fr))}
+  .provider>:is(.model-heading,.key-toggle,.form-footer,p,label:has(textarea),label:has(input[type=password])){grid-column:1/-1}
+}
 </style>

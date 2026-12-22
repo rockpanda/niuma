@@ -50,7 +50,7 @@ onUnmounted(()=>{controller.abort();window.clearInterval(timer);token.value=''})
     <form @submit.prevent="grant">
       <label class="ui-field"><span>Agent 标识</span><input required v-model.trim="agent" :disabled="busy" maxlength="40" pattern="[a-z][a-z0-9_\-]{1,39}" placeholder="例如 project-helper" autocomplete="off"></label>
       <p class="muted">以小写字母开头，限 2 至 40 个小写字母、数字、下划线或短横线。每个客户端使用独立标识，续授权时沿用原标识。</p>
-      <p>默认可读取全部任务、项目和清单。</p>
+      <strong>访问权限</strong><p class="muted">默认可读取全部任务、项目和清单。按需开启以下权限。</p>
       <label class="settings-row"><span>允许新建、记录进展、完成及关闭任务</span><input type="checkbox" v-model="write" :disabled="busy"></label>
       <label class="settings-row"><span>允许读取报告和素材</span><input type="checkbox" v-model="reports" :disabled="busy"></label>
       <div class="form-footer"><UiButton type="submit" variant="primary" :disabled="busy||!agent||!!token">生成临时凭证</UiButton></div>
@@ -62,6 +62,7 @@ onUnmounted(()=>{controller.abort();window.clearInterval(timer);token.value=''})
       <UiButton @click="token=''">隐藏凭证</UiButton>
     </div>
     <h3>当前授权（{{grants.length}}）</h3>
+    <p v-if="!grants.length" class="muted">暂无有效授权。</p>
     <article class="settings-row" v-for="g in grants" :key="g.agent">
       <div><strong>{{g.agent}}</strong> · {{new Date(g.expiresAt).toLocaleTimeString()}} 到期<p class="muted">{{scope(g)}}</p></div>
       <UiButton :disabled="busy" @click="revoke(g.agent)">撤销授权</UiButton>
@@ -83,4 +84,8 @@ onUnmounted(()=>{controller.abort();window.clearInterval(timer);token.value=''})
 .agent-settings .form-footer { margin-top:2px; }
 .agent-settings h3 { border-top:1px solid var(--line); padding-top:12px; }
 .agent-settings input[readonly] { font-family:ui-monospace,monospace; }
+.agent-settings input[type=checkbox]{accent-color:var(--accent);width:16px;height:16px;flex:none}
+.agent-settings article button{flex:none}
+.agent-settings form strong{margin-top:4px;color:var(--aqua)}
+.agent-settings form .form-footer{margin:0}
 </style>

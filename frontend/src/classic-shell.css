@@ -22,17 +22,22 @@
 .classic-module[data-current]>summary{color:#dfd3ff}
 .classic-module[data-current]:not([open])>summary{background:#272136;box-shadow:inset 2px 0 var(--accent)}
 .classic-nav-link{display:flex;align-items:center;gap:9px;width:100%;height:var(--nav-control-size);padding:0 10px;border-radius:var(--nav-control-radius);margin-bottom:1px;color:#b8b6c7;font-size:14px;min-width:0}
-.classic-nav-link svg{width:17px;height:17px;color:var(--muted)}
-.classic-nav-link[aria-current=page] svg{color:var(--focus)}
+.classic-nav-link{--nav-tone:var(--focus)}
+.classic-nav-link:is([data-nav=today],[data-nav=ideas]){--nav-tone:var(--amber)}
+.classic-nav-link:is([data-nav=done],[data-nav=messages]){--nav-tone:var(--green)}
+.classic-nav-link:is([data-nav=inbox],[data-nav=board],[data-nav=reviews]){--nav-tone:var(--aqua)}
+.classic-nav-link:is([data-nav=meetings],[data-nav=quadrants]){--nav-tone:var(--orchid)}
+.classic-nav-link:is([data-nav=upcoming],[data-nav=projects],[data-nav=calendar],[data-nav=week-plan]){--nav-tone:var(--work-info)}
+.classic-nav-link svg{width:17px;height:17px;color:var(--nav-tone)}
 .classic-nav-link span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .classic-nav-link small{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--muted)}
-.classic-nav-link[aria-current=page]{background:#33294e;box-shadow:inset 3px 0 var(--accent);color:#ede6ff;font-weight:650}
+.classic-nav-link[aria-current=page]{background:color-mix(in srgb,var(--nav-tone) 16%,var(--sidebar));box-shadow:inset 3px 0 var(--nav-tone);color:#ede6ff;font-weight:650}
 .classic-nav-link:hover,.classic-module>summary:hover,.classic-icon:hover,.classic-profile:hover,.classic-search:hover{background:#25242e}
 .classic-list-section{position:relative}
 .classic-list-section .classic-module>summary{padding-right:36px}
 .classic-list-new{position:absolute;top:4px;right:5px}
 .classic-dot{width:10px;height:10px;border:1px solid currentColor;border-radius:4px;margin:0 3px;flex:none;background:color-mix(in srgb,currentColor 18%,transparent)}
-.classic-nav-link[aria-current=page] small{background:var(--control-selected);color:inherit;border-radius:5px;padding:2px 7px}
+.classic-nav-link[aria-current=page] small{background:color-mix(in srgb,var(--nav-tone) 11%,transparent);color:var(--nav-tone);border-radius:5px;padding:2px 7px}
 .classic-side-foot{margin-top:auto;flex:none;padding:4px 0 env(safe-area-inset-bottom,0px)}
 .classic-profile{display:grid;place-items:center;width:var(--nav-control-size);height:var(--nav-control-size);border-radius:var(--nav-control-radius);color:var(--muted)}
 .classic-profile svg{width:17px;height:17px}
@@ -48,6 +53,7 @@
 .classic-top-actions .classic-icon{border:1px solid var(--line);width:33px;height:34px}
 .classic-mobile-toggle,.classic-scrim{display:none}
 .classic-canvas{width:min(var(--workspace-max-width),100%);margin:auto;padding:22px var(--classic-gutter) 36px;min-width:0}
+.classic-canvas:has(>div>.page.collection-page){width:100%}
 .classic-canvas.has-right-rail{display:grid;grid-template-columns:minmax(0,1fr) 278px;align-items:start;gap:20px}
 .classic-canvas>div{min-width:0}
 .classic-canvas>div>.page,.classic-canvas>div>.page-panel{gap:var(--page-section-gap);width:100%;padding:0;margin:0}
@@ -57,6 +63,7 @@
   border:1px solid #574675; border-radius:10px; background:#2d253f; color:var(--text);
   padding:6px 6px 6px 14px; line-height:1.55; box-shadow:0 6px 24px #0004;
 }
+.classic-main[data-page="reports"] .classic-notice{bottom:auto;top:max(5px,env(safe-area-inset-top));right:50%;translate:50% 0;width:max-content}
 .classic-notice.is-error{border-color:#704055;background:#36232e}
 .classic-notice .classic-icon{flex:none;color:inherit;width:32px;height:32px}
 .classic-right{display:grid;grid-template-columns:minmax(0,1fr);gap:17px;min-width:0}
@@ -83,7 +90,7 @@
 .classic-milestone small,.classic-milestone time{color:var(--muted);font-size:10px}
 .classic-dialog{width:min(480px,calc(100vw - 28px));max-height:calc(100dvh - 28px);padding:16px;color:#f1eff9;background:#1b1b23;border:1px solid #494158;border-radius:13px}
 .classic-dialog::backdrop{background:#08080db0}
-.classic-dialog.is-settings{width:min(760px,calc(100vw - 28px))}
+
 .classic-dialog .page{padding:4px 0 0;width:100%;gap:12px}
 .classic-dialog .page-heading h1{font-size:17px}
 .classic-dialog .section-heading{margin-bottom:10px}
@@ -114,10 +121,18 @@ dialog:is(.classic-dialog,.project-editor,.meeting-download-dialog) {
   scroll-padding-block: 72px;
 }
 dialog:is(.classic-dialog,.project-editor,.meeting-download-dialog)::backdrop { background: #06060cb8; }
-dialog.classic-dialog.is-settings { width: min(800px,calc(100vw - 24px)); }
+dialog.classic-dialog.is-settings { width: min(1100px,calc(100vw - 24px)); }
+@media(min-width:800px) and (min-height:480px){
+  dialog.classic-dialog.is-settings > .classic-settings{height:min(680px,calc(100dvh - 84px))}
+  .classic-settings .settings-layout{flex:1}
+}
 dialog.classic-dialog:is(.legacy-task-dialog,.board-dialog):has(> .editor-panel) {
   width: min(700px,calc(100vw - 24px));
   padding: 0;
+}
+dialog.classic-dialog:is(.legacy-task-dialog,.board-dialog):has(> .task-editor) {
+  width:min(960px,calc(100vw - 24px));
+  scroll-padding-block:72px;
 }
 dialog.classic-dialog > .editor-panel {
   padding: var(--dialog-pad);

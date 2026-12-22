@@ -22,7 +22,8 @@ function position() {
     const bounds=scroller.getBoundingClientRect(),anchor=trigger.value.getBoundingClientRect()
     if(anchor.bottom<=bounds.top||anchor.top>=bounds.bottom){close(false);return}
   }
-  const fits=placeWorkspacePicker(trigger.value,panel.value,{minWidth:props.wide?310:optionWidth,maxHeight:props.wide?480:290,alignEnd:props.alignEnd,keepWhole:props.wide&&!props.classic})
+  const compactList=props.compact&&!props.classic&&!props.searchable&&props.popupRole==='listbox'
+  const fits=placeWorkspacePicker(trigger.value,panel.value,{minWidth:props.wide?310:optionWidth,maxHeight:props.wide?480:compactList?410:290,alignEnd:props.alignEnd,keepWhole:props.wide&&!props.classic})
   if(!fits)close(false)
 }
 async function toggle() {
@@ -41,7 +42,8 @@ async function toggle() {
   // Measure once per opening. Long names can use spare room without changing the field.
   if(!props.classic&&props.popupRole==='listbox'){
     panel.value.style.width='max-content'
-    optionWidth=Math.max(168,Math.min(420,panel.value.offsetWidth+24))
+    const compactList=props.compact&&!props.searchable
+    optionWidth=Math.max(compactList?128:168,Math.min(420,panel.value.offsetWidth+(compactList?8:24)))
   }
   position()
   if(!opened.value)return
@@ -101,10 +103,16 @@ onBeforeUnmount(()=>close(false))
   <div ref="root" class="ui-field ui-popover" :class="{'ui-popover-compact':compact,'ui-control':classic&&!embedded}" @focusout="focusOut" @keydown="escape">
     <span :id="uid + '-label'" :class="{'picker-label-hidden':compact}" :hidden="classic && compact">{{ label }}</span>
     <button ref="trigger" type="button" class="picker-trigger" :class="{ 'picker-open': opened, secondary:classic, 'ui-control-trigger':classic }" :id="uid + '-value'" :title="tooltip ?? (!classic && popupRole==='listbox' ? display : undefined)" :data-scheduled="scheduled?'':undefined" :aria-labelledby="uid + '-label ' + uid + '-value'" :aria-expanded="opened" :aria-controls="opened ? uid + '-panel' : undefined" :aria-haspopup="searchable ? 'dialog' : popupRole" :disabled="disabled" @click="toggle" @keydown.down.prevent="!opened && toggle()" @keydown.up.prevent="!opened && toggle()">
-      <slot name="leading"/><span class="picker-value">{{ display }}</span><slot name="chevron"><span aria-hidden="true" class="picker-chevron">⌄</span></slot>
+      <slot name="leading"/><span class="picker-value">{{ display }}</span>
+      <slot name="chevron">
+        <svg class="picker-chevron" aria-hidden="true" focusable="false" viewBox="0 0 12 12" fill="none"
+             stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m2 4 4 4 4-4"/>
+        </svg>
+      </slot>
     </button>
     <Teleport v-if="opened && portal" :to="portal">
-      <div ref="panel" :id="uid + '-panel'" :role="searchable ? 'dialog' : popupRole" :aria-labelledby="uid + '-label'" tabindex="-1" class="picker-panel" :class="{'ui-picker ui-picker-floating':classic,'ui-picker-options':classic&&!wide,'ui-picker-calendar':classic&&wide}" @keydown="escape" @focusout="focusOut">
+      <div ref="panel" :id="uid + '-panel'" :role="searchable ? 'dialog' : popupRole" :aria-labelledby="uid + '-label'" tabindex="-1" class="picker-panel" :class="{'compact-options':compact&&!classic&&!searchable&&popupRole==='listbox','ui-picker ui-picker-floating':classic,'ui-picker-options':classic&&!wide,'ui-picker-calendar':classic&&wide}" @keydown="escape" @focusout="focusOut">
         <slot :close="() => close()" />
       </div>
     </Teleport>

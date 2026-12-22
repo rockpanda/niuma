@@ -50,7 +50,7 @@ function create(){
 }
 </script>
 <template>
-  <section class="page">
+  <section class="page collection-page">
     <PageHeading title="任务模板" summary="把重复工作的项目、清单和子任务一次设好。" glyph="layers" tone="planning"><button class="ui-button ui-button--primary" :disabled="busy || hasDraft" @click="edit()">新建模板</button></PageHeading>
     <p v-if="error" role="alert">{{ error }}</p><p v-if="saved" role="status">{{ saved }} <RouterLink v-if="saved.includes('#')" :to="{path:'/tasks',query:{q:'#'+taskNumber}}">查看任务</RouterLink></p><p v-if="loading">正在加载模板…</p>
     <form v-if="form" class="editor-panel template-editor" @submit.prevent="save">
@@ -76,9 +76,9 @@ function create(){
       <ul v-if="draft.row.steps.length"><li v-for="(step,index) in draft.row.steps" :key="index">{{ step }}</li></ul>
       <div class="form-footer"><button class="ui-button ui-button--secondary" type="button" :disabled="busy" @click="draft=null">取消</button><button class="ui-button ui-button--primary" :disabled="busy">创建任务</button></div>
     </form>
-    <div class="template-group" v-for="group in groups" :key="group.name"><h2>{{ group.name }}</h2>
+    <div class="template-group" v-for="group in groups" :key="group.name"><h2>{{ group.name }} <small v-if="group.rows.length">{{ group.rows.length }}</small></h2>
       <p v-if="!group.rows.length && !loading">暂无模板</p>
-      <div class="form-grid">
+      <div class="collection-grid template-grid">
         <article v-for="t in group.rows" :key="t.id" class="editor-panel">
           <h3>{{ t.name }}</h3><p v-if="templateMeta(t)" class="muted">{{ templateMeta(t) }}</p>
           <ul v-if="t.steps.length" class="template-preview"><li v-for="(step,index) in t.steps.slice(0,4)" :key="index">{{ step }}</li></ul>
@@ -105,6 +105,10 @@ function create(){
   .template-notes{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 .template-group > h2{margin-bottom:12px}
+.template-group h2 small{font-size:12px;color:var(--muted);margin-inline-start:5px}
+.template-group:has(>p){display:flex;align-items:center;gap:12px}
+.template-group:has(>p) :is(h2,p){margin:0}
+.template-preview{font-size:13px;line-height:1.55;color:#d6d3e1}
 .template-group > p{color:var(--muted);font-size:13px}
 .template-preview{margin:0;padding-inline-start:1.35em;overflow-wrap:anywhere}
 .template-preview li+li{margin-top:3px}

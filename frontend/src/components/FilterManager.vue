@@ -49,7 +49,7 @@ async function remove(){
 </script>
 <template>
   <div class="planner-controls filter-manager">
-    <UiSelect label="任务范围" :model-value="options.some(o=>o.value===value)?value:''" :options="options" :disabled="busy" @update:model-value="value=$event"/>
+    <UiSelect label="任务范围" compact :model-value="options.some(o=>o.value===value)?value:''" :options="options" :disabled="busy" @update:model-value="value=$event"/>
     <UiButton v-if="selected" :disabled="busy" @click="open(true)">编辑规则</UiButton>
     <UiButton variant="primary" :disabled="busy" @click="open()">＋ 新建筛选器</UiButton>
   </div>

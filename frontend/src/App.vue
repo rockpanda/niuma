@@ -10,6 +10,7 @@ import { useWorkspace } from './stores/workspace'
 import { createWorkspaceRefreshQueue,subscribeWorkspaceEvents } from './api/workspace-live'
 import { usePreferences } from './stores/preferences'
 import { workspaceNav } from './workspace-navigation'
+import { beijing,inToday } from './composables/task-focus'
 import { scopeTask,taskIsOpen } from './composables/task-views'
 import { shiftDay,today,validDay } from './composables/dates'
 
@@ -42,14 +43,20 @@ const currentTitle=computed(()=>listId.value?store.data?.lists.find(list=>list.i
   ({operations:'提醒中心',lists:'清单管理'} as Record<string,string>)[navId.value]??'工作台')
 const showRail=computed(()=>activeName.value==='today'&&preferences.settings.showSidebar)
 const lists=computed(()=>(store.data?.lists??[]).filter(list=>list.deletedAt==null&&list.archivedAt==null))
-const palette=['#ad9aff','#8fa9ff','#efb783','#71dabe','#df9fdb','#f58fa8']
+import { listColors as palette } from './workbench/catalog/list-colors'
 const tasks=computed(()=>(store.data?.tasks??[]).filter(task=>task.deletedAt===null))
+const minute=computed(()=>store.minute)
+watch(minute,(now,previous)=>{
+  const due=tasks.value.filter(t=>t.snoozeUntil && t.snoozeUntil>previous && t.snoozeUntil<=now && taskIsOpen(t)
+    && scopeTask(t,'all',today(),today(),store.data?.lists.find(l=>l.id===t.listId)))
+  if(due.length)store.tell(due.length===1?'稍后处理已到时 · '+due[0].title:due.length+' 项任务已恢复至今日')
+})
 const navCounts=computed(()=>{
-  const day=today(),through=shiftDay(day,6)
+  const day=minute.value.slice(0,10),through=shiftDay(day,6)
   const listIndex=new Map((store.data?.lists??[]).map(list=>[list.id,list]))
   const scoped=(task:typeof tasks.value[number],view:string)=>scopeTask(task,view,day,through,listIndex.get(task.listId??''))
   return {
-    today:tasks.value.filter(task=>taskIsOpen(task)&&scoped(task,'today')).length,
+    today:tasks.value.filter(task=>taskIsOpen(task)&&scoped(task,'all')&&inToday(task,scoped(task,'today'),minute.value)).length,
     upcoming:tasks.value.filter(task=>taskIsOpen(task)&&scoped(task,'upcoming')).length,
     inbox:tasks.value.filter(task=>scoped(task,'inbox')).length,
     tasks:tasks.value.filter(task=>taskIsOpen(task)&&scoped(task,'all')).length,
@@ -59,7 +66,7 @@ const navCounts=computed(()=>{
 let timer: ReturnType<typeof setInterval>
 let subscription:ReturnType<typeof subscribeWorkspaceEvents>=null
 let queue:ReturnType<typeof createWorkspaceRefreshQueue>|null=null
-function refresh() {queue?.notify()}
+function refresh() {store.minute=beijing();queue?.notify()}
 function disconnect() {subscription?.close();subscription=null;queue?.stop();queue=null;connected.value=false}
 function subscribe() {
   disconnect()
@@ -111,7 +118,7 @@ function keyboard(event:KeyboardEvent){
 }
 onMounted(()=>{
  void store.refresh(true,true)
- timer=setInterval(()=>{if(!connected.value||queue?.pending)refresh()},10000)
+ timer=setInterval(()=>{store.minute=beijing();if(!connected.value||queue?.pending)refresh()},10000)
  window.addEventListener('focus',refresh)
  window.addEventListener('beforeunload',beforeUnload)
  window.addEventListener('keydown',keyboard)
@@ -155,7 +162,7 @@ async function connect(){if(await store.login(key.value))key.value=''}
       <nav id="sidebar-navigation" ref="navRef" class="classic-nav" aria-label="功能模块，可上下滚动" tabindex="0">
         <details v-for="section in navSections" :key="section" class="classic-module" :open="!preferences.settings.collapsed[section]" :data-current="sectionId===section?'':undefined">
           <summary @click.prevent="preferences.toggle(section)"><span>{{ workspaceNav[section].label }}</span><WorkspaceIcon name="right"/></summary>
-          <RouterLink v-for="link in workspaceNav[section].links" :key="link.id" :to="link.to" custom v-slot="{href,navigate}"><a class="classic-nav-link" :href="href" :aria-current="navId===link.id?'page':undefined" @click="navigate"><WorkspaceIcon :name="link.icon"/><span>{{ link.label }}</span><small v-if="preferences.settings.showCounts&&link.id in navCounts">{{ navCounts[link.id] }}</small></a></RouterLink>
+          <RouterLink v-for="link in workspaceNav[section].links" :key="link.id" :to="link.to" custom v-slot="{href,navigate}"><a class="classic-nav-link" :data-nav="link.id" :href="href" :aria-current="navId===link.id?'page':undefined" @click="navigate"><WorkspaceIcon :name="link.icon"/><span>{{ link.label }}</span><small v-if="preferences.settings.showCounts&&link.id in navCounts">{{ navCounts[link.id] }}</small></a></RouterLink>
           <div v-if="section==='tasks'" class="classic-list-section">
             <details class="classic-module" :open="!preferences.settings.listsCollapsed" :data-current="listId||navId==='lists'?'':undefined">
               <summary @click.prevent="preferences.toggleLists()"><span>我的清单</span><WorkspaceIcon name="right"/></summary>

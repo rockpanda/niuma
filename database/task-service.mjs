@@ -11,7 +11,20 @@ const fields = Object.freeze({ title:'title', notes:'notes', status:'status', li
   updatedAt:'updated_at', revision:'revision' });
 const writable = Object.keys(fields).slice(0,10);
 const select = 'SELECT t.id,n.number,' + Object.entries(fields).map(([js,sql])=>'t.'+sql+' AS '+js).join(',') +
-  ',t.legacy_json AS checklistSource FROM tasks t JOIN task_numbers n ON n.task_id=t.id';
+  `,t.legacy_json AS checklistSource,
+  CASE WHEN substr(t.title,1,1) IN ('{','[') THEN EXISTS(
+    SELECT 1 FROM task_sources s WHERE s.task_id=t.id AND s.source_kind='hearing'
+  ) END AS hearingRichText FROM tasks t JOIN task_numbers n ON n.task_id=t.id`;
+
+// Decode only the hearing provider's rich-text runs. Keep ordinary JSON and user text intact.
+export function hearingTaskTitle(title) {
+  if(typeof title!=='string'||!['{','['].includes(title.trimStart()[0]))return title;
+  let parsed;
+  try{parsed=JSON.parse(title);}catch{return title;}
+  const runs=Array.isArray(parsed)?parsed:[parsed];
+  if(!runs.every(run=>run&&Array.isArray(run.mark)&&typeof run.value==='string'&&Object.keys(run).length===2))return title;
+  return runs.map(run=>run.value).join('').trim()||title;
+}
 const makeError = (code,status,message) => Object.assign(new Error(message),{code,status});
 const invalid = m => makeError('INVALID_INPUT',400,m);
 const conflict = m => makeError('CONFLICT',409,m);
@@ -41,9 +54,12 @@ const dayInBeijing=ms=>new Date(ms+8*3600000).toISOString().slice(0,10);
 const asObject=row=>row?{...row}:null;
 function asTask(row) {
   if (!row) return null;
-  const {checklistSource, ...task} = row;
+  const {checklistSource, hearingRichText, ...task} = row;
+  if(hearingRichText)task.title=hearingTaskTitle(task.title);
   const metadata=checklistMetadata(checklistSource);
-  return {...task, ...taskSchedule(metadata), milestone:metadata.milestone===true,tags:typeof metadata.tags==="string"?metadata.tags:"",steps:taskChecklist(metadata)};
+  return {...task, ...taskSchedule(metadata),
+    ...(metadata.starred===true?{starred:true}:{}),
+    ...(validMoment(metadata.snoozeUntil)?{snoozeUntil:metadata.snoozeUntil}:{}), milestone:metadata.milestone===true,tags:typeof metadata.tags==="string"?metadata.tags:"",steps:taskChecklist(metadata)};
 }
 
 // Scoped to the open SQLite handle. Enqueue in the same transaction as creation.
@@ -192,7 +208,11 @@ export function createTaskService(db,{clock=Date.now,id=randomUUID}={}) {
       if(!next) return task;
       const updated={...next,updatedAt:now,revision:task.revision+1};
       if(save.run(...Object.keys(fields).map(key=>updated[key]),task.id,task.revision).changes!==1) throw conflict('Task revision changed');
-      if(metadata) saveMetadata.run(JSON.stringify(metadata),task.id);
+      if(task.snoozeUntil && !open.has(updated.status)) {
+        const cleaned=metadata??checklistMetadata(readMetadata.get(task.id)?.legacy_json);
+        delete cleaned.snoozeUntil;
+        saveMetadata.run(JSON.stringify(cleaned),task.id);
+      } else if(metadata) saveMetadata.run(JSON.stringify(metadata),task.id);
       event(task.id,kind,options,now,detail);
       if(kind==='complete'&&task.status!=='done') repeatOnce(task,next.completedDate);
       return get(task.id);
@@ -242,6 +262,47 @@ export function createTaskService(db,{clock=Date.now,id=randomUUID}={}) {
         return {next,kind:'updated',detail:changed.join(','),metadata};
       }
       return changed.length?{next,kind:'updated',detail:changed.join(',')}:{};
+    });
+  }
+  // All revisions are checked under the same write transaction, including recurring completions.
+  function batch(items) {
+    if(!Array.isArray(items)||!items.length||items.length>500)throw invalid('每次请选择 1 至 500 项任务');
+    return inTransaction(db,()=>{
+      const seen=new Set();
+      for(const item of items){
+        const {id,expectedRevision,action,patch}=object(item,'batch item');
+        if(seen.has(id))throw invalid('请勿重复选择任务');
+        seen.add(id);
+        const options={expectedRevision,actor:'web'};
+        const current=get(id);
+        if(!current||current.deletedAt!==null||!open.has(current.status))throw conflict('任务状态已变更，请刷新');
+        if(action!==undefined&&action!=='complete')throw invalid('无效的批量操作');
+        if(action==='complete'){
+          if(patch!==undefined)throw invalid('完成任务不能同时修改字段');
+          transition(id,'complete',options);
+          continue;
+        }
+        const keys=Object.keys(object(patch,'batch patch'));
+        if(keys.length!==1)throw invalid('请选择一项操作');
+        const key=keys[0],value=patch[key];
+        if(['starred','snoozeUntil'].includes(key)){
+          mutate(id,options,(task,now)=>{
+            if(key==='starred'&&typeof value!=='boolean')throw invalid('无效的星标状态');
+            if(key==='snoozeUntil'&&value!==null&&(!validMoment(value)||Date.parse(value+':00+08:00')<=now))
+              throw invalid('请选择未来的提醒时间');
+            if((task[key]??(key==='starred'?false:null))===value)return {};
+            const metadata=checklistMetadata(readMetadata.get(id)?.legacy_json);
+            if(value)metadata[key]=value;
+            else delete metadata[key];
+            return {next:task,metadata,kind:'updated',detail:key};
+          });
+        }else{
+          if(!['tags','projectId','listId','priority','dueDate','status'].includes(key))throw invalid('不支持该批量操作');
+          if(key==='priority'&&!['high','medium','low','none'].includes(value))throw invalid('无效的优先级');
+          update(id,patch,options);
+        }
+      }
+      return {count:items.length};
     });
   }
   function transition(taskId,action,options={}) {
@@ -313,5 +374,5 @@ export function createTaskService(db,{clock=Date.now,id=randomUUID}={}) {
     });
   }
   const activities=taskId=>activitiesRead.all(text(taskId,'task id',240,true)).map(asObject);
-  return {create,get,getByNumber,list,update,transition,moveBoardStage,recordProgress,setStep,recordAttachmentChange,activities};
+  return {create,get,getByNumber,list,update,batch,transition,moveBoardStage,recordProgress,setStep,recordAttachmentChange,activities};
 }

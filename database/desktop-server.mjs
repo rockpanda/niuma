@@ -31,7 +31,7 @@ function desktopServices(options,shared){
   const agents=createAgentAccess(db,shared,clock);
   const hearingReceiver=createWorkbenchHearingReceiver(db,{workspace:workspaceDirectory,clock});
   const manualMaterial=(kind,day)=>makeManualReportMaterial(reports,kind,day,
-    reportSettings.templateFor(kind==='daily'||kind==='day'?'daily':'weekly'),period=>manualDailyNotes(db,reports,period));
+    reportSettings.templateFor(kind==='daily'||kind==='day'?'daily':'weekly'),period=>manualDailyNotes(db,reports,period),true);
   const reportBody=createReportBodyUpdate(db,reports,
     {manual:{material:manualMaterial,signature:materialSignature,render:renderManualReport}});
   const manualReport=createWorkbenchManualReport({reports,body:reportBody,material:manualMaterial,models:modelSettings,

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import {scheduledTaskAlerts} from '../database/task-schedule.mjs';
 
 let openDatabase, createTaskService;
 try {
@@ -164,4 +165,33 @@ test('创建后继失败时，原任务完成、动态及编号一起回滚',gat
   db.exec('DROP TRIGGER refuse_repeat');
   s.transition(task.id,'complete',expect(task));
   assert.equal(s.getByNumber(2).dueDate,'2026-12-20');
+});
+
+test('batch actions roll back on stale revisions, preserve metadata and use normal completion',gate,t=>{
+  const {service}=fixture(t);
+  const reminders=['due','5','10','30','60'].map(kind=>({id:'base-'+kind,kind}));
+  const a=service.create({title:'计划',tags:'方案',dueDate:'2026-12-21',repeat:'daily',reminders});
+  const b=service.create({title:'汇报'});
+  const item=(task,patch)=>({id:task.id,...expect(task),patch});
+  assert.throws(()=>service.batch([item(a,{priority:'high'}),{...item(b,{status:'doing'}),expectedRevision:88}]));
+  assert.deepEqual(service.get(a.id),a);
+  service.batch([item(a,{starred:true}),item(b,{tags:'客户'})]);
+  const star=service.get(a.id);
+  assert.equal(star.starred,true);
+  assert.equal(star.tags,'方案');
+  assert.equal(service.get(b.id).tags,'客户');
+  assert.throws(()=>service.batch([item(star,{snoozeUntil:'2026-12-18T11:00'})]));
+  service.batch([item(star,{snoozeUntil:'2026-12-20T11:00'})]);
+  const later=service.get(a.id);
+  assert.equal(later.snoozeUntil,'2026-12-20T11:00');
+  assert.equal(later.starred,true);
+  assert.deepEqual(later.reminders,a.reminders);
+  const alerts=scheduledTaskAlerts(later);
+  assert.equal(alerts.length,6);
+  assert.equal(alerts[0].at,Date.parse('2026-12-20T11:00+08:00'));
+  assert.equal(later.dueDate,a.dueDate);
+  service.batch([{id:a.id,...expect(later),action:'complete'}]);
+  assert.equal(service.get(a.id).snoozeUntil,undefined);
+  assert.equal(service.get(a.id).status,'done');
+  assert.equal(service.list().length,3);
 });

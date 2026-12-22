@@ -161,4 +161,10 @@ onMounted(()=>load())
 .connection-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
 .binding-panel img{width:min(100%,200px);height:auto;justify-self:center;background:white;border-radius:8px}
 .binding-panel p{text-align:center}.receiver-address{overflow-wrap:anywhere}
+.connection-settings,.connection-card,.ding-form{grid-template-columns:minmax(0,1fr)}
+.connection-card .connection-actions{justify-content:start;gap:8px}
+@container settings (min-width:520px){
+  .ding-form{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ding-form>:is(p,.form-footer){grid-column:1/-1}
+}
 </style>
