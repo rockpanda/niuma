@@ -49,13 +49,17 @@ async function moveTab(event:KeyboardEvent){
     <header class="section-heading"><h1>个人设置</h1><button type="button" class="classic-icon" aria-label="关闭" @click="emit('close')"><WorkspaceIcon name="close"/></button></header>
     <div class="settings-layout">
       <div role="tablist" aria-label="设置分类" class="settings-nav" @keydown="moveTab">
-        <button v-for="tab in tabs" :id="'classic-setting-'+tab.key" :key="tab.key" type="button" role="tab" :tabindex="current===tab.key?0:-1" :aria-selected="current===tab.key" :disabled="(anyDirty||store.busy)&&current!==tab.key" aria-controls="classic-settings-panel" @click="select(tab.key)"><WorkspaceIcon :name="tab.icon"/>{{ tab.label }}</button>
+        <template v-for="tab in tabs" :key="tab.key">
+        <span v-if="tab.key==='workspace'||tab.key==='ai'" class="settings-group" aria-hidden="true">{{ tab.key==='workspace'?'常用设置':'高级设置' }}</span>
+        <button :id="'classic-setting-'+tab.key" type="button" role="tab" :tabindex="current===tab.key?0:-1" :aria-selected="current===tab.key" :disabled="(anyDirty||store.busy)&&current!==tab.key" aria-controls="classic-settings-panel" @click="select(tab.key)"><WorkspaceIcon :name="tab.icon"/>{{ tab.label }}</button>
+        </template>
       </div>
-      <div id="classic-settings-panel" role="tabpanel" :aria-labelledby="'classic-setting-'+current" class="settings-pane">
+      <div :key="current" data-picker-scroll id="classic-settings-panel" role="tabpanel" :aria-labelledby="'classic-setting-'+current" class="settings-pane">
         <template v-if="current==='workspace'">
           <h2>工作区偏好</h2><p class="muted">调整工作区名称和今日页的显示。</p>
           <form id="classic-preferences-form" @submit.prevent="save">
-            <label class="settings-row"><span>工作区名称</span><input v-model="name" maxlength="30" required></label>
+            <label class="settings-row"><span>工作区名称</span><input v-model="name" maxlength="30" required :aria-invalid="!name.trim()"></label>
+            <p v-if="!name.trim()" class="field-error" role="alert">请输入工作区名称</p>
             <label class="settings-row"><span>显示任务统计</span><span class="toggle-control"><input v-model="stats" type="checkbox"><span aria-hidden="true"/></span></label>
             <label class="settings-row"><span>在今日页显示日历和交付节点</span><span class="toggle-control"><input v-model="side" type="checkbox"><span aria-hidden="true"/></span></label>
           </form>
@@ -83,14 +87,41 @@ async function moveTab(event:KeyboardEvent){
 <style scoped>
 .classic-settings h1{font-size:17px}
 .settings-layout{display:grid;grid-template-columns:150px minmax(0,1fr);gap:12px}
+.settings-group{font-size:var(--caption-size);font-weight:600;color:var(--muted);padding:6px 8px}
+.settings-group:not(:first-child){margin-top:10px;border-top:1px solid var(--line);padding-top:14px}
+@media(max-width:570px){.settings-group{display:none}}
 .settings-nav{display:flex;flex-direction:column;gap:4px;min-width:0}
 .settings-nav button{display:flex;align-items:center;gap:7px;color:#bdb7cb;background:transparent;border:0;border-radius:8px;text-align:left;padding:9px 8px}
 .settings-nav button:hover,.settings-nav button[aria-selected=true]{background:#2b2440;color:#e0d4ff}
-.settings-pane{min-width:0;padding:12px;border:1px solid var(--line);border-radius:10px}
+.settings-pane{min-width:0;padding:16px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
 .settings-pane .muted{margin:7px 0 12px}
+.settings-row{padding:12px 0}
 .settings-row input:not([type=checkbox]){max-width:220px}
+.settings-row input[aria-invalid=true]{border-color:var(--red)}
 .settings-subnav{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
 .settings-footer{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:12px}
-.settings-footer p{margin-right:auto}
+.settings-footer p{margin-right:auto;min-width:0;overflow-wrap:anywhere}
+.settings-footer{flex-wrap:wrap}
+.settings-nav button{min-height:36px}
+@media(min-height:480px){
+  .settings-layout{min-height:0;grid-template-rows:minmax(0,1fr)}
+  .settings-pane,.settings-nav{overflow:auto;overscroll-behavior:contain;scroll-padding:16px;scrollbar-width:thin;scrollbar-color:var(--scroll-thumb) transparent}
+  .settings-footer,header{flex:none}
+  .settings-pane{scrollbar-gutter:stable}
+  .settings-pane:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+}
+@media(max-width:570px) and (min-height:480px){
+  .settings-layout{grid-template-rows:auto minmax(0,1fr)}
+  .settings-nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+  .settings-nav button{justify-content:center;white-space:nowrap;font-size:12px}
+}
+@media(max-width:400px) and (min-height:480px){
+  .settings-nav button :deep(svg){display:none}
+}
+@media(max-width:570px){
+  .settings-pane{padding:12px}
+  .settings-footer p:empty{display:none}
+  .settings-footer p:not(:empty){flex:1 1 80px;font-size:12px}
+}
 @media(max-width:570px){.settings-layout{grid-template-columns:1fr}.settings-nav{flex-direction:row;flex-wrap:wrap}.settings-nav button{padding:6px}.settings-row input:not([type=checkbox]){max-width:150px}}
 </style>

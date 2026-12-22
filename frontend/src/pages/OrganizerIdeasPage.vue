@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiSelect from '../components/UiSelect.vue'
 import PageHeading from '../workbench/core/PageHeading.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { organizerApi, type Idea, type Category } from '../api/organizer'
@@ -16,6 +17,7 @@ const hasDraft=computed(()=>Boolean(form.value||conversion.value||categoryForm.v
 watch(hasDraft,value=>{store.editing=value},{flush:'sync'})
 onUnmounted(()=>{store.editing=false})
 
+const categoryOptions=computed(()=>categories.value.map(c=>({value:c.id,label:c.name})))
 const shown=computed(()=>ideas.value.filter(r=>(filter.value==='all'||(r.categoryId??'none')===filter.value)&&
   query.value.trim().toLowerCase().split(/\s+/).every(w=>(r.title+' '+r.body+' '+r.tags+' '+r.url).toLowerCase().includes(w))))
 const name=(id:string|null)=>categories.value.find(c=>c.id===id)?.name??'未分类'
@@ -71,9 +73,9 @@ function create(){
       <div class="section-heading"><h2>分类管理</h2><button class="ui-button ui-button--secondary" @click="categoryForm={id:'',revision:0,name:''}">新建分类</button></div>
       <form v-if="categoryForm" class="form-grid" @submit.prevent="saveCategory">
         <label class="ui-field">分类名称<input v-model="categoryForm.name" required maxlength="30"></label>
-        <div><button class="ui-button ui-button--primary" :disabled="busy">保存分类</button> <button class="ui-button ui-button--secondary" type="button" @click="categoryForm=null">取消</button></div>
+      <div class="form-footer"><button class="ui-button ui-button--secondary" type="button" @click="categoryForm=null">取消</button><button class="ui-button ui-button--primary" :disabled="busy">保存分类</button></div>
       </form>
-      <ul><li v-for="c in categories" :key="c.id">{{ c.name }} · {{ ideas.filter(r=>r.categoryId===c.id).length }} 条
+      <ul class="category-list"><li v-for="c in categories" :key="c.id"><span>{{ c.name }} · {{ ideas.filter(r=>r.categoryId===c.id).length }} 条</span>
         <button class="ui-button ui-button--secondary" @click="categoryForm={...c}">重命名</button>
         <button class="ui-button ui-button--secondary" v-if="confirm!=='cat:'+c.id" @click="confirm='cat:'+c.id">删除分类</button>
         <template v-else><span>记录将移至未分类。</span><button class="ui-button ui-button--secondary" :disabled="busy" @click="run(async()=>{await organizerApi.remove('categories',c);confirm='';if(filter===c.id)filter='none';if(form?.categoryId===c.id)form.categoryId='';await load();notice='分类已删除'})">确认删除</button><button class="ui-button ui-button--secondary" @click="confirm=''">取消</button></template>
@@ -82,33 +84,35 @@ function create(){
     <form v-if="form" class="editor-panel" @submit.prevent="save">
       <h2>{{ form.id?'编辑记录':'新建记录' }}</h2>
       <div class="form-grid"><label class="ui-field">标题<input v-model="form.title" required maxlength="120"></label>
-        <label class="ui-field">分类<select v-model="form.categoryId"><option value="">未分类</option><option v-for="c in categories" :key="c.id" :value="c.id">{{ c.name }}</option></select></label>
+        <UiSelect label="分类" v-model="form.categoryId" :options="[{value:'',label:'未分类'},...categoryOptions]" :disabled="busy"/>
         <label class="ui-field">标签<input v-model="form.tags" maxlength="100"></label><label class="ui-field">来源链接<input v-model="form.url" maxlength="2048" type="url"></label>
       </div>
       <label class="ui-field">内容<textarea v-model="form.body" rows="4" maxlength="4000" /></label>
-      <button class="ui-button ui-button--primary" :disabled="busy">保存记录</button> <button class="ui-button ui-button--secondary" type="button" @click="form=null">取消</button>
+      <div class="form-footer"><button class="ui-button ui-button--secondary" type="button" @click="form=null">取消</button><button class="ui-button ui-button--primary" :disabled="busy">保存记录</button></div>
     </form>
     <form v-if="conversion" class="editor-panel" @submit.prevent="create">
       <h2>转成任务</h2><label class="ui-field">任务名称<input v-model="conversion.title" required maxlength="240"></label>
       <p>记录内容、来源链接与标签将保留在任务描述中。</p>
-      <button class="ui-button ui-button--primary" :disabled="busy">创建任务</button> <button class="ui-button ui-button--secondary" type="button" @click="conversion=null">取消</button>
+      <div class="form-footer"><button class="ui-button ui-button--secondary" type="button" @click="conversion=null">取消</button><button class="ui-button ui-button--primary" :disabled="busy">创建任务</button></div>
     </form>
     <form class="idea-quick" @submit.prevent="quickSave">
       <input ref="quickInput" v-model="quickTitle" aria-label="快速记录" required maxlength="120" placeholder="输入记录标题，回车保存" :disabled="loading||busy||hasDraft">
       <button class="ui-button ui-button--secondary" type="submit" :disabled="loading||busy||hasDraft||!quickTitle.trim()">快速记录</button>
     </form>
     <div class="form-grid"><label class="ui-field">搜索灵感<input v-model="query" type="search" placeholder="标题、内容或标签"></label>
-      <label class="ui-field">分类筛选<select v-model="filter"><option value="all">全部</option><option value="none">未分类</option><option v-for="c in categories" :key="c.id" :value="c.id">{{ c.name }}</option></select></label></div>
+      <UiSelect label="分类筛选" v-model="filter" :options="[{value:'all',label:'全部'},{value:'none',label:'未分类'},...categoryOptions]" :disabled="busy"/></div>
     <p v-if="loading">正在加载灵感…</p><p v-else-if="!shown.length">没有匹配的记录。</p>
     <div v-else class="form-grid">
       <article v-for="r in shown" :key="r.id" class="editor-panel">
         <h3>{{ r.title }}</h3><p>{{ name(r.categoryId) }}{{ r.tags?' · '+r.tags:'' }}</p>
         <p v-if="r.body" style="white-space:pre-wrap;overflow-wrap:anywhere">{{ r.body }}</p>
         <p v-if="r.url"><a :href="r.url" target="_blank" rel="noopener noreferrer">打开来源链接</a></p>
+          <div class="record-actions">
         <button class="ui-button ui-button--secondary" :disabled="busy || hasDraft" @click="edit(r)">编辑记录</button>
         <button class="ui-button ui-button--secondary" :disabled="busy || hasDraft" @click="convert(r)">转成任务</button>
         <button class="ui-button ui-button--secondary" v-if="confirm!=='idea:'+r.id" @click="confirm='idea:'+r.id">删除记录</button>
         <template v-else><button class="ui-button ui-button--secondary" :disabled="busy" @click="run(async()=>{await organizerApi.remove('ideas',r);confirm='';if(form?.id===r.id)form=null;await load();notice='记录已删除'})">确认删除</button><button class="ui-button ui-button--secondary" @click="confirm=''">取消</button></template>
+          </div>
       </article>
     </div>
   </section>
@@ -117,4 +121,7 @@ function create(){
 .idea-quick{display:flex;align-items:center;gap:8px;min-width:0;padding:7px 9px;border:1px solid var(--line);border-radius:9px;background:var(--panel)}
 .idea-quick input{flex:1;min-width:0;border:0;background:transparent;color:inherit;padding:6px 4px}
 .idea-quick .ui-button{flex:none;white-space:nowrap}
+.category-list{padding:0;margin:0;list-style:none}
+.category-list li{display:flex;flex-wrap:wrap;align-items:center;gap:8px;border-top:1px solid var(--line);padding-block:10px}
+.category-list li span:first-child{flex:1 1 110px;overflow-wrap:anywhere}
 </style>

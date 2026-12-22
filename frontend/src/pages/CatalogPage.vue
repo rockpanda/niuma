@@ -103,7 +103,9 @@ async function saveProject(input:ProjectInput){
       <UiButton :disabled="store.busy" @click="cancel">取消</UiButton><UiButton variant="primary" type="submit" :disabled="store.busy||!name.trim()">保存清单</UiButton>
     </form>
     <div v-if="!isProject" class="catalog-controls list-tabs" role="group" aria-label="清单状态"><UiButton :aria-pressed="listTab==='active'" @click="listTab='active'">使用中</UiButton><UiButton :aria-pressed="listTab==='archived'" @click="listTab='archived'">已归档</UiButton></div>
-    <EmptyState v-if="!rows.length" :title="'还没有' + title" :detail="'创建' + title + '后可在任务中分配归属。'" />
+    <EmptyState v-if="!rows.length" :title="'还没有' + title" :detail="'创建' + title + '后可在任务中分配归属。'" :icon="isProject?'folder':'layers'">
+      <UiButton :disabled="store.editing || store.busy" @click="start()">创建{{ title }}</UiButton>
+    </EmptyState>
     <div v-if="isProject&&!scope" class="legacy-project-stats">
       <button v-for="item in stats" :key="item.key" type="button" class="content-panel stat-card" :aria-pressed="item.key==='late'?showLate:filter===item.key" @click="item.key==='late'?showLate=!showLate:(filter=item.key,showLate=false)"><span>{{ item.label }}</span><strong>{{ item.count }}</strong></button>
     </div>
@@ -137,6 +139,14 @@ async function saveProject(input:ProjectInput){
 </template>
 <style scoped>
 .project-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(95px,1fr));gap:8px;margin:10px 0}.project-facts dt{font-size:11px;color:var(--muted)}.project-facts dd{margin:3px 0 0;overflow-wrap:anywhere}.project-summary{white-space:pre-wrap;overflow-wrap:anywhere}
-.catalog-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.legacy-project-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin-bottom:12px}.legacy-project-stats button{min-width:0;display:grid;gap:6px;text-align:left;padding:10px 12px;color:inherit;font:inherit}.legacy-project-stats strong{font-size:19px}.legacy-project-stats [aria-pressed=true]{border-color:var(--accent);background:#302747}.legacy-project-late{margin-bottom:12px}.project-status{padding:2px 6px;border-radius:6px;background:#302747;color:#ccbcff;font-size:11px;flex:none}.legacy-project-meta{display:flex;justify-content:space-between;gap:7px;color:var(--muted);font-size:11px;margin-top:7px}.legacy-project-meta.isLate{color:#ffa5a9}.project-name{background:none;color:inherit;font:inherit;font-weight:650;border:0;padding:0;text-align:left}.project-name:hover{text-decoration:underline}.unassigned{margin-top:12px}@media(max-width:650px){.legacy-project-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.catalog-controls{display:flex;align-items:end;gap:8px;flex-wrap:wrap}.legacy-project-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin-bottom:12px}.legacy-project-stats button{min-width:0;display:grid;gap:6px;text-align:left;padding:10px 12px;color:inherit;font:inherit}.legacy-project-stats strong{font-size:19px}.legacy-project-stats [aria-pressed=true]{border-color:var(--accent);background:#302747}.legacy-project-late{margin-bottom:12px}.project-status{padding:2px 6px;border-radius:6px;background:#302747;color:#ccbcff;font-size:11px;flex:none}.legacy-project-meta{display:flex;justify-content:space-between;gap:7px;color:var(--muted);font-size:11px;margin-top:7px}.legacy-project-meta.isLate{color:#ffa5a9}.project-name{background:none;color:inherit;font:inherit;font-weight:650;border:0;padding:0;text-align:left}.project-name:hover{text-decoration:underline}.unassigned{margin-top:12px}@media(max-width:650px){.legacy-project-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .project-detail-grid{grid-template-columns:minmax(0,1fr)}.detail-stats{margin:12px 0}.detail-stats .stat-card{display:grid;gap:6px;color:inherit;text-decoration:none}.detail-stats .stat-card:hover{border-color:var(--accent)}.detail-panels{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:12px}.detail-panels .source-task-row{display:grid;gap:6px}.detail-panels .source-task-row div{display:flex;align-items:center;gap:8px}.list-tabs{margin-bottom:12px}.list-actions{margin-top:10px}.catalog-card[style]{background:linear-gradient(125deg,color-mix(in srgb,var(--list-tint) 10%,var(--panel)),var(--panel))}.page-title-group{display:flex;gap:12px;align-items:center}.page-title-mark{display:grid;place-items:center;width:42px;height:42px;border-radius:10px;background:var(--surface-raised);border:1px solid var(--line);color:var(--accent)}@media(max-width:650px){.detail-panels{grid-template-columns:1fr}}
+.catalog-controls :deep(.picker-trigger){height:36px}
+.catalog-form input[type=color]{padding:4px;cursor:pointer}
+.catalog-form input[type=color]::-webkit-color-swatch-wrapper{padding:0}
+.catalog-form input[type=color]::-webkit-color-swatch{border:none;border-radius:4px}
+@media(max-width:640px){
+  .catalog-form{display:grid;grid-template-columns:minmax(0,1fr) 84px}
+  .catalog-form :deep(.ui-button){justify-self:stretch}
+}
 </style>

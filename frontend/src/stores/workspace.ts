@@ -16,6 +16,7 @@ export const useWorkspace = defineStore('workspace', () => {
   const busy = ref(false)
   const editing = ref(false)
   const notice = ref('')
+  const noticeVersion = ref(0)
   const error = ref(false)
   const kind = ref<ReportKind>('daily')
   const day = ref(today())
@@ -24,6 +25,7 @@ export const useWorkspace = defineStore('workspace', () => {
   function tell(message: string, isError = false) {
     notice.value = message
     error.value = isError
+    noticeVersion.value++
   }
 
   function handleError(cause: unknown) {
@@ -127,6 +129,6 @@ export const useWorkspace = defineStore('workspace', () => {
     void refresh(true)
   }
 
-  return { data, generation, online, authenticated, checking, busy, editing, notice, error, kind, day,
+  return { data, generation, online, authenticated, checking, busy, editing, notice, noticeVersion, error, kind, day,
     tell, refresh, login, write, setPeriod, requestRefresh }
 })

@@ -1,7 +1,8 @@
 /* Stable workbench chrome (dist/index.html and dist/style.css). Vue owns state; this file owns layout. */
 :root{
   --classic-gutter:var(--app-gutter);
-  color:var(--text);background:var(--bg);font-size:14px;
+  --bg:#121217;--sidebar:#101015;--panel:#1d1d26;--line:#34333f;--muted:#adaabd;
+  color:var(--text);background:var(--bg);font-size:var(--body-size);
 }
 .classic-shell{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100dvh}
 .classic-side{position:sticky;top:0;height:100dvh;display:flex;flex-direction:column;overflow:hidden;padding:19px 16px 11px;background:var(--sidebar);border-right:1px solid #25252d}
@@ -13,7 +14,7 @@
 .classic-search{display:flex;align-items:center;gap:9px;width:100%;flex:none;height:var(--control-height);padding:0 9px;font-size:12px;text-align:left;color:var(--muted);border:1px solid var(--line);background:#19191f;border-radius:8px}
 .classic-search kbd{padding:2px 5px;border:1px solid var(--line);background:var(--surface-raised);border-radius:4px;margin-left:auto;color:var(--muted);font-size:11px}
 .classic-nav{flex:1 1 0;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;margin:9px -5px 0;padding:0 5px}
-.classic-module{border:0;border-top:1px solid #27232f;margin:3px 0 7px;padding-top:3px;min-width:0}
+.classic-module{border:0;border-top:1px solid var(--line);margin:5px 0 8px;padding-top:5px;min-width:0}
 .classic-module>summary{display:flex;align-items:center;justify-content:space-between;gap:7px;min-height:29px;padding:4px 8px;border-radius:7px;cursor:pointer;list-style:none;font-size:11px;font-weight:700;color:#b9b3c9}
 .classic-module>summary::-webkit-details-marker{display:none}
 .classic-module>summary svg{width:13px;height:13px}
@@ -21,9 +22,11 @@
 .classic-module[data-current]>summary{color:#dfd3ff}
 .classic-module[data-current]:not([open])>summary{background:#272136;box-shadow:inset 2px 0 var(--accent)}
 .classic-nav-link{display:flex;align-items:center;gap:9px;width:100%;height:var(--nav-control-size);padding:0 10px;border-radius:var(--nav-control-radius);margin-bottom:1px;color:#b8b6c7;font-size:14px;min-width:0}
+.classic-nav-link svg{width:17px;height:17px;color:var(--muted)}
+.classic-nav-link[aria-current=page] svg{color:var(--focus)}
 .classic-nav-link span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .classic-nav-link small{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--muted)}
-.classic-nav-link[aria-current=page]{background:#2b2440;box-shadow:inset 2px 0 var(--accent);color:#e0d4ff;font-weight:650}
+.classic-nav-link[aria-current=page]{background:#33294e;box-shadow:inset 3px 0 var(--accent);color:#ede6ff;font-weight:650}
 .classic-nav-link:hover,.classic-module>summary:hover,.classic-icon:hover,.classic-profile:hover,.classic-search:hover{background:#25242e}
 .classic-list-section{position:relative}
 .classic-list-section .classic-module>summary{padding-right:36px}
@@ -48,8 +51,16 @@
 .classic-canvas.has-right-rail{display:grid;grid-template-columns:minmax(0,1fr) 278px;align-items:start;gap:20px}
 .classic-canvas>div{min-width:0}
 .classic-canvas>div>.page,.classic-canvas>div>.page-panel{gap:var(--page-section-gap);width:100%;padding:0;margin:0}
-.classic-notice:not(:empty){position:fixed;bottom:16px;right:16px;z-index:8;max-width:calc(100vw - 32px);background:#2d253f;border:1px solid #574675;padding:9px 12px;border-radius:8px}
+.classic-notice {
+  display:flex; align-items:center; gap:8px; position:fixed; z-index:8;
+  bottom:max(16px,env(safe-area-inset-bottom)); right:16px; max-width:min(420px,calc(100vw - 32px));
+  border:1px solid #574675; border-radius:10px; background:#2d253f; color:var(--text);
+  padding:6px 6px 6px 14px; line-height:1.55; box-shadow:0 6px 24px #0004;
+}
+.classic-notice.is-error{border-color:#704055;background:#36232e}
+.classic-notice .classic-icon{flex:none;color:inherit;width:32px;height:32px}
 .classic-right{display:grid;grid-template-columns:minmax(0,1fr);gap:17px;min-width:0}
+.classic-right .classic-panel{background:var(--surface-subtle)}
 .classic-panel{padding:15px;border:1px solid var(--line);background:var(--surface);border-radius:12px}
 .classic-panel-title,.classic-month,.classic-month span{display:flex;align-items:center;justify-content:space-between;gap:4px}
 .classic-panel-title{margin-bottom:10px}
@@ -76,9 +87,6 @@
 .classic-dialog .page{padding:4px 0 0;width:100%;gap:12px}
 .classic-dialog .page-heading h1{font-size:17px}
 .classic-dialog .section-heading{margin-bottom:10px}
-.classic-search-results{display:grid;margin-top:8px}
-.classic-search-results a{display:grid;padding:7px;border-radius:7px;color:inherit;overflow-wrap:anywhere}
-.classic-search-results a:hover{background:#282435}
 @media(max-width:1180px){.classic-shell{grid-template-columns:200px minmax(0,1fr)}.classic-side{padding-inline:12px}.classic-canvas.has-right-rail{grid-template-columns:minmax(0,1fr) 240px;gap:16px}.classic-panel{padding:12px}}
 @media(max-width:990px){.classic-canvas.has-right-rail{grid-template-columns:minmax(0,1fr)}.classic-right{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}}
 @media(max-width:640px){
@@ -86,4 +94,74 @@
   .classic-shell.nav-open .classic-side{display:flex}.classic-shell.nav-open .classic-scrim{display:block;position:fixed;inset:0;z-index:6;border:0;background:#0009}
   .classic-mobile-toggle{display:inline-grid}.classic-crumb>.classic-crumb-icon,.classic-crumb-root,.classic-crumb-divider{display:none}
   .classic-topbar{height:51px;padding-inline:11px}.classic-canvas{padding:13px 11px 24px}.classic-right{grid-template-columns:minmax(0,1fr)}.classic-top-actions{gap:5px}
+}
+
+/* Shared surfaces for routed dialogs. Keep floating pickers in viewport coordinates. */
+dialog:is(.classic-dialog,.project-editor,.meeting-download-dialog) {
+  --dialog-pad: 18px;
+  --dialog-bg: var(--panel);
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 24px);
+  background: var(--dialog-bg);
+  color: var(--text);
+  border: 1px solid #494458;
+  border-radius: 14px;
+  box-shadow: 0 18px 56px #0006;
+  padding: var(--dialog-pad);
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) transparent;
+  scroll-padding-block: 72px;
+}
+dialog:is(.classic-dialog,.project-editor,.meeting-download-dialog)::backdrop { background: #06060cb8; }
+dialog.classic-dialog.is-settings { width: min(800px,calc(100vw - 24px)); }
+dialog.classic-dialog:is(.legacy-task-dialog,.board-dialog):has(> .editor-panel) {
+  width: min(700px,calc(100vw - 24px));
+  padding: 0;
+}
+dialog.classic-dialog > .editor-panel {
+  padding: var(--dialog-pad);
+  grid-template-columns: minmax(0,1fr);
+  border: none;
+  background: none;
+}
+dialog.classic-dialog:has(> #custom-filter-form) { width: min(560px,calc(100vw - 24px)); }
+dialog.ui-confirm { width: min(416px,calc(100vw - 24px)); }
+.ui-confirm p { margin: 12px 0 20px; color: #d4d0df; }
+dialog .form-footer > .ui-button--danger:not(:only-child) { margin-right: auto; }
+@media (min-height: 480px) {
+  dialog.classic-dialog > .editor-panel > .section-heading,
+  dialog.project-editor > .section-heading {
+    position: sticky;
+    top: calc(-1 * var(--dialog-pad));
+    z-index: 2;
+    background: var(--dialog-bg);
+    padding-block: 12px;
+    margin: calc(-1 * var(--dialog-pad)) 0 0;
+    border-bottom: 1px solid var(--line);
+  }
+  dialog.classic-dialog > .editor-panel > .section-heading { top: 0; }
+  dialog.classic-dialog.is-settings { overflow: hidden; }
+  dialog.classic-dialog > .classic-settings {
+    display: flex; flex-direction: column;
+    max-height: calc(100dvh - 26px - 2 * var(--dialog-pad));
+  }
+  dialog.classic-dialog > .classic-settings > header { margin-bottom: 14px; }
+  dialog.classic-dialog > .editor-panel > .form-footer,
+  dialog.classic-dialog #custom-filter-form > .form-footer,
+  dialog.project-editor .project-editor-actions {
+    position: sticky;
+    bottom: calc(-1 * var(--dialog-pad));
+    z-index: 2;
+    margin-bottom: calc(-1 * var(--dialog-pad));
+    padding-block: 12px;
+    background: var(--dialog-bg);
+    border-top: 1px solid var(--line);
+  }
+  dialog.classic-dialog > .editor-panel > .form-footer { bottom: 0; margin-top: 0; }
+}
+@media (max-width: 570px) {
+  dialog:is(.classic-dialog,.project-editor,.meeting-download-dialog) { --dialog-pad: 14px; }
+  dialog .ui-button { min-height: 38px; }
+  dialog.classic-dialog .classic-icon { width: 34px; height: 34px; }
 }

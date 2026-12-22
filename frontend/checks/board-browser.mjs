@@ -112,7 +112,18 @@ try {
   assert.equal(await evaluate("document.querySelectorAll('[data-vue-board-grid] [data-board-stage]').length"), 4)
   await evaluate("navigate('all');")
   assert.equal(await evaluate("typeof window.NiumaBoardUI.renderWorkbenchCore"), 'function')
-  const readCore = () => evaluate("['task-nav','project-nav','list-nav','hero','metrics','task-actions','tasks'].map(id=>{const el=document.getElementById(id);return [el.innerText,[...el.querySelectorAll('button,select,time')].map(n=>[n.className,n.getAttribute('title'),n.getAttribute('aria-label'),n.getAttribute('aria-pressed'),n.getAttribute('data-task'),n.value??null])]})")
+  // The classic bridge clips the native select while Vue hides it. Compare
+  // visible trigger text and the complete backing options separately.
+  const readCore = () => evaluate(`['task-nav','project-nav','list-nav','hero','metrics','task-actions','tasks'].map(id=>{
+    const el=document.getElementById(id)
+    const controls=[...el.querySelectorAll('button,select,time')]
+    const text=id==='task-actions'?controls.filter(n=>n.tagName==='BUTTON').map(n=>n.innerText).join(' '):el.innerText
+    return [text,controls.map(n=>[
+      n.className==='ui-control-native'?'':n.className,n.title,n.getAttribute('aria-label'),
+      n.getAttribute('aria-pressed'),n.getAttribute('data-task'),n.value??null,
+      n.tagName==='SELECT'?[n.id,n.getAttribute('aria-hidden'),[...n.options].map(o=>[o.value,o.label,o.disabled])]:null
+    ])]
+  })`)
   const vueAll = await readCore()
   await evaluate("['task-nav','project-nav','knowledge-nav','list-nav','hero','metrics','task-actions','tasks','calendar','milestones'].forEach(id=>window.NiumaBoardUI.unmountWorkbenchCore(document.getElementById(id)));window.NiumaBoardUI=undefined;render();")
   const classicAll = await readCore()

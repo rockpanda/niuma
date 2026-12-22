@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { matchesTaskSearch, normalizeSearch } from '../composables/task-search'
 import WorkspaceIcon from '../components/WorkspaceIcon.vue'
 import PageHeading from '../workbench/core/PageHeading.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -16,6 +17,7 @@ import TaskEditor from '../components/TaskEditor.vue'
 import type {AttachmentDraft} from '../api/attachment-commands'
 import TaskProgress from '../components/TaskProgress.vue'
 import TaskChecklist from '../components/TaskChecklist.vue'
+import UiPopover from '../components/UiPopover.vue'
 import UiSelect from '../components/UiSelect.vue'
 import FilterManager from '../components/FilterManager.vue'
 import { resolveFilter } from '../workbench/planning/filter-model'
@@ -101,16 +103,14 @@ const tasks = computed(() => {
   return store.data?.tasks.filter(task=>scopeTask(task,scope,day.value,through.value,listIndex.value.get(task.listId??''),scheduledDay.value))??[]
 })
 const lookup = (kind: 'projects' | 'lists', id: string | null) => store.data?.[kind].find(item => item.id === id)?.name
-const normalized = (value: unknown) => String(value ?? '').normalize('NFKC').trim().toLowerCase()
+const searchTerm=computed(()=>normalizeSearch(search.value))
 const scoped = computed(() => tasks.value.filter(task =>
   calendarRuleMatches({...taskViewFields(task),attachments:attachmentIds.value.has(task.id)?[true]:task.attachments},filterRule.value,day.value,lookup('lists',task.listId))&&(!scheduledDay.value||onSelectedDay(task))&&(!projectId.value || task.projectId === projectId.value) && (!listId.value || task.listId === listId.value)))
 const pending = computed(() => scoped.value.filter(task => !['done', 'closed'].includes(task.status)).length)
 const complete = computed(() => scoped.value.filter(task => task.status === 'done').length)
 const visible = computed(() => scoped.value.filter(task => {
   const matches = status.value === 'all' || status.value === 'open' && isOpen(task) || status.value === 'high' && isOpen(task)&&task.priority==='high' || (status.value==='completed-inline'&&task.status==='done') || status.value === 'scheduled' && isOpen(task)&&!overdue(task) || status.value === 'overdue' && overdue(task) || status.value==='milestones'&&!!task.milestone&&task.status!=='closed' || task.status === status.value
-  const query = normalized(search.value)
-  if (/^#\d+$/.test(query)) return matches && '#' + task.number === query
-  return matches && (!query || ['#' + task.number, task.title, task.notes, ...(task.steps ?? []).map(step => step.title), lookup('projects', task.projectId), lookup('lists', task.listId)].some(value => normalized(value).includes(query)))
+  return matches && (!searchTerm.value || matchesTaskSearch(task,searchTerm.value,lookup('projects',task.projectId),lookup('lists',task.listId)))
 }))
 watch([completedMode,completedPeriod,completedGroup],()=>{completedPage.value=1;limits.value={};collapsed.value={}})
 watch(()=>completion.value.group,group=>{if(group!==completedGroup.value)completedGroup.value=group})
@@ -235,6 +235,7 @@ async function setStep(task: Task, stepId: string, done: boolean) {
 async function reopen(task: Task) {
   await store.write(() => api.transition(task, 'reopen'), '任务已重新打开。')
 }
+const taskEditor = ref<InstanceType<typeof TaskEditor>>()
 </script>
 
 <template>
@@ -270,7 +271,9 @@ async function reopen(task: Task) {
         <form v-if="!filterMode && !completeOnly && props.scope!=='quadrants' && !archivedList" class="legacy-quick-task" @submit.prevent="quickCreate">
           <span aria-hidden="true">＋</span><input v-model="quickTitle" aria-label="快速新建任务" placeholder="快速新建任务，按 Enter 保存" maxlength="120" required :disabled="store.editing || store.busy"><UiButton type="submit" variant="primary" :disabled="store.editing || store.busy || !quickTitle.trim()">添加</UiButton>
         </form>
-        <EmptyState v-if="!(completeOnly ? groups.length : visible.length) && props.scope!=='quadrants'" :title="filterMode || search || status !== 'all' && !completeOnly ? '没有匹配的任务' : completeOnly ? '暂无完成的任务' : props.scope === 'today' ? '今天还没有安排' : '这里还没有任务'" />
+        <EmptyState v-if="!(completeOnly ? groups.length : visible.length) && props.scope!=='quadrants'" :title="filterMode || search || status !== 'all' && !completeOnly ? '没有匹配的任务' : completeOnly ? '暂无完成的任务' : props.scope === 'today' ? '今天还没有安排' : '这里还没有任务'" :icon="completeOnly?'review':'panels'">
+          <UiButton v-if="!completeOnly && !filterMode && !search && status==='all'" :disabled="store.busy || store.editing" @click="edit('create')">＋ 新建任务</UiButton>
+        </EmptyState>
         <div :class="{ 'quadrant-grid': props.scope === 'quadrants' }">
           <section v-for="group in groups" :key="group.key" class="legacy-task-group" :class="props.scope==='quadrants' ? 'quadrant-card' : undefined" :data-quadrant="props.scope==='quadrants' ? group.key : undefined">
             <button v-if="props.scope!=='quadrants'" type="button" class="legacy-group-heading" :aria-expanded="!collapsed[group.key]" @click="collapsed[group.key]=!collapsed[group.key]">{{ collapsed[group.key]?'›':'⌄' }} {{ group.title }} <small>{{ group.tasks.length }}</small></button>
@@ -291,10 +294,15 @@ async function reopen(task: Task) {
                   </button>
                   <TaskChecklist :task="task" :disabled="store.editing || store.busy" @toggle="(id,done)=>setStep(task,id,done)" />
                 </div>
-                <details v-if="isOpen(task)" class="legacy-task-more"><summary aria-label="更多任务操作">⋯</summary><div>
-                  <UiButton :disabled="store.editing || store.busy" @click="edit('progress',task)">记进展</UiButton>
-                  <UiButton :disabled="store.editing || store.busy" @click="edit('close',task)">关闭</UiButton>
-                </div></details>
+                <UiPopover v-if="isOpen(task)" class="legacy-task-more" compact align-end display="⋯" :label="'更多任务操作 #'+task.number" :disabled="store.editing || store.busy">
+                  <template #chevron><span hidden/></template>
+                  <template #default="{close}">
+                    <div class="task-action-menu">
+                      <UiButton data-initial-focus :disabled="store.editing || store.busy" @click="close();edit('progress',task)">记进展</UiButton>
+                      <UiButton :disabled="store.editing || store.busy" @click="close();edit('close',task)">关闭</UiButton>
+                    </div>
+                  </template>
+                </UiPopover>
               </article>
             </div>
             <UiButton v-if="!completeOnly && !collapsed[group.key] && group.tasks.length>(limits[group.key]??pageSize)" class="legacy-show-more" @click="limits[group.key]=(limits[group.key]??pageSize)+pageSize">再显示 {{ Math.min(group.tasks.length-(limits[group.key]??pageSize),pageSize) }} 项</UiButton>
@@ -302,8 +310,8 @@ async function reopen(task: Task) {
         </div>
         <PaginationBar v-if="completeOnly" :page="completion.model.page" :pages="completion.model.pages" :total="completion.model.totalChosen" :disabled="store.editing || store.busy" @change="completedPage=$event;collapsed={}"/>
       </section>
-      <dialog ref="taskDialog" class="classic-dialog legacy-task-dialog" aria-label="任务详情" @cancel.prevent="!store.busy&&cancel()">
-      <TaskEditor v-if="editor?.mode === 'create' || editor?.mode === 'edit'" :key="editor.mode === 'edit' ? editor.task.id : 'create'" :task="editor.mode === 'edit' ? editor.task : undefined" :project-id="projectId || undefined" :list-id="props.scope === 'inbox' ? '' : listId || undefined" :initial="{...initialSchedule,dueDate:initialDue||null}" @save="saveTask" @cancel="cancel" />
+      <dialog ref="taskDialog" class="classic-dialog legacy-task-dialog" aria-label="任务详情" @cancel.prevent="taskEditor ? taskEditor.requestCancel() : !store.busy&&cancel()">
+      <TaskEditor ref="taskEditor" v-if="editor?.mode === 'create' || editor?.mode === 'edit'" :key="editor.mode === 'edit' ? editor.task.id : 'create'" :task="editor.mode === 'edit' ? editor.task : undefined" :project-id="projectId || undefined" :list-id="props.scope === 'inbox' ? '' : listId || undefined" :initial="{...initialSchedule,dueDate:initialDue||null}" @save="saveTask" @cancel="cancel" />
       <TaskProgress v-else-if="editor" :key="editor.task.id + editor.mode" :task="editor.task" :mode="editor.mode" @save="saveProgress" @cancel="cancel" />
       </dialog>
     </div>
@@ -316,8 +324,8 @@ async function reopen(task: Task) {
 .legacy-task-hero p{font-size:12px;margin:4px 0 0}
 .legacy-date{font-size:12px;color:#c9b8ec;font-weight:650;margin:0 0 5px}
 .legacy-task-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--metric-gap);margin:0}
-.legacy-task-metric{display:flex;align-items:center;text-align:left;gap:var(--metric-gap);background:linear-gradient(115deg,color-mix(in srgb,var(--metric-tone) 8%,var(--panel)),var(--panel));border:1px solid color-mix(in srgb,var(--metric-tone) 16%,var(--line));border-radius:var(--metric-radius);padding:8px 10px;min-width:0;color:inherit}
-.legacy-task-metric:hover,.legacy-task-metric[aria-pressed=true]{border-color:#645482;background:#242132}
+.legacy-task-metric{display:flex;align-items:center;text-align:left;gap:var(--metric-gap);background:var(--surface-subtle);border:1px solid var(--line);border-radius:var(--metric-radius);padding:8px 10px;min-width:0;color:inherit}
+.legacy-task-metric:hover,.legacy-task-metric[aria-pressed=true]{border-color:color-mix(in srgb,var(--metric-tone) 55%,var(--line));background:color-mix(in srgb,var(--metric-tone) 9%,var(--panel))}
 .legacy-metric-icon{width:var(--metric-mark);height:var(--metric-mark);border-radius:var(--nav-control-radius);background:color-mix(in srgb,var(--metric-tone) 14%,transparent);color:var(--metric-tone);display:grid;place-items:center;flex:none;font-weight:700}
 .legacy-task-metric:not(:first-child) strong{color:var(--metric-tone)}
 .legacy-task-metric strong{font-size:17px;line-height:1;display:block}.legacy-task-metric small{font-size:11px;display:block;color:var(--muted,#9b99ad);margin-top:4px}
@@ -336,14 +344,21 @@ async function reopen(task: Task) {
 .legacy-task-cards{border:1px solid var(--line,#2b2b35);background:var(--panel,#1b1b22);border-radius:10px}
 .legacy-task-cards:empty{display:none}
 .legacy-task-row{display:grid;grid-template-columns:36px minmax(0,1fr) auto;align-items:start;min-height:52px}
-.legacy-task-row:hover{background:#22212c}.legacy-task-row+.legacy-task-row{border-top:1px solid var(--line,#2b2b35)}
+.legacy-task-row:focus-within,.legacy-task-row:hover{background:var(--surface-raised);box-shadow:inset 2px 0 var(--accent)}
+.legacy-task-metric strong{font-variant-numeric:tabular-nums}
+.legacy-task-open .task-title strong{font-size:var(--body-size);font-weight:600;line-height:1.55}
+.legacy-task-row+.legacy-task-row{border-top:1px solid var(--line,#2b2b35)}
 .legacy-task-complete{width:26px;height:32px;padding:0;margin:10px 0 0 6px;display:grid;place-items:center;border:0;background:none}.legacy-task-complete span{width:16px;height:16px;line-height:15px;border:1px solid #777386;border-radius:4px;font-size:12px;color:#cbbfff}.legacy-task-complete[data-priority=high] span{border-color:#f48da3}.legacy-task-complete[data-priority=medium] span{border-color:#efbd80}.legacy-task-complete[data-priority=low] span{border-color:#9db2ff}
 .legacy-task-main{min-width:0;padding-bottom:5px}.legacy-task-main :deep(.checklist){font-size:11px;margin-top:0;padding-bottom:3px}
 .legacy-task-open{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0;padding:7px 8px 2px 0;font-size:13px;text-align:left;width:100%;background:none;border:0;color:inherit;overflow-wrap:anywhere}.legacy-task-done .legacy-task-open strong{color:var(--muted,#9b99ad);text-decoration:line-through}
 .legacy-task-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;color:var(--muted,#9b99ad);font-size:11px}.legacy-task-date{color:var(--muted);padding:1px 0;font-variant-numeric:tabular-nums}.legacy-task-date.late{color:#ffc0cb;background:#49303c}
-.legacy-task-more{padding:7px 7px 0 0}.legacy-task-more summary{list-style:none;cursor:pointer;padding:3px 5px;font-size:16px}.legacy-task-more div{display:flex;flex-wrap:wrap;gap:4px}.legacy-task-more :deep(button){min-height:26px;font-size:11px;padding:3px 6px}
+.legacy-task-more{padding:7px 7px 0 0;align-self:start}
+.legacy-task-more :deep(.picker-trigger){width:36px;justify-content:center;padding:0;font-size:19px;border-color:transparent;background:transparent;color:var(--muted)}
+.task-action-menu{display:grid;gap:3px}
+.task-action-menu :deep(.ui-button){justify-content:flex-start;background:none;border-color:transparent;font-weight:500}
+.task-action-menu :deep(.ui-button:hover),.task-action-menu :deep(.ui-button:focus-visible){background:var(--control-hover);color:var(--text);outline-offset:-2px}
 .legacy-show-more{margin-top:5px}
-@media(max-width:640px){.legacy-task-metrics{gap:5px;margin:9px 0 17px}.legacy-task-metric{padding:6px;gap:4px}.legacy-metric-icon{width:24px;height:27px}.legacy-task-metric strong{font-size:16px}.legacy-task-metric small{font-size:10px}.legacy-task-more[open]{grid-column:2/4;padding-bottom:6px}}
+@media(max-width:640px){.legacy-task-metrics{gap:5px;margin:9px 0 17px}.legacy-task-metric{padding:6px;gap:4px}.legacy-metric-icon{width:24px;height:27px}.legacy-task-metric strong{font-size:16px}.legacy-task-metric small{font-size:10px}}
 
 .quadrant-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .quadrant-card{min-width:0;margin:0;border:1px solid var(--line,#30303b);border-radius:10px;padding:4px 10px 10px}
@@ -354,4 +369,27 @@ async function reopen(task: Task) {
 .quadrant-detail{padding-inline:3px;font-size:12px;margin:0 0 7px}
 @media(max-width:760px){.quadrant-grid{grid-template-columns:minmax(0,1fr)}}
 .task-layout.with-editor .quadrant-grid{grid-template-columns:minmax(0,1fr)}
-.legacy-task-dialog{width:min(720px,calc(100vw - 28px));padding:0}.legacy-task-dialog :deep(.editor-panel){position:static;border:0;background:none}</style>
+.legacy-task-dialog{width:min(720px,calc(100vw - 28px));padding:0}.legacy-task-dialog :deep(.editor-panel){position:static;border:0;background:none}
+.legacy-quick-task:focus-within{border-color:var(--accent);border-style:solid}
+@media(max-width:640px){
+  .legacy-task-open .task-title{flex-wrap:nowrap;max-width:100%}
+  .legacy-task-open .task-number{flex:none}
+  .legacy-task-open .task-title strong{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;line-height:1.5}
+  .legacy-task-toolbar>.legacy-task-filters:has(.ui-popover){
+    width:100%;display:grid;grid-template-columns:minmax(0,1fr) repeat(2,minmax(0,105px));
+  }
+  .legacy-task-toolbar .legacy-task-filters input{width:100%}
+  .legacy-task-toolbar .legacy-task-filters :deep(.picker-trigger){padding-inline:8px;gap:5px}
+}
+@media(max-width:370px){
+  .legacy-task-toolbar>.legacy-task-filters:has(.ui-popover){grid-template-columns:repeat(2,minmax(0,1fr))}
+  .legacy-task-toolbar .legacy-task-filters input{grid-column:1/-1}
+}
+@media(min-width:641px){
+  .legacy-task-open .task-title{flex-wrap:nowrap;max-width:100%;line-height:1.5}
+  .legacy-task-open .task-number{min-width:3ch;flex:none}
+  .legacy-task-open .task-title strong{min-width:0}
+  .legacy-task-meta{padding-left:calc(3ch + 8px)}
+  .legacy-task-more :deep(.picker-trigger){color:var(--muted)}
+}
+</style>

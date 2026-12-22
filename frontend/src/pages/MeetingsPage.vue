@@ -111,7 +111,9 @@ async function create(draft:TaskInput,attachments?:AttachmentDraft){
           </div>
         </template>
       </section>
-      <section v-else class="content-panel hearing-document hearing-placeholder"><EmptyState :title="result?.total?'选择一条会议记录':'暂无会议记录'" :detail="result?.total?'查看纪要内容及关联任务。':'可按会议内容搜索或切换月份。'" /></section>
+      <section v-else class="content-panel hearing-document hearing-placeholder"><EmptyState icon="mic" :title="loading?'正在加载会议…':result?.total?'选择一条会议记录':'暂无会议记录'" :detail="result?.total?'查看纪要内容及关联任务。':'可按会议内容搜索或切换月份。'">
+        <UiButton v-if="!loading && !result?.total && (route.query.q || route.query.month)" :disabled="store.editing||store.busy" @click="clearSearch">查看全部会议</UiButton>
+      </EmptyState></section>
     </div>
     <MeetingDownload v-if="download" :meeting="download" @close="download=null" />
   </section>
@@ -158,4 +160,9 @@ async function create(draft:TaskInput,attachments?:AttachmentDraft){
  .hearing-archive:not(.show-detail) .hearing-document,.hearing-archive.show-detail .hearing-list-panel{display:none}
  .hearing-archive.show-detail .hearing-back{display:inline-flex;justify-self:start}
 }
+.hearing-records{background:var(--surface-subtle)}
+.hearing-document-head{border-bottom:1px solid var(--line);padding-bottom:14px}
+.hearing-minutes{max-width:74ch;line-height:1.85;overflow-wrap:anywhere}
+.hearing-minutes h3{color:var(--focus);font-size:var(--section-size)}
+.hearing-minutes p{line-height:1.85}
 </style>

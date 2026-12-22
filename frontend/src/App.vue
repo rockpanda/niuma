@@ -4,6 +4,7 @@ import { RouterLink,RouterView,useRoute,useRouter,type RouteLocationNormalizedLo
 import UiButton from './components/UiButton.vue'
 import WorkspaceIcon from './components/WorkspaceIcon.vue'
 import WorkspaceTodayRail from './components/WorkspaceTodayRail.vue'
+import TaskSearchDialog from './components/TaskSearchDialog.vue'
 import SettingsPage from './pages/SettingsPage.vue'
 import { useWorkspace } from './stores/workspace'
 import { createWorkspaceRefreshQueue,subscribeWorkspaceEvents } from './api/workspace-live'
@@ -13,10 +14,18 @@ import { scopeTask,taskIsOpen } from './composables/task-views'
 import { shiftDay,today,validDay } from './composables/dates'
 
 const store=useWorkspace(),preferences=usePreferences(),route=useRoute(),router=useRouter()
+// Hide only the floating notice. Dialogs still need the underlying error and message.
+const noticeVisible=ref(false)
+watch(()=>store.noticeVersion,(_,__,onCleanup)=>{
+  noticeVisible.value=!!store.notice
+  if(store.error||!noticeVisible.value)return
+  const timeout=window.setTimeout(()=>{noticeVisible.value=false},4500)
+  onCleanup(()=>window.clearTimeout(timeout))
+})
 const localLaunch=typeof document!=='undefined'&&document.body.dataset.niumaLocalLaunch==='true'
 const version=typeof document!=='undefined'?document.body.dataset.niumaVersion??'v1.3.0-rc.6':'v1.3.0-rc.6'
 const key=ref(''), connected=ref(false), navigationOpen=ref(false),navRef=ref<HTMLElement>()
-const searchBox=ref<HTMLDialogElement>(), searchInput=ref<HTMLInputElement>(), searchQuery=ref('')
+const searchBox=ref<InstanceType<typeof TaskSearchDialog>>()
 const settingsDialog=ref<HTMLDialogElement>()
 const priorRoute=shallowRef<RouteLocationNormalizedLoaded>()
 const activeRoute=computed(()=>route.name==='settings'?priorRoute.value:router.currentRoute.value)
@@ -46,10 +55,6 @@ const navCounts=computed(()=>{
     tasks:tasks.value.filter(task=>taskIsOpen(task)&&scoped(task,'all')).length,
     done:tasks.value.filter(task=>scoped(task,'done')).length,
   } as Record<string,number>
-})
-const hits=computed(()=>{const words=searchQuery.value.trim().normalize('NFKC').toLowerCase();if(!words)return []
-  return tasks.value.filter(task=>/^#\d+$/.test(words)?'#'+task.number===words:
-    [task.title,task.notes,'#'+task.number].some(value=>value.normalize('NFKC').toLowerCase().includes(words))).slice(0,12)
 })
 let timer: ReturnType<typeof setInterval>
 let subscription:ReturnType<typeof subscribeWorkspaceEvents>=null
@@ -98,13 +103,7 @@ function closeSettings(){
 }
 function openSearch(){
  if(!store.authenticated||store.busy||store.editing)return
- searchQuery.value=''
- if(!searchBox.value?.open)searchBox.value?.showModal()
- searchInput.value?.focus()
-}
-function openTaskSearch(number?:number){
- searchBox.value?.close()
- void router.push({name:'tasks',query:{q:number?'#'+number:searchQuery.value.trim()}})
+ searchBox.value?.show()
 }
 function keyboard(event:KeyboardEvent){
  if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='k'){event.preventDefault();openSearch()}
@@ -180,17 +179,17 @@ async function connect(){if(await store.login(key.value))key.value=''}
         <div class="classic-crumb"><button class="classic-icon classic-mobile-toggle" aria-label="切换导航" aria-controls="sidebar-navigation" :aria-expanded="navigationOpen" type="button" @click="navigationOpen=!navigationOpen"><WorkspaceIcon name="menu"/></button><span class="classic-crumb-icon"><WorkspaceIcon name="panels"/></span><span class="classic-crumb-root">工作台</span><span class="classic-crumb-divider">/</span><strong>{{ currentTitle }}</strong></div>
         <div class="classic-top-actions"><RouterLink class="classic-icon" :to="{name:'operations'}" aria-label="提醒中心" title="提醒与运行"><WorkspaceIcon name="bell"/></RouterLink></div>
       </header>
-      <p class="classic-notice workspace-notice" :class="{'is-error':store.error}" role="status" aria-live="polite">{{ store.notice }}</p>
+      <div v-if="store.busy" class="workspace-progress" role="status" aria-label="正在处理"></div>
+      <div v-if="noticeVisible" class="classic-notice workspace-notice" :class="{'is-error':store.error}">
+        <span role="status" aria-live="polite">{{ store.notice }}</span>
+        <button type="button" class="classic-icon" aria-label="关闭提示" @click="noticeVisible=false"><WorkspaceIcon name="close"/></button>
+      </div>
       <div class="classic-canvas" :class="{'has-right-rail':showRail}">
         <div><RouterView v-if="activeRoute" :route="activeRoute" :key="activeName"/></div>
         <WorkspaceTodayRail v-if="showRail"/>
       </div>
     </main>
-    <dialog ref="searchBox" class="classic-dialog" aria-labelledby="classic-search-title">
-      <div class="section-heading"><h2 id="classic-search-title">搜索任务</h2><button class="classic-icon" type="button" aria-label="关闭" @click="searchBox?.close()"><WorkspaceIcon name="close"/></button></div>
-      <form @submit.prevent="openTaskSearch()"><input ref="searchInput" v-model="searchQuery" type="search" aria-label="搜索任务" placeholder="任务名称、编号、描述" maxlength="240"></form>
-      <div class="classic-search-results"><a v-for="task in hits" :key="task.id" :href="router.resolve({name:'tasks',query:{q:'#'+task.number}}).href" @click.prevent="openTaskSearch(task.number)">#{{ task.number }} {{ task.title }}</a><p v-if="searchQuery.trim()&&!hits.length" class="muted">没有匹配的任务</p></div>
-    </dialog>
+    <TaskSearchDialog ref="searchBox"/>
     <dialog ref="settingsDialog" class="classic-dialog is-settings" aria-label="个人设置" @cancel.prevent="closeSettings">
       <SettingsPage v-if="route.name==='settings'" @close="closeSettings"/>
     </dialog>

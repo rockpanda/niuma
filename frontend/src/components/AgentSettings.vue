@@ -72,3 +72,15 @@ onUnmounted(()=>{controller.abort();window.clearInterval(timer);token.value=''})
     </template>
   </section>
 </template>
+
+<style scoped>
+.agent-settings { display:grid; gap:12px; grid-template-columns:minmax(0,1fr); overflow-wrap:anywhere; }
+.agent-settings .section-heading { margin-bottom:0; }
+.agent-settings form { display:grid; gap:10px; grid-template-columns:minmax(0,1fr); }
+.agent-settings .settings-row { gap:12px; padding-top:10px; line-height:1.5; }
+.agent-settings label.settings-row { cursor:pointer; min-height:38px; }
+.agent-settings .settings-row > div { min-width:0; }
+.agent-settings .form-footer { margin-top:2px; }
+.agent-settings h3 { border-top:1px solid var(--line); padding-top:12px; }
+.agent-settings input[readonly] { font-family:ui-monospace,monospace; }
+</style>

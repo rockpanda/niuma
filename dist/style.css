@@ -19,6 +19,14 @@
   --blue: #9db2ff;
   --green: #7ad8b5;
   --surface: var(--panel);
+  --surface-subtle: #18181f;
+  --line-strong: #514c63;
+  --body-size: 14px;
+  --caption-size: 12px;
+  --section-size: 16px;
+  --motion-fast: 140ms;
+  --scroll-thumb: #575267;
+  --scroll-hover: #837999;
   --surface-raised: #23212c;
   --accent-ink: var(--ink);
   --radius: 12px;

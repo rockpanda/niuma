@@ -1,7 +1,7 @@
 /** Shared viewport-safe floating-control geometry. Works with the legacy
  * top-layer controls and Vue popovers, including mobile visual viewports. */
 export type Rect = {left:number;right:number;top:number;bottom:number}
-type PickerOptions = {minWidth:number;maxHeight:number;alignEnd?:boolean}
+type PickerOptions = {minWidth:number;maxHeight:number;alignEnd?:boolean;keepWhole?:boolean}
 const gap=5,inset=8
 
 export function pickerBounds(anchor:Rect,viewport:Rect,modal:Rect|undefined,options:PickerOptions) {
@@ -17,7 +17,7 @@ export function pickerBounds(anchor:Rect,viewport:Rect,modal:Rect|undefined,opti
     const end=anchor.right-width, fits=(value:number)=>value>=left&&value<=maxLeft
     if(fits(end)||!fits(x))x=end
   }
-  return {anchor,top,bottom,width,left:Math.max(left,Math.min(x,maxLeft)),maxHeight:Math.min(bottom-top,options.maxHeight)}
+  return {anchor,top,bottom,width,keepWhole:options.keepWhole,left:Math.max(left,Math.min(x,maxLeft)),maxHeight:Math.min(bottom-top,options.maxHeight)}
 }
 
 export function pickerPosition(bounds:NonNullable<ReturnType<typeof pickerBounds>>,contentHeight:number,renderedHeight?:number) {
@@ -25,7 +25,7 @@ export function pickerPosition(bounds:NonNullable<ReturnType<typeof pickerBounds
   const preferred=Math.min(contentHeight,bounds.maxHeight)
   const below=Math.max(0,bottom-anchor.bottom-gap),above=Math.max(0,anchor.top-gap-top)
   const upward=below<preferred&&above>below
-  const available=upward?above:below,overlap=available<120
+  const available=upward?above:below,overlap=available<120||(bounds.keepWhole&&preferred>available)
   const maxHeight=Math.max(0,Math.min(preferred,overlap?bottom-top:available))
   const height=Math.min(renderedHeight??maxHeight,maxHeight)
   const y=overlap?Math.min(anchor.bottom+gap,bottom-height):upward?anchor.top-gap-height:anchor.bottom+gap

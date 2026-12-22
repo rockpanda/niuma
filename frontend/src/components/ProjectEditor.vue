@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { onMounted,reactive,ref } from 'vue'
+import { useConfirm } from './use-confirm'
+import { computed,onMounted,reactive,ref } from 'vue'
 import type { CatalogEntry, ProjectInput, ProjectStatus } from '../api/types'
 import UiButton from './UiButton.vue'
+import UiDate from './UiDate.vue'
 import UiField from './UiField.vue'
 import UiSelect from './UiSelect.vue'
 
@@ -11,15 +13,23 @@ const options=[{value:'planned',label:'待启动'},{value:'active',label:'进行
 const state=reactive({name:props.project?.name??'',owner:props.project?.owner??'',status:options.find(x=>x.value===props.project?.status)?.value??(props.project?'active':'planned'),
   startDate:props.project?.startDate??'',dueDate:props.project?.dueDate??'',aliases:props.project?.aliases?.join('、')??'',summary:props.project?.summary??''})
 const dialog=ref<HTMLDialogElement>(),input=ref<HTMLInputElement>()
-const error=ref('')
+const initial=JSON.stringify(state)
+const dirty=computed(()=>JSON.stringify(state)!==initial)
+const confirm=useConfirm()
+const touched=ref(false)
+const error=computed(()=>{
+  if(touched.value&&!state.name.trim())return '请输入项目名称'
+  return state.startDate&&state.dueDate&&state.startDate>state.dueDate?'计划完成日期不能早于开始日期':''
+})
 onMounted(()=>{dialog.value?.showModal(); input.value?.focus()})
-function cancel(){if(!props.busy)emit('cancel')}
+async function cancel(){
+  if(!props.busy&&(!dirty.value||await confirm('项目有未保存的修改，确认放弃这些修改？')))emit('cancel')
+}
 function save(){
   if(props.busy)return
   const {name,owner,status,startDate,dueDate,aliases,summary}=state
-  if(!name.trim()){error.value='请输入项目名称';input.value?.focus();return}
-  if(startDate&&dueDate&&startDate>dueDate){error.value='计划完成日期应晚于或等于开始日期';return}
-  error.value=''
+  touched.value=true
+  if(error.value){if(!name.trim())input.value?.focus();return}
   emit('save',{name:name.trim(),owner:owner.trim(),status:status as ProjectStatus,startDate,dueDate,
     aliases:aliases.split(/[,，、;；\n]/).map(x=>x.trim()).filter(Boolean),summary:summary.trim()})
 }
@@ -27,20 +37,20 @@ function save(){
 
 <template>
   <dialog ref="dialog" class="project-editor" aria-labelledby="project-editor-heading" @cancel.prevent="cancel">
-    <div class="section-heading"><h2 id="project-editor-heading">{{ project?'编辑项目':'新建项目' }}</h2><UiButton :disabled="busy" aria-label="取消" @click="cancel">×</UiButton></div>
+    <div class="section-heading"><h2 id="project-editor-heading">{{ project?'编辑项目':'新建项目' }}<small v-if="dirty" class="dirty-mark">未保存</small></h2><UiButton :disabled="busy" aria-label="取消" @click="cancel">×</UiButton></div>
     <form @submit.prevent="save">
       <div class="project-editor-fields">
-        <UiField label="项目名称" class="span-all"><input ref="input" v-model="state.name" required maxlength="60" :disabled="busy"></UiField>
+        <UiField label="项目名称" class="span-all"><input ref="input" autofocus @blur="touched=true" :aria-invalid="touched && !state.name.trim()" v-model="state.name" required maxlength="60" :disabled="busy"></UiField>
         <UiField label="负责人"><input v-model="state.owner" maxlength="60" :disabled="busy"></UiField>
         <UiSelect v-model="state.status" label="项目状态" :options="options" :disabled="busy" />
-        <UiField label="计划开始"><input v-model="state.startDate" type="date" min="1900-01-01" max="9999-12-31" :disabled="busy"></UiField>
-        <UiField label="计划完成"><input v-model="state.dueDate" type="date" min="1900-01-01" max="9999-12-31" :disabled="busy"></UiField>
+        <UiDate label="计划开始" v-model="state.startDate" min="1900-01-01" max="9999-12-31" :disabled="busy"/>
+        <UiDate label="计划完成" v-model="state.dueDate" min="1900-01-01" max="9999-12-31" :disabled="busy"/>
         <UiField label="项目简称" class="span-all"><input v-model="state.aliases" maxlength="180" placeholder="可选，多个简称用逗号分隔" :disabled="busy"></UiField>
         <UiField label="项目目标与说明" class="span-all"><textarea v-model="state.summary" maxlength="1500" :disabled="busy" rows="3"></textarea></UiField>
       </div>
       <p v-if="error" role="alert">{{ error }}</p>
       <p v-else-if="$slots.error" class="project-editor-error" role="alert"><slot name="error" /></p>
-      <div class="project-editor-actions"><UiButton variant="primary" type="submit" :disabled="busy">保存项目</UiButton></div>
+      <div class="project-editor-actions"><UiButton variant="primary" type="submit" :loading="busy" :disabled="!!error">保存项目</UiButton></div>
     </form>
   </dialog>
 </template>

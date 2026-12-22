@@ -20,3 +20,13 @@ test('popup may overlap the anchor only when neither side has useful space',()=>
   const placed=pickerPosition(bounds,390)
   assert.equal(placed.top,8);assert.equal(placed.maxHeight,204);assert.equal(placed.width,244)
 })
+
+test('calendar keeps its footer visible when each side is shorter than a month',()=>{
+  const anchor={left:30,right:345,top:338,bottom:378}
+  const viewport={left:0,right:375,top:0,bottom:680}
+  const bounds=pickerBounds(anchor,viewport,undefined,{...options,keepWhole:true})
+  const placed=pickerPosition(bounds,364)
+  assert.equal(placed.maxHeight,364)
+  assert(placed.top>=8&&placed.top+placed.maxHeight<=672)
+  assert.equal(pickerPosition(pickerBounds(anchor,viewport,undefined,options),364).maxHeight,325)
+})

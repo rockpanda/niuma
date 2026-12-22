@@ -87,7 +87,7 @@ function hourTarget(hour:number){
 </script>
 <template>
   <section class="page">
-    <PageHeading :title="timeline?'日历时间轴':'日历月视图'" :summary="timeline?dayLabel(selected):monthLabel(month)" glyph="calendar" tone="planning"><div class="planner-controls"><UiButton @click="move(-1)">‹ {{ timeline?'上一天':'上个月' }}</UiButton><UiButton @click="select(current)">今天</UiButton><UiButton @click="move(1)">{{ timeline?'下一天':'下个月' }} ›</UiButton><UiDate label="跳转日期" :model-value="selected" :clearable="false" @update:model-value="select" /></div></PageHeading>
+    <PageHeading class="calendar-heading" :title="timeline?'日历时间轴':'日历月视图'" :summary="timeline?dayLabel(selected):monthLabel(month)" glyph="calendar" tone="planning"><div class="planner-controls"><UiButton @click="move(-1)">‹ {{ timeline?'上一天':'上个月' }}</UiButton><UiButton @click="select(current)">今天</UiButton><UiButton @click="move(1)">{{ timeline?'下一天':'下个月' }} ›</UiButton><UiDate label="跳转日期" :model-value="selected" :clearable="false" @update:model-value="select" /></div></PageHeading>
     <div class="planner-controls planner-secondary">
       <div class="planner-tabs" role="group" aria-label="切换日历视图"><UiButton :aria-pressed="!timeline" @click="change({mode:undefined})">月视图</UiButton><UiButton :aria-pressed="timeline" @click="change({mode:'timeline'})">时间轴</UiButton></div>
       <UiSelect label="筛选器" :model-value="effectiveFilter" :options="filterOptions" @update:model-value="change({filter:$event==='all'?undefined:$event,list:undefined})" />
@@ -128,12 +128,12 @@ function hourTarget(hour:number){
     <section class="content-panel planner-agenda">
       <div class="section-heading"><div><h2>{{ dayLabel(selected) }}</h2><span class="muted">{{ entries.length }} 项任务</span></div><RouterLink class="ui-button" :to="{name:'tasks',query:{create:'1',day:selected}}">＋ 新建任务</RouterLink></div>
       <EmptyState v-if="!entries.length" title="这个日期没有符合筛选的任务。" />
-      <article v-for="task in entries" :key="task.id" class="source-task-row"><div class="agenda-label"><time>{{ scheduleLabel(task) }}</time><strong>{{ task.title }}</strong></div><div class="task-meta"><StatusBadge :status="task.status" /><RouterLink class="text-link" :to="{name:'tasks',query:{q:'#'+task.number,edit:'1'}}">查看 ›</RouterLink></div></article>
+      <article v-for="task in entries" :key="task.id" class="source-task-row"><div class="agenda-label"><time>{{ scheduleLabel(task) }}</time><strong :title="task.title">{{ task.title }}</strong></div><div class="task-meta"><StatusBadge :status="task.status" /><RouterLink class="text-link" :to="{name:'tasks',query:{q:'#'+task.number,edit:'1'}}">查看 ›</RouterLink></div></article>
     </section>
   </section>
 </template>
 <style scoped>
-.planner-controls,.planner-tabs,.agenda-label{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.planner-secondary{margin-bottom:12px}.planner-tabs [aria-pressed=true]{color:var(--accent);border-color:var(--accent)}.month-frame{overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--surface)}.month-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}.month-weekday{text-align:center;padding:7px 4px;color:var(--muted);font-size:12px;border-bottom:1px solid var(--line)}.month-cell{min-width:0;min-height:112px;padding:4px;border:1px solid var(--line);border-top:0;border-left:0}.month-cell.outside{opacity:.58}.month-cell.selectedCell{background:#302747}.month-cell.todayCell .month-day{color:var(--accent)}.month-day,.month-more{border:0;color:inherit;background:none;font:inherit;text-align:left;padding:2px 5px}.month-day{display:flex;justify-content:space-between;width:100%;font-size:13px}.month-day small{color:var(--muted)}.month-items{display:grid;gap:3px}.month-task{display:flex;gap:5px;align-items:center;min-width:0;color:inherit;padding:2px 4px;border-radius:4px;background:#242230;font-size:11px}.month-task strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.month-task i{width:5px;height:5px;flex:none;border-radius:50%;background:var(--task-tone)}.month-task.done{opacity:.68}.month-more{font-size:10px;color:var(--accent)}.planner-agenda{margin-top:12px}.agenda-label time,.planner-timeline time{color:var(--muted);font-size:12px}.planner-timeline .source-task-row,.planner-agenda .source-task-row{min-height:38px}
+.planner-controls,.planner-tabs,.agenda-label{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.planner-controls{align-items:end}.planner-secondary{margin-bottom:12px}.planner-controls :deep(.picker-trigger){height:36px}.planner-tabs [aria-pressed=true]{color:var(--accent);border-color:var(--accent)}.month-frame{overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--surface)}.month-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}.month-weekday{text-align:center;padding:7px 4px;color:var(--muted);font-size:12px;border-bottom:1px solid var(--line)}.month-cell{min-width:0;min-height:112px;padding:4px;border:1px solid var(--line);border-top:0;border-left:0}.month-cell.outside{opacity:.58}.month-cell.selectedCell{background:#302747}.month-cell.todayCell .month-day{color:var(--accent)}.month-day,.month-more{border:0;color:inherit;background:none;font:inherit;text-align:left;padding:2px 5px}.month-day{display:flex;justify-content:space-between;width:100%;font-size:13px}.month-day small{color:var(--muted)}.month-items{display:grid;gap:3px}.month-task{display:flex;gap:5px;align-items:center;min-width:0;color:inherit;padding:2px 4px;border-radius:4px;background:#242230;font-size:11px}.month-task strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.month-task i{width:5px;height:5px;flex:none;border-radius:50%;background:var(--task-tone)}.month-task.done{opacity:.68}.month-more{font-size:10px;color:var(--accent)}.planner-agenda{margin-top:12px}.agenda-label time,.planner-timeline time{color:var(--muted);font-size:12px}.planner-timeline .source-task-row,.planner-agenda .source-task-row{min-height:38px}
 
 .agenda-label { flex:1; min-width:0; }
 .agenda-label strong { min-width:0; max-width:100%; overflow-wrap:anywhere; }
@@ -157,5 +157,36 @@ a.timeline-slot:hover { color:var(--accent); }
 .timeline-event strong,.timeline-event small { max-width:100%; flex-shrink:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; }
 .timeline-event small { font-size:10px; color:#cfc0e8; }
 .timeline-event.done { opacity:.72; }
-@media(max-width:640px) { .month-cell { min-height:86px; padding:2px; } .month-weekday { font-size:10px; } .month-task { gap:2px;padding-inline:2px; } }
+@media(max-width:640px) {
+  .calendar-heading :deep(.page-heading-actions){width:100%}
+  .planner-controls{display:grid;width:100%;grid-template-columns:auto auto auto minmax(0,1fr);gap:6px}
+  .planner-controls :deep(.ui-button){padding-inline:8px}
+  .planner-secondary{grid-template-columns:auto minmax(0,1fr);margin-bottom:0}
+  .planner-controls :deep(.picker-trigger){padding-inline:8px;gap:4px}
+  .month-cell{min-height:48px;padding:0}
+  .month-weekday{font-size:11px}
+  .month-cell:nth-child(7n){border-right:0}
+  .month-day{display:grid;justify-items:center;justify-content:center;align-content:start;gap:2px;height:100%;min-height:48px;padding-block:6px;line-height:17px;font-variant-numeric:tabular-nums}
+  .month-day small:not(:empty){font-size:10px;line-height:15px;border-radius:6px;min-width:19px;padding-inline:4px;color:#d9cfff;background:#332c49}
+  .selectedCell .month-day{box-shadow:inset 0 0 0 1px var(--accent)}
+  .selectedCell .month-day small:not(:empty){background:var(--accent);color:var(--ink)}
+  .month-day:focus-visible{outline-offset:-2px}
+  /* The selected day's full task links remain available in the agenda below. */
+  .month-items{display:none}
+  .planner-agenda{margin-top:0}
+  .planner-agenda .agenda-label{display:grid;grid-template-columns:1fr;gap:3px}
+  .planner-agenda .agenda-label strong{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;line-height:1.5}
+  .planner-agenda .task-meta{margin-top:0}
+  .planner-agenda .source-task-row{gap:7px}
+}
+@media(max-width:359px){
+  .planner-controls:not(.planner-secondary){grid-template-columns:repeat(3,minmax(0,1fr))}
+  .planner-controls:not(.planner-secondary) :deep(.ui-popover){grid-column:1/-1}
+}
+.month-cell{font-variant-numeric:tabular-nums}
+.month-weekday,.month-cell.outside{background:var(--surface-subtle)}
+.month-cell.todayCell .month-day{font-weight:750;color:var(--focus)}
+.month-cell.selectedCell{box-shadow:inset 0 2px var(--accent)}
+.month-cell:not(.selectedCell):hover,.month-task:focus-visible,.month-task:hover{background:var(--surface-raised)}
+.month-task:focus-visible{outline-offset:-2px}
 </style>

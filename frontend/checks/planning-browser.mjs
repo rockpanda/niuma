@@ -1,3 +1,4 @@
+import {pickerId} from './picker-parity.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -77,7 +78,7 @@ try {
   const evaluatePage = () => evaluate(`(() => {
     const panel=document.querySelector('#advanced-panel');
     return [...panel.querySelectorAll('.page-heading,.week-plan,.planner-nav,.planner-controls,.month-grid,.month-cell,.month-day,.month-more,.month-task,.timeline-grid,.timeline-slot,.timeline-event,.all-day,.planner-agenda,.agenda-row,.week-dates,.week-date,.week-agenda,.task-group,.task,.task-open,.matrix-grid,.matrix-tile,.matrix-items,.matrix-count,select,input,button,option,time')].map(e=>[
-      e.tagName,e.getAttribute('class')?.trim().replace(/\\s+/g,' ')??null,e.getAttribute('id'),e.innerText?.trim().replace(/\\s+/g,' '),
+      e.tagName,e.getAttribute('class')?.trim().replace(/\\s+/g,' ')??null,${pickerId},e.innerText?.trim().replace(/\\s+/g,' '),
       e.getAttribute('aria-label'),e.getAttribute('aria-pressed'),e.getAttribute('aria-current'),e.getAttribute('data-task'),
       e.value??null,[e.offsetWidth,e.offsetHeight]
     ]);

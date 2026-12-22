@@ -1,8 +1,9 @@
+import {pickerId} from './picker-parity.mjs'
 import assert from 'node:assert/strict'
 
 export async function checkCatalogParity(evaluate,viewport) {
   assert.equal(await evaluate("typeof NiumaBoardUI.renderCatalog"),'function')
-  const posture = () => evaluate("(()=>{const host=document.querySelector('#advanced-panel');return [...host.querySelectorAll('.page-heading,.board-controls,.board-lanes,.workspace-cards,.project-profile,.workspace-stats,.project-sections,.list-management-controls,.list-management-items')].map(a=>[a.className,a.innerText,a.offsetWidth,a.offsetHeight,[...a.querySelectorAll('button,select')].map(e=>[e.className,e.id,e.type,e.title,e.value]),[...a.querySelectorAll('svg path')].map(e=>e.getAttribute('d'))]);})()")
+  const posture = () => evaluate("(()=>{const host=document.querySelector('#advanced-panel');return [...host.querySelectorAll('.page-heading,.board-controls,.board-lanes,.workspace-cards,.project-profile,.workspace-stats,.project-sections,.list-management-controls,.list-management-items')].map(a=>[a.className,a.innerText,a.offsetWidth,a.offsetHeight,[...a.querySelectorAll('button,select')].map(e=>[e.className,"+pickerId+",e.type,e.title,e.value]),[...a.querySelectorAll('svg path')].map(e=>e.getAttribute('d'))]);})()")
   for(const view of ['board','projects','project:example-project','lists']){
     await evaluate('navigate('+JSON.stringify(view)+')')
     assert.equal(await evaluate("Boolean(document.querySelector('#advanced-panel [data-vue-catalog]'))"), true)

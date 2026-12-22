@@ -11,6 +11,7 @@ import UiButton from '../components/UiButton.vue'
 import UiDate from '../components/UiDate.vue'
 import UiSelect from '../components/UiSelect.vue'
 import StatusBadge from '../components/StatusBadge.vue'
+import { useConfirm } from '../components/use-confirm'
 import EmptyState from '../components/EmptyState.vue'
 import PaginationBar from '../components/PaginationBar.vue'
 import WechatSendForm from '../components/WechatSendForm.vue'
@@ -38,6 +39,14 @@ async function openSend(){
 const revision = ref(0)
 const dirty = ref(false)
 const reportText=ref<HTMLTextAreaElement>()
+const confirmDiscard=useConfirm()
+const focused=ref(false)
+async function toggleFocus(){
+  focused.value=!focused.value
+  await nextTick()
+  reportText.value?.focus({preventScroll:true})
+  reportText.value?.closest('form')?.scrollIntoView({block:'nearest'})
+}
 const generationDialog=ref<HTMLDialogElement>()
 const generation=ref<({kind:'update';plan:ReportGenerationPlan}|{kind:'assist';plan:ReportAssistPlan;mode:ReportWriteMode})|null>(null)
 const generationWorking=ref(false)
@@ -160,6 +169,7 @@ async function copyDraft(){
   catch{store.tell('复制失败，请选中正文后手动复制。',true)}
 }
 async function discard() {
+  if(!await confirmDiscard('放弃未保存的正文，恢复上次保存的草稿？'))return
   clearDirty()
   await store.refresh(true, true)
   syncDraft()
@@ -191,12 +201,12 @@ watch(() => route.query, () => {
       <UiDate label="报告日期" v-model="selectedDay" :clearable="false" :disabled="dirty||store.busy" @update:model-value="selectPeriod(store.kind, selectedDay)" />
       <div class="report-range"><span class="muted">统计周期</span><strong>{{ periodText }}</strong></div>
     </div>
-    <div class="report-columns">
+    <div class="report-columns" :class="{'is-focused':focused}" @keydown.esc="focused && !$event.isComposing && toggleFocus()">
     <section id="report-materials" class="content-panel">
       <div class="section-heading">
         <div><h2>工作素材 <small>{{ materials?.items.length ?? 0 }} 项</small></h2><p v-if="materials?.items.length" class="muted">{{ doneCount }} 已完成 · {{ materials.items.length - doneCount }} 未完成</p></div>
       </div>
-      <EmptyState v-if="!activeGroup" title="本期暂无工作素材" detail="任务进展会自动汇总在这里。" />
+      <EmptyState v-if="!activeGroup" title="本期暂无工作素材" detail="任务进展会自动汇总在这里。" icon="report"><RouterLink to="/tasks">查看全部任务</RouterLink></EmptyState>
       <div v-else class="materials-layout" :class="{ 'has-index': groups.length > 1 }">
         <div v-if="groups.length > 1" class="materials-index" role="group" aria-label="报告分类">
           <UiButton v-for="group in groups" :key="group.key" :aria-pressed="group.key === activeGroup.key" @click="groupKey = group.key">
@@ -222,7 +232,7 @@ watch(() => route.query, () => {
       </section>
     </section>
     <form id="report-write" class="content-panel legacy-writing" @submit.prevent="save">
-      <div class="section-heading"><h2>报告草稿</h2><span class="muted" role="status">{{ dirty?'未保存':revision?'已保存':'新草稿' }}</span></div>
+      <div class="section-heading"><h2>报告草稿</h2><UiButton :aria-pressed="focused" @click="toggleFocus">{{ focused?'退出专注':'专注编辑' }}</UiButton><span class="muted" :class="{'dirty-mark':dirty}" role="status">{{ dirty?'未保存':revision?'已保存':'新草稿' }}</span></div>
       <div class="report-tools">
         <UiButton :disabled="dirty||store.busy||generationWorking||!!generation" @click="openGeneration()">{{ revision?'更新正文':'生成正文' }}</UiButton>
         <UiButton v-if="store.data?.report.canUndo" :disabled="dirty||store.busy||generationWorking||!!generation" @click="updateBody('undo')">撤销更新</UiButton>
@@ -230,8 +240,8 @@ watch(() => route.query, () => {
           <UiButton v-for="([mode,label]) in ([['polish','润色'],['rewrite','重写'],['expand','扩写']] as const)" :key="mode" :disabled="dirty||store.busy||generationWorking||!!generation||!draft.trim()" @click="openGeneration(mode)">{{ label }}</UiButton>
         </template>
       </div>
-      <label class="ui-field"><span>报告正文</span><textarea ref="reportText" v-model="draft" aria-label="报告正文" rows="14" :disabled="store.busy||generationWorking||!!generation" maxlength="300000" placeholder="整理本期工作内容…" @input="change"></textarea></label>
-      <footer class="legacy-actions"><UiButton v-if="dirty" :disabled="store.busy" @click="discard">放弃编辑</UiButton><UiButton :disabled="!draft.trim()||store.busy" @click="copyDraft">复制正文</UiButton><UiButton v-if="connections?.mode==='local'&&connections.wechat?.outbound==='ready'" :disabled="dirty||store.busy||!draft.trim()" @click="openSend">发到微信</UiButton><UiButton variant="primary" type="submit" :disabled="store.busy||!dirty">保存草稿</UiButton></footer>
+      <label class="ui-field"><span>报告正文 · {{ draft.length }} 字</span><textarea ref="reportText" v-model="draft" aria-label="报告正文" rows="14" :disabled="store.busy||generationWorking||!!generation" maxlength="300000" placeholder="整理本期工作内容…" @input="change"></textarea></label>
+      <footer class="legacy-actions"><UiButton v-if="dirty" :disabled="store.busy" @click="discard">放弃编辑</UiButton><UiButton :disabled="!draft.trim()||store.busy" @click="copyDraft">复制正文</UiButton><UiButton v-if="connections?.mode==='local'&&connections.wechat?.outbound==='ready'" :disabled="dirty||store.busy||!draft.trim()" @click="openSend">发到微信</UiButton><UiButton variant="primary" type="submit" :loading="store.busy && dirty" :disabled="store.busy||!dirty">保存草稿</UiButton></footer>
     </form>
 
     </div>
@@ -252,7 +262,7 @@ watch(() => route.query, () => {
         <footer class="legacy-actions">
           <UiButton :disabled="generationWorking||store.busy" @click="closeGeneration">关闭</UiButton>
           <UiButton v-if="generation.kind==='update'&&!generationOutput" :disabled="generationWorking||store.busy" @click="localGeneration">按素材生成</UiButton>
-          <UiButton v-if="destination&&!generationOutput" variant="primary" :disabled="generationWorking||!!generationError" @click="generate">{{ generationWorking?'生成中…':'确认 AI 生成' }}</UiButton>
+          <UiButton v-if="destination&&!generationOutput" variant="primary" :loading="generationWorking" :disabled="!!generationError" @click="generate">{{ generationWorking?'生成中…':'确认 AI 生成' }}</UiButton>
           <UiButton v-if="generationOutput" variant="primary" :disabled="store.busy" @click="applyGeneration">应用到正文</UiButton>
         </footer>
       </template>
@@ -270,4 +280,11 @@ watch(() => route.query, () => {
 .materials-layout{display:grid;gap:12px;min-width:0;margin-top:12px}.materials-index{display:flex;flex-wrap:wrap;gap:6px}.materials-index button{gap:8px;min-width:0;max-width:100%;overflow-wrap:anywhere;text-align:left}.materials-index :deep(button[aria-pressed="true"]){color:var(--accent);background:var(--surface-raised);border-color:var(--accent)}.materials-list{min-width:0}.report-reviews{border-top:1px solid var(--line);margin-top:16px;padding-top:12px}
 @media(max-width:1050px){.report-columns{grid-template-columns:minmax(0,1fr)}.report-columns>#report-materials,.report-columns>#report-write{grid-column:1;grid-row:auto}.report-columns>#report-materials{order:-1}}
 @media(max-width:600px){.period-bar{grid-template-columns:repeat(2,minmax(0,1fr));padding:12px;gap:9px}.report-range{grid-column:1/-1}}
+.report-columns #report-materials{background:var(--surface-subtle)}
+.legacy-writing .section-heading{flex-wrap:wrap;gap:8px}
+.legacy-writing textarea{font-size:var(--body-size);line-height:1.85;padding:14px}
+.report-columns.is-focused{display:block}
+.is-focused #report-materials{display:none}
+.is-focused #report-write{max-width:900px;margin-inline:auto;border-color:var(--line-strong)}
+.is-focused textarea{min-height:55dvh;font-size:16px}
 </style>

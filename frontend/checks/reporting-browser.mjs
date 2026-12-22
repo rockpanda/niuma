@@ -1,3 +1,4 @@
+import {pickerId} from './picker-parity.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -94,7 +95,7 @@ try {
   assert.deepEqual(await evaluate("reportNetwork.map(([,method])=>method)"),['GET'])
   await evaluate("dialog.close();window.fetch=window.reportOriginalFetch")
   async function compare(selector) {
-    const snapshot=()=>evaluate(`(() => { const root=document.querySelector(${JSON.stringify(selector)});return {head:root.querySelector('h1')?.textContent??'',width:root.offsetWidth,height:root.offsetHeight,controls:[...root.querySelectorAll('button,input,select,textarea')].map(e=>[e.id,e.tagName==="TEXTAREA"?"":e.textContent.trim(),e.value,e.hidden,getComputedStyle(e).display])}; })()`)
+    const snapshot=()=>evaluate(`(() => { const root=document.querySelector(${JSON.stringify(selector)});return {head:root.querySelector('h1')?.textContent??'',width:root.offsetWidth,height:root.offsetHeight,controls:[...root.querySelectorAll('button,input,select,textarea')].map(e=>[${pickerId},e.tagName==="TEXTAREA"?"":e.textContent.trim(),e.value,e.hidden,getComputedStyle(e).display])}; })()`)
     for(const width of [1440,800,390]){
       await viewport(width)
       const migrated=await snapshot()
