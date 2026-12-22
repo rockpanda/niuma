@@ -1,6 +1,6 @@
 # 牛马罗盘版本开发计划与 Agent 任务清单
 
-更新：2026-12-22（北京时间）。发布分支 `integration/workbench-sqlite`，标签 `1.6.0`，发布提交 `5ef2d4a`。桌面本地正式版已从 1.4.0 更新至 1.6.0，限个人本机使用。本文根据用户确认的最新架构审查与版本顺序编制，是 **后续版本范围、任务认领、进度与发布验收的主清单**；不是已发布功能声明。
+更新：2026-12-22（北京时间）。发布分支 `integration/workbench-sqlite`，仓库标签 `1.6.0` 对应 `5ef2d4a`。桌面本地正式版已安装 1.6.18，限个人本机使用。本文根据用户确认的最新架构审查与版本顺序编制，是 **后续版本范围、任务认领、进度与发布验收的主清单**；不是已发布功能声明。
 
 前置阅读：[AGENTS.md](../AGENTS.md)、[工程化路线及历史交接](ENGINEERING-ROADMAP.md)、[CHANGELOG](../CHANGELOG.md)。旧路线中 v1.4 自动化 / v1.5 前端的排序已由本计划取代；历史任务编号及验收记录保留，不重复开发。当前已实现的 1.3 数据、业务服务和前端组件继续复用。
 
@@ -47,7 +47,7 @@ Vue 3 工作台 → 同源 API → 应用服务 / 领域服务 → SQLite + 本�
 | 任务 ID | 优先级 | 状态 | 开发范围与拟复用模块 | 依赖 | 完成标准 |
 | --- | --- | --- | --- | --- | --- |
 | R13-01 | P0 | 待验收 | 正式库备份/恢复、旧数据导入与对账；`sqlite.mjs`、`legacy-import.mjs`、`workbench-json-backup.mjs`，沿用 D02/D03/Q01 | — | 在脱敏副本核对任务编号、活动、来源回执、报告、附件及删除状态；重复导入不重建，备份恢复完整；真实迁移须授权 |
-| R13-02 | P0 | 待验收 | 全局数据连通：任务 → 项目/清单/看板/今日/日历/已完成/报告，`task-service`、`catalog-service`、`board-service`、SSE | R13-01 | 新建、更新、归类、完成、关闭、删除和恢复后，各视图及统计一致；项目指标点击进入同项目同筛选结果；未分类和已完成口径清楚 |
+| R13-02 | P0 | 待验收（跨视图、外部写入与自动刷新隔离通过） | 全局数据连通：任务 → 项目/清单/看板/今日/日历/已完成/报告，`task-service`、`catalog-service`、`board-service`、SSE | R13-01 | 新建、更新、归类、完成、关闭、删除和恢复后，各视图及统计一致；项目指标点击进入同项目同筛选结果；未分类和已完成口径清楚 |
 | R13-03 | P0 | 待验收 | IM 正式接收与命令链路；`workbench-weixin`、`workbench-dingtalk`、`intake-automation`、`trusted-channel-intake` | R13-01 | 模拟端重复/乱序/断线后仍唯一入库；复合工作消息逐项处理，新计划和历史进展不混淆；明确任务自动建单、模糊消息待确认；查询仅未完成，按稳定编号更新/关闭并回执；真实单绑定切换需本人验收 |
 | R13-04 | P0 | 待验收 | 现有任务规则归类与一键整理未分配任务，包含听记任务的项目证据；`board-service`、`catalog-service` | R13-02, R13-03 | 项目别名及纪要上下文命中唯一项目；新建项目后可再整理存量任务；保持人工归属、歧义不猜、可回看变更；AI 语义增强统一放到 R15-04 |
 | R13-05 | P0 | 待验收 | 手动日报/周报模板、素材、AI 写作与编辑保护；`report-service`、`manual-report-material`、`workbench-manual-report`、`report-body-update` | R13-02 | 统计日/周正确；日报手写合入周报；同任务按本期最新进展归并；按项目名称及约定模板组织、无依据不填风险/计划；润色/重写/扩写失败明确提示，不默默无变化，不覆盖手写稿 |
@@ -72,9 +72,9 @@ Vue 3 工作台 → 同源 API → 应用服务 / 领域服务 → SQLite + 本�
 | --- | --- | --- | --- | --- | --- |
 | R14-01 | P0 | 待验收 | 正式前端清册和路由/构建方案；`frontend/`、`dist/`、`docs/V1.3.0-UI-PARITY.md`；承接 FE01–FE04 | v1.3.x 验收 | 列出每个正式页面、JS 渲染入口、数据/设置状态、API、现有 Vue 组件、旧代码退出条件；明确 Vite 正式构建产物且可回滚到已校验旧发布 |
 | R14-02 | P0 | 进行中 | 应用壳、Vue Router、Pinia、会话及导航，`App.vue`、`router.ts`、`stores/`、`workspace-navigation.ts` | R14-01 | 正式入口仅由新壳渲染；保持 AI 听记第一项、任务/项目/知识分组及提醒与运行入口，当前路由自动展开、用户折叠偏好刷新保留；左下角运行状态与版本，统一顶栏，不重复操作 |
-| R14-03 | P0 | 进行中 | 设计系统，`components/`、`style.css`、`classic-shell.css` 及已有 workbench 组件 | R14-01 | 定义颜色、字体、间距、层级、圆角、控件高度；统一 Button、Input、Select、Date、Time、Dialog、Tabs、Badge、Table/List、Empty、Pagination、Toast 等；紫色主题、焦点键盘、弹层不裁切、窄屏与长文本实测；保持用户已确认样式 |
+| R14-03 | P0 | 进行中 | 桌面多栏与筛选布局已随 1.6.1 安装。设计系统，`components/`、`style.css`、`classic-shell.css` 及已有 workbench 组件 | R14-01 | 定义颜色、字体、间距、层级、圆角、控件高度；统一 Button、Input、Select、Date、Time、Dialog、Tabs、Badge、Table/List、Empty、Pagination、Toast 等；紫色主题、焦点键盘、弹层不裁切、窄屏与长文本实测；保持用户已确认样式 |
 | R14-04 | P0 | 进行中 | 统一 API 客户端、业务 Store、SSE 失效刷新与冲突处理；`api/`、`stores/`、`composables/` | R14-01, R14-02 | 业务状态全部从授权 API 获取；无 localStorage 任务/报告事实、无全局脚本隐式数据互写；SSE 后保留编辑焦点，异常、加载、会话过期、409 冲突有明确反馈 |
-| R14-05 | P0 | 进行中 | 任务模块：今日、最近七天、收集箱、全部、已完成、四象限、筛选器、任务详情/快速新建 | R14-03, R14-04 | 任务编号、标签/状态、可选日期时间、子任务、附件、提醒、重复、操作历史共用组件；常用筛选与自定义筛选正确；任务列表数量与服务一致；不再依赖旧 `app.js`/`advanced.js` 的相关渲染 |
+| R14-05 | P0 | 进行中 | 1.6.16 已安装精简版任务导航，待真实使用核对。任务模块：今日、最近七天、收集箱、全部、已完成、四象限、筛选器、任务详情/快速新建 | R14-03, R14-04 | 任务编号、标签/状态、可选日期时间、子任务、附件、提醒、重复、操作历史共用组件；常用筛选与自定义筛选正确；任务列表数量与服务一致；不再依赖旧 `app.js`/`advanced.js` 的相关渲染 |
 | R14-06 | P0 | 进行中 | 项目/清单/看板、周计划、日历、任务模板及管理入口 | R14-05 | 项目总览与任务、风险、交付节点可跳转；卡片按状态分层、长列表高效；项目与清单不混淆，拖拽和统计只用统一任务服务；清单卡片样式统一，移除旧对应渲染 |
 | R14-07 | P0 | 进行中 | AI 听记与消息收件箱正式 Vue 化 | R14-03, R14-04, R14-05 | 会议按日期/有效月份/项目/全文检索，不要求记标题；目录结构、关键结论去重；消息分组、搜索、分页、来源和任务双向链接准确；待确认/已转任务/已归档为空时统一居中，账号配置和回执动线不回退 |
 | R14-08 | P0 | 进行中 | 日报周报、灵感、分类、复盘页面 | R14-03, R14-04, R14-06 | 报告类型/日期/统计期一排，工作素材与草稿双栏自适应；大数据量按项目/类别展开折叠，支持模板及 AI 更新、人工草稿保护；复盘历史可查询，分类可管理；旧 `reports.js` 对应渲染退出 |
@@ -148,6 +148,33 @@ Vue 3 工作台 → 同源 API → 应用服务 / 领域服务 → SQLite + 本�
 
 | 日期（北京时间） | 任务 ID | 状态 | Agent / 分支 / 提交 | 已完成与验证证据 | 剩余 / 下一动作 |
 | --- | --- | --- | --- | --- | --- |
+| 2026-12-22 | R13-10 | 恢复备份文件选择控件 | Codex / integration/workbench-sqlite / c19fd09 | [备份控件](ENGINEERING-ROADMAP.md) | 1.6.18 本机已安装 |
+| 2026-12-22 | R13-02 / R13-03 / R13-05 / R13-06 / R13-08 | 状态同步、消息回跳、跨午夜报告与恢复演练 | Codex / integration/workbench-sqlite / 66d2866 工作树 | [1.6.17 验收](ENGINEERING-ROADMAP.md) | 本机已安装，待真实渠道验收 |
+| 2026-12-22 | R13-02 / R13-05 / R13-08 | 跨视图统计与听记素材 | Codex / integration/workbench-sqlite / 66d2866 工作树 | [联动回归](ENGINEERING-ROADMAP.md) | 隔离通过，待实机 |
+| 2026-12-22 | R14-05 | 精简任务导航 | Codex / integration/workbench-sqlite / 66d2866 工作树 | [精简任务导航](ENGINEERING-ROADMAP.md) | 1.6.16 本机已安装 |
+| 2026-12-22 | R14-05 | 星标、稍后、优先处理、批量操作与标签 | Codex / integration/workbench-sqlite / 66d2866 工作树 | [任务整理](ENGINEERING-ROADMAP.md) | 1.6.15 本机已安装 |
+| 2026-12-22 | R14-07 | 清单状态切换 | Codex / integration/workbench-sqlite / 66d2866 工作树 | [清单管理](ENGINEERING-ROADMAP.md) | 1.6.14 本机已安装 |
+| 2026-12-22 | R14-07 | 下拉箭头对齐 | Codex / integration/workbench-sqlite / 66d2866 工作树 | [下拉控件](ENGINEERING-ROADMAP.md) | 1.6.14 本机已安装 |
+| 2026-12-22 | R14-07 | 听记选择器与收件箱渠道 | Codex / integration/workbench-sqlite / 66d2866 工作树 | [样式调整](ENGINEERING-ROADMAP.md) | 1.6.13 本机已安装 |
+| 2026-12-22 | R14-07 | 会议总结、议题排版与记录选择 | Codex / integration/workbench-sqlite / 66d2866 工作树 | [会议总结](ENGINEERING-ROADMAP.md) | 1.6.12 本机已安装 |
+| 2026-12-22 | R14-07 | 听记专注阅读与会议记录入口调整 | Codex / integration/workbench-sqlite / 66d2866 工作树 | [会议记录入口](ENGINEERING-ROADMAP.md) | 1.6.11 本机已安装 |
+| 2026-12-22 | R14-07 | 听记目录、排版与关联任务 | Codex / integration/workbench-sqlite / 66d2866 工作树 | [纪要阅读与任务来源](ENGINEERING-ROADMAP.md) | 1.6.10 本机已安装 |
+| 2026-12-22 | R14-07 | 归档消息删除 | Codex / integration/workbench-sqlite / 66d2866 工作树 | [删除与取消回归](ENGINEERING-ROADMAP.md) | 1.6.9 本机已安装 |
+| 2026-12-22 | R14-08 | 工作台常用页面 | Codex / integration/workbench-sqlite / 1.6.7 工作树 | [布局与回归](ENGINEERING-ROADMAP.md) | 1.6.8 本机已安装 |
+| 2026-12-22 | R14-08 | 设置中心 | Codex / integration/workbench-sqlite / 1.6.6 工作树 | [设置中心验证](ENGINEERING-ROADMAP.md) | 1.6.7 本机已安装 |
+| 2026-12-22 | R14-08 | 个人设置布局 | Codex / integration/workbench-sqlite / 1.6.5 工作树 | [设置检查](ENGINEERING-ROADMAP.md) | 1.6.6 本机已安装 |
+| 2026-12-22 | R14-08 | 报告页内对照 | Codex / integration/workbench-sqlite / 1.6.5 工作树 | [报告检查](ENGINEERING-ROADMAP.md) | 1.6.6 本机已安装 |
+| 2026-12-22 | R14-08 | 每日复盘布局 | Codex / integration/workbench-sqlite / 1.6.5 工作树 | [复盘检查](ENGINEERING-ROADMAP.md) | 1.6.6 本机已安装 |
+| 2026-12-22 | R14-03 | 项目详情 | Codex / integration/workbench-sqlite / 1.6.4 工作树 | [详情检查](ENGINEERING-ROADMAP.md) | 1.6.5 本机已安装 |
+| 2026-12-22 | R14-03 | 清单与项目背景 | Codex / integration/workbench-sqlite / 1.6.4 工作树 | [卡片检查](ENGINEERING-ROADMAP.md) | 1.6.5 本机已安装 |
+| 2026-12-22 | R14-03 | 已完成页筛选区 | Codex / integration/workbench-sqlite / 1.6.4 工作树 | [布局检查](ENGINEERING-ROADMAP.md) | 1.6.5 本机已安装 |
+| 2026-12-22 | R14-03、R14-08 | 卡片与写作菜单 | Codex / integration/workbench-sqlite / 1.6.3 工作树 | [界面检查](ENGINEERING-ROADMAP.md) | 1.6.4 本机已安装 |
+| 2026-12-22 | R14-03 | 清单编辑弹窗 | Codex / integration/workbench-sqlite / 1.6.3 工作树 | [选色回归](ENGINEERING-ROADMAP.md) | 1.6.4 本机已安装 |
+| 2026-12-22 | R14-03 | 工作台配色 | Codex / integration/workbench-sqlite / 1.6.2 工作树 | [配色回归](ENGINEERING-ROADMAP.md) | 1.6.3 本机已安装 |
+| 2026-12-22 | R14-08 | 草稿工具栏和快捷保存 | Codex / integration/workbench-sqlite / 1.6.2 工作树 | [编辑区回归](ENGINEERING-ROADMAP.md) | 1.6.3 本机已安装 |
+| 2026-12-22 | R14-08 | 报告分类与素材校对 | Codex / integration/workbench-sqlite / 1.6.1 工作树 | [校对回归](ENGINEERING-ROADMAP.md) | 1.6.2 本机已安装 |
+| 2026-12-22 | R14-03 | 灵感便签与项目总览 | Codex / integration/workbench-sqlite / 1.6.1 工作树 | [布局检查](ENGINEERING-ROADMAP.md) | 1.6.2 本机已安装 |
+| 2026-12-22 | R14-03 | 多栏编辑与页面布局 | Codex / integration/workbench-sqlite / 基于 66d2866 | [界面调整与回归](ENGINEERING-ROADMAP.md) | 1.6.1 本机已安装，保留 1.6.0 |
 | 2026-12-22 | R15-09、R16-02/04/07、R14-03 | 1.6.0 个人正式版 | Codex / integration/workbench-sqlite / 5ef2d4a（标签 1.6.0） | [正式包与验证](ENGINEERING-ROADMAP.md)，已安装，保留 1.4 程序 | 真实模型、客户端和送达未验收，限个人本机 |
 | 2026-12-22 | R15-09、R16-02/04/07 | 1.6.0-rc.1 独立验收包通过合成验证 | Codex / integration/workbench-sqlite / 基于 fd4c5f7 未提交 | [包校验与双向恢复](ENGINEERING-ROADMAP.md)、SDK 调用包内双入口、Chrome 验收通过。无正式环境变更 | 待授权验证实际客户端、模型及渠道送达 |
 | 2026-12-22 | R14-03 | 1.6 界面复查第四至六轮 | Codex / integration/workbench-sqlite / 基于 792d990，随 R14-03 界面优化一并提交 | 深色主题、任务分组、看板日历、报告专注、听记、设置、搜索与未保存确认。[使用指南](QUICKSTART.md)已更新。构建、布局、Node 24 的 385 项测试、三种路由模式和六组经典浏览器回归通过 | 手机输入法与触控待实机验证 |
