@@ -1,9 +1,15 @@
 import {requestWorkspaceJson,type RequestOptions} from './transport.ts'
 
-export interface WechatConnection {state:string;outbound:string;lastReceived?:string}
-export interface DingtalkConnection {clientId:string;corpId:string;userId:string;hasSecret:boolean;dingtalk:string}
+interface ChannelStatus {
+  issue?:'occupied'|'lock-unavailable'|'invalid-binding'
+  capabilities?:{receive:'personal-text';send:'self'|'none';commandReceipts:boolean}
+}
+export interface WechatConnection extends ChannelStatus {state:string;outbound:string;lastReceived?:string}
+export interface DingtalkConnection extends ChannelStatus {clientId:string;corpId:string;userId:string;hasSecret:boolean;dingtalk:string}
 export interface DingtalkDraft {clientId:string;corpId:string;userId:string;clientSecret:string}
-export interface HearingConnection {enabled:boolean;changedAt:number|null;automaticSync:false}
+export interface HearingConnection {enabled:boolean;changedAt:number|null;automaticSync:false
+  source?:'external-agent';receipts?:{meetings:number;tasks:number;lastReceiptAt:number|null}
+}
 export interface ChannelConnections {mode:'local'|'preview';wechat:WechatConnection|null;dingtalk:DingtalkConnection|null;hearing:HearingConnection|null;unavailable:string[]}
 export interface WechatBinding {id:string;image:string}
 export type WechatPollStatus='wait'|'scanned'|'pin'|'confirmed'|'expired'|'verify_code_blocked'|'binded_redirect'

@@ -1,3 +1,4 @@
+import {channelCapabilities} from './trusted-channel-intake.mjs';
 import {fail,readBody} from './workspace-request.mjs';
 
 // A damaged provider must not hide the other channels or trigger a reconnect.
@@ -6,7 +7,10 @@ function connections(mode,channels){
   for(const [name,service] of Object.entries(channels)){
     result[name]=null;
     if(!service)continue;
-    try{result[name]=service.status();}
+    try{
+      result[name]=service.status();
+      if(name!=='hearing')result[name]={...result[name],capabilities:channelCapabilities(name==='wechat'?'weixin':name)};
+    }
     catch{result.unavailable.push(name);}
   }
   return result;

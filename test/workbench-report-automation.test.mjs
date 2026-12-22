@@ -97,10 +97,10 @@ test('真实配置适配器串接合成模型响应、已校验的微信上下�
   wechat=createWorkbenchWeixin(db,{workspace:root,clock,fetcher:async(url,opts)=>{
     const name=new URL(url).pathname.split('/').at(-1);
     if(name==='get_bot_qrcode')return Response.json({qrcode:'fixture-code',qrcode_img_content:'https://example.invalid/fixture'});
-    if(name==='get_qrcode_status')return Response.json({status:'confirmed',bot_token:'test-token',ilink_user_id:'fixture-owner',ilink_bot_id:'fixture-bot'});
+    if(name==='get_qrcode_status')return Response.json({status:'confirmed',bot_token:'test-token',ilink_user_id:'fixture-owner',ilink_bot_id:'fixture-bot-'+process.pid});
     if(name==='getupdates'&&!received){
       received=true;
-      return Response.json({get_updates_buf:'fixture-1',msgs:[{message_id:'fixture-msg-1',message_type:1,from_user_id:'fixture-owner',to_user_id:'fixture-bot',
+      return Response.json({get_updates_buf:'fixture-1',msgs:[{message_id:'fixture-msg-1',message_type:1,from_user_id:'fixture-owner',to_user_id:'fixture-bot-'+process.pid,
         context_token:'fixture-reply-context',create_time_ms:now,item_list:[{type:1,text_item:{text:'收到'}}]}]});
     }
     if(name==='getupdates')return new Promise((_,reject)=>opts.signal.addEventListener('abort',()=>reject(Error('stopped')),{once:true}));

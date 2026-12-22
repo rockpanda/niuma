@@ -10,11 +10,11 @@
 | --- | --- | --- |
 | 1.4.0 正式版 | 桌面「启动牛马罗盘.command」，端口 65432 | 日常任务、项目、听记、日报和周报 |
 | 1.5.0-rc.1 独立验收版 | 验收包内「启动牛马罗盘验收版.command」，端口 64154 | 试用消息补判、后台归类、归类撤回与 AI 调用记录。首次启动为空库 |
-| 1.6 开发版 | [本机源码试用步骤](docs/V1.6-LOCAL-TRYOUT.md) | 个人设置 → Agent 接入。给 Harness 或其他 MCP 客户端单独授权 |
+| 1.6 开发版 | 双击[试用牛马罗盘1.6.command](试用牛马罗盘1.6.command) · [使用说明](docs/V1.6-LOCAL-TRYOUT.md) | 个人设置 → Agent 接入。给 Harness 或其他 MCP 客户端单独授权 |
 
 想在 Harness 里说「帮我查今天到期的任务」时，请用 1.6。现有 1.4 桌面入口和已打包的 1.5 验收版没有「Agent 接入」。各工作区独立，试用版不会自动带入日常任务。
 
-[版本记录](CHANGELOG.md) · [开发进度](docs/RELEASE-PLAN.md) · [工具接口与权限](docs/V1.6-AGENT-TOOLS.md)
+[版本记录](CHANGELOG.md) · [开发进度](docs/RELEASE-PLAN.md) · [消息接入与听记](docs/V1.6-CHANNELS.md) · [工具接口与权限](docs/V1.6-AGENT-TOOLS.md)
 
 ## 本机版本与维护说明
 

@@ -5,9 +5,9 @@ import {fail,readBody} from './workspace-request.mjs';
 const sha=s=>createHash('sha256').update(s).digest();
 const same=(a,b)=>timingSafeEqual(sha(a),sha(b));
 
-export function createWorkspaceSessions({key,clock,localRelease,acceptance}){
+export function createWorkspaceSessions({key,clock,localRelease,acceptance,tryout}){
   const sessions=new Map(), ttl=12*3600000, maxSessions=10;
-  const sessionCookie=acceptance?acceptanceRelease.sessionCookie:localRelease?'niuma_desktop_local':'niuma_preview';
+  const sessionCookie=tryout?'niuma_tryout_160':acceptance?acceptanceRelease.sessionCookie:localRelease?'niuma_desktop_local':'niuma_preview';
   const sessionPattern=new RegExp('(?:^|;\\s*)'+sessionCookie+'=([A-Za-z0-9_-]{43})(?:;|$)');
   const launchTickets=new Map(), ticketLifetime=60_000;
   const pruneTickets=now=>{for(const [id,expires] of launchTickets)if(expires<=now)launchTickets.delete(id);};

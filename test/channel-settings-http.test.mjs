@@ -40,6 +40,14 @@ test('独立正式服务状态不暴露密钥、听记授权一次性显示与�
   const path='/api/settings/connections';
   const base=await (await ask(path)).json();
   assert.equal(base.mode,'local');
+  // Browser snapshot sync has a different version model. Never alias it to
+  // workspace import or Agent tools, even for a signed-in desktop user.
+  for(const [route,body] of [['head'],['devices'],['pair/create',{}],['commit',{baseVersion:null}]]){
+    assert.equal((await ask('/api/collab/private/'+route,body)).status,404);
+  }
+  assert.deepEqual(base.wechat.capabilities,{receive:'personal-text',send:'self',commandReceipts:true});
+  assert.deepEqual(base.dingtalk.capabilities,{receive:'personal-text',send:'none',commandReceipts:false});
+  assert.equal((await ask('/api/channels/dingtalk/send',{test:true})).status,404);
   assert.equal(base.wechat.state,'unbound');assert.equal(base.dingtalk.dingtalk,'unconfigured');assert.equal(base.hearing.enabled,false);
   assert.equal((await ask('/api/settings/hearing-receiver',{action:'issue',confirmed:false})).status,400);
   const issued=await (await ask('/api/settings/hearing-receiver',{action:'issue',confirmed:true})).json();

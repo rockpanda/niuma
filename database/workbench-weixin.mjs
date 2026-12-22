@@ -1,3 +1,4 @@
+import {createChannelOwner} from './channel-owner.mjs';
 // Independent user-controlled session. Boot restores only the locally enabled
 // receiver. Only the provider transport can supply inbound envelopes.
 import {lstatSync,readFileSync,mkdirSync,writeFileSync,renameSync,rmSync} from 'node:fs';
@@ -29,6 +30,8 @@ export function createWorkbenchWeixin(db,{workspace,receiver,clock=Date.now,fetc
     try{current=JSON.parse(readFileSync(file,'utf8'));if(!current||typeof current!=='object'||Array.isArray(current))throw Error();}
     catch{fail(409,'无法读取独立渠道配置，未启动接收');}
   }
+  const owner=createChannelOwner();
+  const identity=account=>({channel:'weixin',account:account.user,bot:account.bot});
   const store={
     read:()=>structuredClone(current),
     write(fn){
@@ -37,10 +40,14 @@ export function createWorkbenchWeixin(db,{workspace,receiver,clock=Date.now,fetc
       fn(next);
       if(next.weixin&&!current.weixin){next.enabledFrom=activeFrom;next.receiveEnabled=true;}
       if(!next.weixin){delete next.enabledFrom;delete next.receiveEnabled;}
-      const temp=file+'.'+randomUUID()+'.tmp';
-      try{writeFileSync(temp,JSON.stringify(next),{mode:0o600,flag:'wx'});renameSync(temp,file);}
-      finally{rmSync(temp,{force:true});}
-      current=next;
+      const persist=()=>{
+        const temp=file+'.'+randomUUID()+'.tmp';
+        try{writeFileSync(temp,JSON.stringify(next),{mode:0o600,flag:'wx'});renameSync(temp,file);}
+        finally{rmSync(temp,{force:true});}
+        current=next;
+      };
+      if(next.weixin&&!current.weixin)owner.claim(identity(next.weixin),persist);
+      else persist();
     }
   };
   const intake=receiver??createIntakeAutomation(db,{clock}),commands=createWorkspaceAdapters(db,{clock});
@@ -49,9 +56,9 @@ export function createWorkbenchWeixin(db,{workspace,receiver,clock=Date.now,fetc
     if(!activeFrom||signal.aborted)return {added:0,context:[]};
     const replies=[];
     const expected=deliveryBinding()?.ref;
-    const ingest=createTrustedChannelIntake({binding:{channel:'weixin',account:account.user,bot:account.bot},enabledFrom:activeFrom,
+    const ingest=createTrustedChannelIntake({binding:identity(account),enabledFrom:activeFrom,
       async receive(event){
-        const result=await intake.receive(event);
+        const result=await owner.receive(intake.receive,event);
         if(result.state==='command'&&!result.command.suppressDelivery&&expected)replies.push(event);
         return result;
       },clock});
@@ -69,7 +76,7 @@ export function createWorkbenchWeixin(db,{workspace,receiver,clock=Date.now,fetc
       await commands.deliverWechatReceipt(event,{send:body=>sendQueued(body,expected,signal)});
     }
   }});
-  const status=()=>activeFrom?provider.status():current.weixin?{state:'paused',outbound:'unbound'}:{state:'unbound',outbound:'unbound'};
+  const status=()=>activeFrom?provider.status():current.weixin?{state:'paused',outbound:'unbound',...(owner.issue()?{issue:owner.issue()}:{})}:{state:'unbound',outbound:'unbound'};
   function deliveryBinding(){
     const account=current.weixin;
     if(!account||typeof account.user!=='string'||typeof account.bot!=='string')return null;
@@ -88,15 +95,21 @@ export function createWorkbenchWeixin(db,{workspace,receiver,clock=Date.now,fetc
   const confirm=body=>{
     if(body?.handoffConfirmed!==true||Object.keys(body).some(key=>key!=='handoffConfirmed'))fail(409,'请先确认连接操作');
   };
-  function stop(){pairing=null;activeFrom=0;provider.stop();}
+  function stop(){pairing=null;activeFrom=0;provider.stop();owner.release();}
   function pause(){
     if(current.weixin&&current.receiveEnabled!==false)store.write(next=>{next.receiveEnabled=false;});
     stop();return status();
   }
+  function activate(){
+    owner.claim(identity(current.weixin),()=>{
+      if(current.receiveEnabled!==true)store.write(next=>{next.receiveEnabled=true;});
+    });
+    activeFrom=current.enabledFrom;
+    provider.start();
+  }
   function boot(){
     if(!activeFrom&&current.weixin&&current.receiveEnabled===true&&Number.isSafeInteger(current.enabledFrom)&&current.enabledFrom>0){
-      activeFrom=current.enabledFrom;
-      provider.start();
+      try{activate();}catch(error){if(!error.channelIssue)throw error;}
     }
     return status();
   }
@@ -124,15 +137,17 @@ export function createWorkbenchWeixin(db,{workspace,receiver,clock=Date.now,fetc
       confirm(body);
       if(!current.weixin)fail(409,'请先扫码绑定');
       if(!Number.isSafeInteger(current.enabledFrom)||current.enabledFrom<=0)fail(409,'无法证明此绑定的启用时间，请重新确认独立绑定');
-      if(current.receiveEnabled!==true)store.write(next=>{next.receiveEnabled=true;});
-      return boot();
+      if(!activeFrom)activate();
+      return status();
     },
     async poll(body){
       if(!activeFrom)fail(409,'尚未确认单端接入');
       if(!body||Object.keys(body).some(key=>!['id','pin'].includes(key)))fail(400,'无效扫码状态请求');
       const attempt=pairing;
       if(!attempt||!attempt.id||body.id!==attempt.id)return {status:'expired'};
-      const result=await provider.poll(body);
+      let result;
+      try{result=await provider.poll(body);}
+      catch(error){if(error.channelIssue&&pairing===attempt)stop();throw error;}
       if(pairing===attempt&& !['wait','scanned','pin'].includes(result.status)){
         pairing=null;
         if(result.status!=='confirmed'&&!current.weixin)stop();

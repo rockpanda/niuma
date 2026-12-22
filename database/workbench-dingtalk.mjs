@@ -1,3 +1,4 @@
+import {createChannelOwner} from './channel-owner.mjs';
 import {lstatSync,mkdirSync,readFileSync,writeFileSync,renameSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
@@ -28,9 +29,10 @@ export function createWorkbenchDingtalk(db,{workspace,receiver,fetcher=fetch,Soc
     try {current=JSON.parse(readFileSync(file,'utf8'));}catch{}
     if(!valid(current))fail(409,'无法读取钉钉独立配置，未启动接收');
   }
+  const owner=createChannelOwner();
   const intake=receiver??createIntakeAutomation(db,{clock});
   const status=()=>({...Object.fromEntries(['clientId','corpId','userId'].map(k=>[k,current?.[k]??''])),
-    hasSecret:Boolean(current?.clientSecret),dingtalk:active?.status().dingtalk??(current?'paused':'unconfigured')});
+    ...(owner.issue()?{issue:owner.issue()}:{}),hasSecret:Boolean(current?.clientSecret),dingtalk:active?.status().dingtalk??(current?'paused':'unconfigured')});
   function persist(next){
     safe(true);
     const temporary=file+'.'+randomUUID()+'.tmp';
@@ -38,22 +40,25 @@ export function createWorkbenchDingtalk(db,{workspace,receiver,fetcher=fetch,Soc
     finally{rmSync(temporary,{force:true});}
     current=next;
   }
-  function stop(){const prior=active;active=null;prior?.stop();return status();}
+  function stop(){const prior=active;active=null;prior?.stop();owner.release();return status();}
   function pause(){
     if(current&&current.receiveEnabled!==false)persist({...current,receiveEnabled:false});
     return stop();
   }
-  function start(config){
-    stop();
-    let transport;
-    const intakeOne=createTrustedChannelIntake({binding:{channel:'dingtalk',account:config.userId,corp:config.corpId,bot:config.clientId},
-      enabledFrom:config.enabledFrom,clock,receive:intake.receive});
-    transport=createImIntake({env:{NIUMA_DING_CLIENT_ID:config.clientId,NIUMA_DING_CLIENT_SECRET:config.clientSecret,
+  function start(config,save=false){
+    const binding={channel:'dingtalk',account:config.userId,corp:config.corpId,bot:config.clientId};
+    const intakeOne=createTrustedChannelIntake({binding,
+      enabledFrom:config.enabledFrom,clock,receive:event=>owner.receive(intake.receive,event)});
+    const transport=createImIntake({env:{NIUMA_DING_CLIENT_ID:config.clientId,NIUMA_DING_CLIENT_SECRET:config.clientSecret,
       NIUMA_DING_CORP_ID:config.corpId,NIUMA_DING_OWNER_USER_ID:config.userId},fetcher,Socket,
       // Socket credentials and subscription identify the logical bot (Client ID).
       // Never trust a requester-supplied app identity and never auto-reply.
       trustedDingReceive:message=>active===transport?intakeOne({...message,chatbotUserId:config.clientId}):null});
-    active=transport;void transport.start();
+    owner.claim(binding,()=>{if(save)persist(config);});
+    const prior=active;
+    active=transport;
+    prior?.stop();
+    void transport.start();
     return status();
   }
   function saveAndStart(body) {
@@ -64,12 +69,13 @@ export function createWorkbenchDingtalk(db,{workspace,receiver,fetcher=fetch,Soc
     const clientSecret=body.clientSecret===''&&same?current.clientSecret:body.clientSecret;
     const next={clientId,clientSecret,corpId,userId,enabledFrom:same?current.enabledFrom:clock(),receiveEnabled:true};
     if(!valid(next))fail(400,'请核对钉钉应用及本人 ID，变更绑定须重新填写密钥');
-    persist(next);
-    return start(next);
+    return start(next,true);
   }
   function boot(){
     // Legacy files cannot prove that the last session was enabled rather than paused.
-    if(!active&&current?.receiveEnabled===true)return start(current);
+    if(!active&&current?.receiveEnabled===true){
+      try{return start(current);}catch(error){if(!error.channelIssue)throw error;}
+    }
     return status();
   }
   return {status,pause,stop,boot,saveAndStart};

@@ -4,7 +4,7 @@
 
 **后续版本以 `docs/RELEASE-PLAN.md` 为主清单**（2026-12-21 确认）：v1.3.x 正式测试及业务闭环 → v1.4.0 前端工程化 → v1.5.0 统一 AI/调度/服务架构 → v1.6.0 MCP/Agent 与渠道扩展。旧工程路线保留历史证据，不再以其中旧版本排序认领新任务。
 
-**当前开发阶段：v1.6.0（当前 R16-03，1.5.0-rc.1 真实验收单独保留）**。已安装的本地正式版保持 1.4.0。桌面入口走 `database/desktop-server.mjs`，联调模拟仅在 `database/preview-server.mjs` 组装。两者共用 `workspace-http.mjs`、`workspace-services.mjs`、`workspace-sessions.mjs` 和 `workspace-snapshot.mjs`。桌面打包模块由 `desktop/macos/copy-runtime-modules.sh` 选择。新增业务按领域拆分，保持模拟依赖与桌面启动隔离。界面优化留待最后，不随后台开发部署。
+**当前开发阶段：v1.6.0（R16-04 至 R16-07 已做隔离验证与兼容评估，待实机验收，1.5.0-rc.1 真实验收单独保留）**。已安装的本地正式版保持 1.4.0。桌面入口走 `database/desktop-server.mjs`，联调模拟仅在 `database/preview-server.mjs` 组装。两者共用 `workspace-http.mjs`、`workspace-services.mjs`、`workspace-sessions.mjs` 和 `workspace-snapshot.mjs`。桌面打包模块由 `desktop/macos/copy-runtime-modules.sh` 选择。新增业务按领域拆分，保持模拟依赖与桌面启动隔离。界面优化留待最后，不随后台开发部署。
 
 **v1.4.0 前端维护约定**。先读 [正式前端迁移清册](docs/V1.4.0-FRONTEND-MIGRATION.md)。本地正式命令和 App 已改用 Vue Router，经典入口仅供历史版、验收和隔离回归。新的设计变量改动从 `frontend/src/design-tokens.css` 开始，构建同步旧 CSS，勿手改生成区；新 SQLite JSON 请求复用 `frontend/src/api/transport.ts`，不再新增手写 fetch 包装。任务写入请求统一使用 `frontend/src/api/task-commands.ts`，正式旧壳与 Vue 路由共享命令构造、刷新和弹层定位；不可混淆自动归类（省略字段）与人工留空（null）。任务展示范围统一用 `frontend/src/composables/task-scope.ts`，完成档案用 `workbench/core/completed-model.ts`；共用 `UiSelect/UiPopover`，正式 `CoreSelect` 的 `data-vue-control` 仅兼容 change，不允许旧原生控件增强器二次包装。归档清单历史可查询，但新建任务/模板选择不引入归档清单。
 

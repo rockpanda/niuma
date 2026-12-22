@@ -13,13 +13,13 @@ test('实际微信适配只受手动接管门控制，验证模拟扫码、入�
   t.after(async()=>{runtime?.stop();db.close();await rm(workspace,{force:true,recursive:true});});
   const now=Date.now(),clock=()=>now;
   const requests=[];
-  const first={message_id:'new-id',message_type:1,from_user_id:'fixture-owner',to_user_id:'fixture-bot',create_time_ms:now,
+  const first={message_id:'new-id',message_type:1,from_user_id:'fixture-owner',to_user_id:'fixture-bot-'+process.pid,create_time_ms:now,
     context_token:'fixture-auth-only',item_list:[{type:1,text_item:{text:'请整理测试验收材料'}}]};
   const fake=async (url,opts)=>{
     const key=new URL(url).pathname.split('/').at(-1);
     requests.push({key,body:opts.body&&JSON.parse(opts.body)});
     if(key==='get_bot_qrcode')return Response.json({qrcode:'synthetic-qr',qrcode_img_content:'https://example.invalid/qr'});
-    if(key==='get_qrcode_status')return Response.json({status:'confirmed',bot_token:'fixture-key',ilink_bot_id:'fixture-bot',ilink_user_id:'fixture-owner'});
+    if(key==='get_qrcode_status')return Response.json({status:'confirmed',bot_token:'fixture-key',ilink_bot_id:'fixture-bot-'+process.pid,ilink_user_id:'fixture-owner'});
     if(key==='getupdates'&&requests.filter(r=>r.key==='getupdates').length===1)return Response.json({get_updates_buf:'cursor-new',msgs:[
       {...first,message_id:'historical',create_time_ms:now-1}, {...first,message_id:'wrong',from_user_id:'unrelated'},first,first]});
     if(key==='getupdates')return new Promise((_,reject)=>opts.signal.addEventListener('abort',()=>reject(Error('paused')),{once:true}));
@@ -76,7 +76,7 @@ test('首条查询、完成和关闭从受信微信回调执行并送回本人�
   tasks.transition(historical.id,'complete',{expectedRevision:historical.revision});
   const archived=tasks.create({title:'历史已关闭任务'});
   tasks.transition(archived.id,'close',{expectedRevision:archived.revision});
-  const envelope=(id,text,from='fixture-owner')=>({message_id:id,message_type:1,from_user_id:from,to_user_id:'fixture-bot',
+  const envelope=(id,text,from='fixture-owner')=>({message_id:id,message_type:1,from_user_id:from,to_user_id:'fixture-bot-'+process.pid,
     create_time_ms:now,context_token:'fixture-context',item_list:[{type:1,text_item:{text}}]});
   const query=envelope('query-1','查询'),finish=envelope('finish-1','完成 #'+one.number),
     close=envelope('close-1','关闭 #'+two.number),outside=envelope('outside','查询','not-owner');
@@ -84,7 +84,7 @@ test('首条查询、完成和关闭从受信微信回调执行并送回本人�
   const fake=async(url,opts)=>{
     const endpoint=new URL(url).pathname.split('/').at(-1);
     if(endpoint==='get_bot_qrcode')return Response.json({qrcode:'synthetic-qr',qrcode_img_content:'https://example.invalid/qr'});
-    if(endpoint==='get_qrcode_status')return Response.json({status:'confirmed',bot_token:'fixture-key',ilink_bot_id:'fixture-bot',ilink_user_id:'fixture-owner'});
+    if(endpoint==='get_qrcode_status')return Response.json({status:'confirmed',bot_token:'fixture-key',ilink_bot_id:'fixture-bot-'+process.pid,ilink_user_id:'fixture-owner'});
     if(endpoint==='getupdates'){
       if(++polls===1)return Response.json({get_updates_buf:'cursor-1',msgs:[query,query,outside,finish,close]});
       if(polls===2)return Response.json({get_updates_buf:'cursor-2',msgs:[query,finish,close]});

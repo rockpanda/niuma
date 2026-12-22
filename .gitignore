@@ -25,6 +25,7 @@ workspace.json
 collab.json
 settings.json
 *.command
+!/试用牛马罗盘1.6.command
 
 # SQLite user workspaces are never source files
 *.sqlite

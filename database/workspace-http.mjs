@@ -24,8 +24,8 @@ import {registerSettingsRoutes} from './workspace-settings-routes.mjs';
 const sha=s=>createHash('sha256').update(s).digest();
 const headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff',
   'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"};
-function previewAssets(frontendDirectory, workbenchDirectory, localRelease=false, acceptance=false) {
-  const version=acceptance?acceptanceRelease.version:localRelease?localDesktopRelease.version:'1.3.0-rc.6';
+function previewAssets(frontendDirectory, workbenchDirectory, localRelease=false, acceptance=false,tryout=false) {
+  const version=tryout?'1.6.0-dev':acceptance?acceptanceRelease.version:localRelease?localDesktopRelease.version:'1.3.0-rc.6';
   const assets=new Map();
   const add=(url,path,mime)=>{
     if(!lstatSync(path).isFile()) throw Error('无效的预览静态文件');
@@ -88,11 +88,12 @@ async function readAttachment(req) {
 
 
 export function createWorkspaceHttpServer(options,compose){
-  const {db,key,clock,frontendDirectory,workbenchDirectory,workspaceDirectory,localRelease=false,acceptance=false}=options;
+  const {db,key,clock,frontendDirectory,workbenchDirectory,workspaceDirectory,localRelease=false,acceptance=false,tryout=false}=options;
   if(typeof key!=='string'||key.length<12||key.length>256) throw Error('请设置 12–256 字符的 NIUMA_PREVIEW_KEY');
   if(frontendDirectory&&workbenchDirectory) throw Error('前端模式不能叠加');
   if(acceptance&&!localRelease)throw Error('验收版必须启用本地授权模式');
-  const assets=previewAssets(frontendDirectory,workbenchDirectory,localRelease,acceptance);
+  if(tryout&&(!localRelease||acceptance||!frontendDirectory))throw Error('源码试用入口配置无效');
+  const assets=previewAssets(frontendDirectory,workbenchDirectory,localRelease,acceptance,tryout);
   const assetHeaders=(workbenchDirectory||frontendDirectory)?{...headers,'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"}:headers;
   const shared=createWorkspaceServices(options);
   const routes=new Map();
@@ -114,7 +115,7 @@ export function createWorkspaceHttpServer(options,compose){
   };
   if(workbenchDirectory||frontendDirectory)registerChannelRoutes(routes,services,options);
   registerTaskRoutes(routes,shared,services,{localRelease,workbenchDirectory,projectTarget,withAttachments});
-  const sessions=createWorkspaceSessions({key,clock,localRelease,acceptance});
+  const sessions=createWorkspaceSessions({key,clock,localRelease,acceptance,tryout});
   const events=createPreviewEvents(db,{clock,sessionActive:sessions.active});
   const importChecks=new Map(), importByteLimit=workspaceBackupLimit+1024*1024;
   const importSummary=({counts,warnings})=>({

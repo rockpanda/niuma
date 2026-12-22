@@ -23,8 +23,8 @@ test('正式本地版独立报告授权、定时发送、运行回执、配置�
     }
     const name=target.pathname.split('/').at(-1);
     if(name==='get_bot_qrcode')return Response.json({qrcode:'fixture-code',qrcode_img_content:'https://example.invalid/fixture'});
-    if(name==='get_qrcode_status')return Response.json({status:'confirmed',bot_token:'fixture-token',ilink_user_id:'fixture-owner',ilink_bot_id:'fixture-bot'});
-    if(name==='getupdates'&&!received){received=true;return Response.json({get_updates_buf:'fixture-1',msgs:[{message_id:'fixture-msg-1',message_type:1,from_user_id:'fixture-owner',to_user_id:'fixture-bot',context_token:'fixture-context',create_time_ms:now,item_list:[{type:1,text_item:{text:'收到'}}]}]});}
+    if(name==='get_qrcode_status')return Response.json({status:'confirmed',bot_token:'fixture-token',ilink_user_id:'fixture-owner',ilink_bot_id:'fixture-bot-'+process.pid});
+    if(name==='getupdates'&&!received){received=true;return Response.json({get_updates_buf:'fixture-1',msgs:[{message_id:'fixture-msg-1',message_type:1,from_user_id:'fixture-owner',to_user_id:'fixture-bot-'+process.pid,context_token:'fixture-context',create_time_ms:now,item_list:[{type:1,text_item:{text:'收到'}}]}]});}
     if(name==='getupdates')return new Promise((_,reject)=>opts.signal.addEventListener('abort',()=>reject(Error('stopped')),{once:true}));
     if(name==='sendmessage'){messages.push(JSON.parse(opts.body).msg);return Response.json({ret:0});}
     assert.fail('unexpected external request: '+target.hostname+target.pathname);

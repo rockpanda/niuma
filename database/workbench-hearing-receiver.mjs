@@ -36,9 +36,16 @@ export function createWorkbenchHearingReceiver(db,{workspace,clock=Date.now}={})
     const saved=grant();
     return Boolean(saved&&timingSafeEqual(hash(value),Buffer.from(saved.digest,'hex')));
   };
+  // Count imported entities, not retries or the number of keys for one source.
+  // Historical receipts include deleted items, and survive credential rotation.
+  const receipts=db.prepare(`SELECT
+    COUNT(DISTINCT CASE WHEN entity_type='meeting' THEN entity_id END) AS meetings,
+    COUNT(DISTINCT CASE WHEN entity_type='task' THEN entity_id END) AS tasks,
+    MAX(occurred_at) AS lastReceiptAt
+    FROM audit_logs WHERE operation='desktop_hearing_import_v1' AND entity_type IN ('meeting','task')`);
   const status=()=>{
     const saved=grant();
-    return {enabled:Boolean(saved),changedAt:saved?.changedAt??null,automaticSync:false};
+    return {enabled:Boolean(saved),changedAt:saved?.changedAt??null,automaticSync:false,source:'external-agent',receipts:receipts.get()};
   };
   function change({action,confirmed}={}){
     if(confirmed!==true||!['issue','revoke'].includes(action))fail(400,'请先确认听记接收设置变更');

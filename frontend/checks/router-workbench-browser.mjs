@@ -14,12 +14,13 @@ const {startDesktopCandidate}=await import(process.env.NIUMA_CHECK_WORKBENCH
 const root=await mkdtemp(join(tmpdir(),'niuma-router-check-'))
 const key='synthetic-router-browser-credential'
 const acceptance=process.env.NIUMA_ROUTER_ACCEPTANCE==='1'
-const formal=acceptance||process.env.NIUMA_ROUTER_FORMAL==='1'
+const tryout=process.env.NIUMA_ROUTER_TRYOUT==='1'
+const formal=tryout||acceptance||process.env.NIUMA_ROUTER_FORMAL==='1'
 const workspaceDirectory=join(root,'workspace')
 const db=formal?null:openDatabase(':memory:')
 let desktop,server,address
 if(formal){
-  desktop=await startDesktopCandidate({workspace:workspaceDirectory,key,localRelease:true,routed:true,acceptance,port:0})
+  desktop=await startDesktopCandidate({workspace:workspaceDirectory,key,localRelease:true,routed:true,acceptance,tryout,port:0})
   address=desktop.origin
 }else{
   await mkdir(workspaceDirectory,{mode:0o700})
@@ -106,6 +107,7 @@ try{
   assert.equal(await evaluate("document.querySelectorAll('.classic-side-foot a,.classic-side-foot button').length"),0)
   const version=await evaluate("document.querySelector('.classic-connection .version-label')?.textContent")
   assert.ok(version?.startsWith('v'))
+  if(tryout)assert.equal(version,'v1.6.0-dev')
   if(acceptance){
     const {acceptanceRelease}=await import('../../database/acceptance-release.mjs')
     assert.equal(version,'v'+acceptanceRelease.version)
@@ -232,6 +234,11 @@ try{
   await textClick('消息接入','.settings-subnav button')
   if(formal){
     await waitFor(()=>evaluate("document.querySelectorAll('.connection-settings .connection-card').length===3"),'formal channel settings')
+    if(tryout){
+      await waitText('.connection-settings','未启用真实接入')
+      assert.equal(await evaluate("[...document.querySelectorAll('.connection-settings button')].some(b=>/扫码连接|配置机器人/.test(b.textContent))"),false)
+    }else await waitText('.connection-settings','仅接收本人单聊')
+    await waitText('.connection-settings','暂无外部导入回执')
     // Never bind, generate credentials or send real messages during the test.
   }else{
     await waitText('.connection-settings','不启用真实渠道')
@@ -245,7 +252,7 @@ try{
   await fill('.model-settings input[placeholder="https://example.com/v1"]','https://example.com/v1')
   await fill('.model-settings input[type=password]','synthetic-credential')
   await fill('.model-settings textarea','synthetic-model')
-  if(formal){
+  if(formal&&!tryout){
     await evaluate("const defaultPicker=[...document.querySelectorAll('.model-settings .ui-field')].find(e=>e.firstElementChild.textContent==='默认模型').querySelector('button');defaultPicker.scrollIntoView({block:'center'});defaultPicker.click();true")
     await waitFor(()=>evaluate(`(()=>{const option=[...document.querySelectorAll('[role=option]')].find(o=>o.textContent.includes('synthetic-model'));if(!option)return false;option.click();return true})()`),'choose synthetic model')
   }
@@ -253,7 +260,7 @@ try{
   await waitText('.model-settings','未发送模型请求')
   const model=await evaluate("(async()=>{const r=await fetch('/api/settings/ai-models');return await r.json()})()")
   assert.equal(model.providers[0].hasKey,true)
-  if(formal){
+  if(formal&&!tryout){
     assert.deepEqual(model.automation.map(row=>row.enabled),[false,false])
     await textClick('授权自动处理','.model-settings button')
     await textClick('确认','.ui-confirm button')
@@ -280,7 +287,7 @@ try{
   const initialCount=await visible()
   await click('.legacy-show-more')
   assert.equal(await visible(),initialCount+20)
-  console.log((acceptance?'Acceptance Router':formal?'Formal Router':'Preview Router')+' workbench: filters, reports, task extras, attachments/history, notification plans, isolated channel controls, offline model settings and responsive layout passed.')
+  console.log((tryout?'Tryout Router':acceptance?'Acceptance Router':formal?'Formal Router':'Preview Router')+' workbench: filters, reports, task extras, attachments/history, notification plans, isolated channel controls, offline model settings and responsive layout passed.')
 }finally{
   socket?.close()
   if(child.exitCode===null&&child.signalCode===null){child.kill();await Promise.race([once(child,'exit').catch(()=>{}),sleep(2000)])}

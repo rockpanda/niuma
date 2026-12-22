@@ -174,6 +174,7 @@ test('正式听记接收独立授权、会话隔离、幂等回读并支持撤�
   const issue=async()=>await (await send(settings,{action:'issue',confirmed:true},owner)).json();
   let grant=await issue();
   assert.match(grant.token,/^hearing_/);
+  assert.deepEqual(grant.receipts,{meetings:0,tasks:0,lastReceiptAt:null});
   const header={authorization:'Bearer '+grant.token};
   assert.equal((await inbound(rootApi+'receiver',header)).status,200);
   assert.equal((await inbound(rootApi+'receiver',{...header,...owner})).status,403);
@@ -181,12 +182,38 @@ test('正式听记接收独立授权、会话隔离、幂等回读并支持撤�
   const first=await inbound(rootApi+'records',header,record);assert.equal(first.status,201);
   const id=(await first.json()).id;
   assert.deepEqual(await (await inbound(rootApi+'records',header,record)).json(),{id});
-  const task=await inbound(rootApi+'tasks',header,{recordId:id,idempotencyKey:'task:fixture-meeting-1',title:'核对样例交付范围',confirmed:true});
+  const project=(await (await send('/api/projects/create',{name:'样例交付'},owner)).json()).project;
+  const draft={recordId:id,idempotencyKey:'task:fixture-meeting-1',title:'核对样例交付范围',projectName:project.name,confirmed:true};
+  const task=await inbound(rootApi+'tasks',header,draft);
   assert.equal(task.status,201);
   const taskId=(await task.json()).id;
   assert.equal((await (await inbound(rootApi+'tasks?id='+taskId,header)).json()).status,'imported');
+  const authorize=async(agent,write)=>(await (await send('/api/settings/agents',{action:'grant',agent,write,reports:false,confirmed:true},owner)).json()).token;
+  const reader=await authorize('meeting-reader',false),editor=await authorize('meeting-editor',true);
+  const call=async(token,name,args)=>{
+    const reply=await send('/api/agent/v1/tools',{method:'tools/call',name,arguments:args},{origin,authorization:'Bearer '+token});
+    assert.equal(reply.status,200);
+    return JSON.parse((await reply.json()).content[0].text);
+  };
+  const [item]=(await call(reader,'list_tasks',{q:draft.title})).items;
+  assert.equal(item.id,taskId);
+  assert.equal(item.projectId,project.id);
+  const update={number:item.number,expectedRevision:item.revision,progress:'已核对',confirmed:true,idempotencyKey:'meeting-progress'};
+  assert.equal((await call(reader,'record_progress',update)).error,'NOT_ALLOWED');
+  const result=await call(editor,'record_progress',update);
+  assert.equal(result.revision,item.revision+1);
+  assert.equal((await inbound(rootApi+'tasks',header,draft)).status,200);
+  assert.equal((await send('/api/tasks/transition',{id:taskId,expectedRevision:result.revision,action:'delete'},owner)).status,200);
+  assert.equal((await inbound(rootApi+'tasks?id='+taskId,header)).status,410);
+  assert.equal((await inbound(rootApi+'tasks',header,draft)).status,410);
   grant=await issue();
   assert.equal((await inbound(rootApi+'receiver',header)).status,401);
+  assert.equal(grant.source,'external-agent');
+  assert.equal(grant.automaticSync,false);
+  assert.equal(grant.receipts.meetings,1);
+  assert.equal(grant.receipts.tasks,1);
+  assert.ok(grant.receipts.lastReceiptAt>0);
+  assert.doesNotMatch(JSON.stringify(grant.receipts),/隔离听记|核对样例|fixture|hearing_/);
   const next={authorization:'Bearer '+grant.token};
   assert.equal((await inbound(rootApi+'receiver',next)).status,200);
   assert.equal((await send(settings,{action:'revoke',confirmed:true},owner)).status,200);
@@ -200,4 +227,14 @@ test('固定启动文件沿用正式版会话，并支持重开、停止和恢�
   });
   assert.equal(run.status,0,run.stderr);
   assert.match(run.stdout,/启动文件自检通过/);
+});
+
+test('源码试用只接受新工作区、随机端口和独立 Vue 入口',async t=>{
+  const root=mkdtempSync(join(tmpdir(),'niuma-tryout-guard-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const options={workspace:join(root,'workspace'),key:'synthetic-tryout-only',localRelease:true,routed:true,tryout:true,port:0};
+  for(const override of [{port:localDesktopRelease.port},{routed:false},{localRelease:false},{acceptance:true}]){
+    await assert.rejects(startDesktopCandidate({...options,...override}),/源码试用仅支持/);
+  }
+  await assert.rejects(startDesktopCandidate({...options,workspace:root}),/必须新建工作区/);
 });

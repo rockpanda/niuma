@@ -17,6 +17,7 @@ const pairing=computed(()=>['requesting','waiting','scanned','pin'].includes(bin
 const locked=computed(()=>pairing.value||!!ding.value||!!token.value)
 watch(locked,value=>emit('dirty',value),{flush:'sync'})
 const disabled=computed(()=>store.busy||loading.value||locked.value)
+const issueText={'invalid-binding':'账号信息不完整，请断开并重新绑定。',occupied:'同一绑定已在其他工作台接收。请先暂停原连接，再在此继续接收。','lock-unavailable':'暂时无法锁定接收账号，请检查本机临时目录权限后重试。'}
 const wx=computed(()=>state.value?.wechat)
 const dingState=computed(()=>state.value?.dingtalk)
 const flow=createWechatBindingFlow(channelApi,view=>{
@@ -95,6 +96,7 @@ onMounted(()=>load())
       <p v-if="state.mode==='preview'" class="muted">当前为独立验收工作区，不启用真实渠道，不读取正式绑定。</p>
       <section class="connection-card">
         <div class="section-heading"><h3>个人微信</h3><small>{{ wx?wechatStates[wx.state]??'状态待核对':state.unavailable.includes('wechat')?'状态读取失败':'未启用真实接入' }}</small></div>
+        <p v-if="wx?.issue" role="alert">{{issueText[wx.issue]}}</p>
         <template v-if="wx">
           <p class="muted">发送状态：{{ wechatOutbound[wx.outbound]??'待核对' }}<template v-if="wx.lastReceived"> · 最近收件 {{ formatDateTime(wx.lastReceived) }}</template></p>
           <div v-if="binding.phase!=='idle'&&binding.phase!=='confirmed'" class="binding-panel">
@@ -116,6 +118,8 @@ onMounted(()=>load())
       </section>
       <section class="connection-card">
         <div class="section-heading"><h3>企业钉钉</h3><small>{{ dingState?dingStates[dingState.dingtalk]??'状态待核对':state.unavailable.includes('dingtalk')?'状态读取失败':'未启用真实接入' }}</small></div>
+        <p v-if="dingState?.issue" role="alert">{{issueText[dingState.issue]}}</p>
+        <p v-if="dingState?.capabilities?.send==='none'" class="muted">仅接收本人单聊，不自动回复或转发。</p>
         <form v-if="ding&&dingState" class="ding-form" @submit.prevent="saveDing">
           <p class="muted">企业内部机器人使用 Stream 接收模式；应用可用范围仅限本人。</p>
           <label class="ui-field"><span>Client ID</span><input v-model="ding.clientId" required maxlength="200" :disabled="store.busy"></label>
@@ -129,7 +133,13 @@ onMounted(()=>load())
       <section class="connection-card">
         <div class="section-heading"><h3>AI 听记</h3><small>{{ state.hearing?state.hearing.enabled?'接收已授权':'未授权':state.unavailable.includes('hearing')?'状态读取失败':'未启用真实接入' }}</small></div>
         <template v-if="state.hearing">
-          <p class="muted">由已授权的外部听记服务写入罗盘；此接收接口不会主动拉取听记。</p>
+          <p class="muted">需由外部 Agent 提交听记。罗盘不会主动拉取，运行频率由外部任务决定。</p>
+          <p v-if="state.hearing.receipts" class="muted">
+            <template v-if="state.hearing.receipts.lastReceiptAt">
+              最近导入回执 {{ formatDateTime(state.hearing.receipts.lastReceiptAt) }} · 累计纪要 {{ state.hearing.receipts.meetings }} 条、待办 {{ state.hearing.receipts.tasks }} 项（含已删除）
+            </template>
+            <template v-else>暂无外部导入回执</template>
+          </p>
           <p v-if="state.hearing.enabled" class="muted receiver-address">接收接口：<code>{{ currentOrigin }}/api/collab/hearing/</code></p>
           <p v-if="state.hearing.changedAt" class="muted">最近授权：{{ formatDateTime(state.hearing.changedAt) }}</p>
           <div v-if="token" class="receiver-token">

@@ -20,7 +20,7 @@ test('钉钉独立账号手动接管、假 Stream 单聊接入、暂停与重启
       headers:{topic:'/v1.0/im/bot/messages/get',messageId:n},data:JSON.stringify(message)})}));}
   }
   const fake=async url=>{network.push(String(url));return Response.json({endpoint:'wss://fixture.dingtalk.com/socket',ticket:'fake-ticket'});};
-  const input={clientId:'test-robot',clientSecret:'fixture-secret',corpId:'fixture-corp',userId:'fixture-me'};
+  const input={clientId:'test-robot-'+process.pid,clientSecret:'fixture-secret',corpId:'fixture-corp',userId:'fixture-me'};
   const make=()=>createWorkbenchDingtalk(db,{workspace,clock,fetcher:fake,Socket:MockSocket});
   runner=make();assert.equal(runner.status().dingtalk,'unconfigured');
   assert.deepEqual(network,[]);
