@@ -1,3 +1,12 @@
+import {localDesktopRelease} from './desktop-local-release.mjs';
+import {acceptanceRelease} from './acceptance-release.mjs';
+
+export function agentVersion(port){
+  if(Number(port)===localDesktopRelease.port)return localDesktopRelease.version;
+  if(Number(port)===acceptanceRelease.port)return acceptanceRelease.version;
+  return '1.6.0-dev';
+}
+
 // Local transport shared by stdio clients. Never open a workspace or retry writes.
 export function createAgentClient({NIUMA_AGENT_TOKEN:token,NIUMA_AGENT_PORT:port}){
   if(!/^[\w-]{43}$/.test(token??'')||!/^\d{1,5}$/.test(port??'')||+port<1||+port>65535)return null;

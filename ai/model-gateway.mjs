@@ -12,7 +12,7 @@ export function createModelGateway({fetcher=fetch,record,clock=Date.now}={}){
     if(!call)throw Error('模型请求未初始化');
     const target=new URL(url);
     const port=Number(target.port||(target.protocol==='https:'?443:80));
-    if([4177,64034,64035,64142,64144,64146,64148,64150,64152,64154,65432,call.port].includes(port))
+    if([4177,64034,64035,64142,64144,64146,64148,64150,64152,64154,64156,65432,call.port].includes(port))
       throw Error('不使用已有罗盘或测试工作台作为模型接口');
     const signal=options.signal?AbortSignal.any([options.signal,call.signal]):call.signal;
     call.transportSignal=signal;

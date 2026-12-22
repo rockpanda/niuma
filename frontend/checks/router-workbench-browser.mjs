@@ -117,6 +117,10 @@ try{
   const version=await evaluate("document.querySelector('.classic-connection .version-label')?.textContent")
   assert.ok(version?.startsWith('v'))
   if(tryout)assert.equal(version,'v1.6.0-dev')
+  if(formal&&!tryout&&!acceptance){
+    const {localDesktopRelease}=await import('../../database/desktop-local-release.mjs')
+    assert.equal(version,'v'+localDesktopRelease.version)
+  }
   if(acceptance){
     const {acceptanceRelease}=await import('../../database/acceptance-release.mjs')
     assert.equal(version,'v'+acceptanceRelease.version)

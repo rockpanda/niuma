@@ -77,6 +77,8 @@ install -m 644 "$project/im-intake.mjs" "$project/archive-search.mjs" "$project/
 mkdir -p "$workbench/vendor/QRCode"
 install -m 644 "$project"/vendor/QRCode/* "$workbench/vendor/QRCode/"
 if [[ -n "$local_port" ]]; then
+  mkdir -p "$workbench/integrations/deepseek-harness"
+  install -m 644 "$project"/integrations/deepseek-harness/{server,workspace-bridge}.mjs "$workbench/integrations/deepseek-harness/"
   # Only the server-side classification rules and icon are needed by the local release.
   install -m 644 "$project/dist/intake-rules.js" "$project/dist/compass-mark.svg" "$workbench/dist"
   [[ -f "$project/frontend/build/index.html" ]] || { echo '请先构建 Vue 正式入口' >&2; exit 2; }

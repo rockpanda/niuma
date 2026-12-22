@@ -64,8 +64,18 @@ cat > "$package/使用说明.txt" <<GUIDE
 5. 正式版 65432、桌面正式启动文件和正式数据保持不变。请勿绑定正式版正在使用的微信或钉钉；
    正式版账号切换和外发需单独验收，模型配置也不会自动复制。
 6. 无需安装 Node/npm；本包仅包含程序与运行时，不包含用户数据。
-7. 本包适用于 ${variant}。候选尚未通过真实 Chrome 全功能验收，不应替代正式版。
+7. 本包适用于 ${variant}。真实渠道和客户端待验收，请先使用虚构内容，不要替换正式版。
+8. 个人设置 → Agent 接入。通用 MCP 客户端命令选择本包 runtime/bin/node，
+   参数用本包 workbench/database/agent-mcp.mjs 的绝对路径。端口为 ${port}。
+   使用设置页的临时授权，先只读，完成后撤销。不要分享凭证。
+9. AI 听记依赖外部提交，未开启自主拉取或跨设备同步。经典入口仅用于界面回退。
+10. 详细步骤见随包 docs/QUICKSTART.md。
 GUIDE
+mkdir -p "$package/docs" "$package/integrations/deepseek-harness"
+install -m 644 "$project/docs/QUICKSTART.md" "$project"/docs/V1.6-*.md "$package/docs/"
+install -m 644 "$project/integrations/deepseek-harness/README.md" "$package/integrations/deepseek-harness/"
+mkdir -p "$workbench/integrations/deepseek-harness"
+install -m 644 "$project"/integrations/deepseek-harness/{server,workspace-bridge}.mjs "$workbench/integrations/deepseek-harness/"
 # Verify both modes in fresh ephemeral test workspaces before packaging.
 "$package/启动牛马罗盘验收版.command" --self-test
 "$package/启动经典界面（验收回退）.command" --self-test

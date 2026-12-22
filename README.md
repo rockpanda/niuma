@@ -8,21 +8,22 @@
 
 | 本机版本 | 怎么打开 | 适合做什么 |
 | --- | --- | --- |
-| 1.4.0 正式版 | 桌面「启动牛马罗盘.command」，端口 65432 | 日常任务、项目、听记、日报和周报 |
+| 1.6.0 正式版 | 桌面「启动牛马罗盘.command」，端口 65432 | 日常任务、项目、听记、日报和周报 |
 | 1.5.0-rc.1 独立验收版 | 验收包内「启动牛马罗盘验收版.command」，端口 64154 | 试用消息补判、后台归类、归类撤回与 AI 调用记录。首次启动为空库 |
+| 1.6.0-rc.1 联合验收版 | 双击包内「启动牛马罗盘验收版.command」，端口 64156 | 同时验收 1.5 自动化、1.6 Agent 与渠道。独立持久空库，未替换正式版 |
 | 1.6 开发版 | 双击[试用牛马罗盘1.6.command](试用牛马罗盘1.6.command) · [使用说明](docs/V1.6-LOCAL-TRYOUT.md) | 个人设置 → Agent 接入。给 Harness 或其他 MCP 客户端单独授权 |
 
-想在 Harness 里说「帮我查今天到期的任务」时，请用 1.6。现有 1.4 桌面入口和已打包的 1.5 验收版没有「Agent 接入」。各工作区独立，试用版不会自动带入日常任务。
+想在 Harness 里说「帮我查今天到期的任务」时，请用 1.6。历史 1.4 桌面入口和已打包的 1.5 验收版没有「Agent 接入」。各工作区独立，试用版不会自动带入日常任务。
 
 [版本记录](CHANGELOG.md) · [开发进度](docs/RELEASE-PLAN.md) · [消息接入与听记](docs/V1.6-CHANNELS.md) · [工具接口与权限](docs/V1.6-AGENT-TOOLS.md)
 
 ## 本机版本与维护说明
 
-### 本地正式版 v1.4.0（Apple Silicon）
+### 本地正式版 v1.6.0（Apple Silicon）
 
-双击桌面「启动牛马罗盘.command」打开 65432 工作台。沿用原本地正式工作区，保留 1.3.19 程序用于回退。新入口只加载 Vue Router 构建产物。正式包使用本机签名，未经 Apple 公证。
+双击桌面「启动牛马罗盘.command」打开 65432 工作台。沿用原本地正式工作区，保留 1.4.0 程序用于回退。新入口只加载 Vue Router 构建产物。正式包使用本机签名，未经 Apple 公证。
 
-以下为维护者构建步骤，日常使用无需执行。请从目标版本对应的源码构建，当前开发分支包含未发布的 1.6 功能。构建需 Node.js 24+ 和独立 ARM64 运行时目录（含 bin/node 和 LICENSE）。
+以下为维护者构建步骤，日常使用无需执行。请从目标版本对应的源码构建，个人本机版本使用 Git 标签 `1.6.0`。真实渠道、模型和第三方客户端未完成实机验收。构建需 Node.js 24+ 和独立 ARM64 运行时目录（含 bin/node 和 LICENSE）。
 
 ```sh
 npm --prefix frontend ci
@@ -33,6 +34,8 @@ node --test
 NIUMA_LOCAL_RELEASE=1 bash desktop/macos/build-rc.sh releases /path/to/NODE_RUNTIME
 ```
 
+本机包为 `releases/Niuma-Compass-Local-1.6.0-macOS-AppleSilicon.zip`。安装后保存正在编辑的内容，再双击原启动器即可切换。已有正式工作区无需导入。校验值见[发布记录](docs/ENGINEERING-ROADMAP.md)。保留旧版压缩包后可用 `node integrations/deepseek-harness/check-acceptance.mjs --local` 复测两个正式版本的升级与回退。
+
 ### 自动报告与提醒
 
 - 正式本地服务增加独立的 AI 日报/周报后台调度：计划保存后，在个人设置单独确认已配置模型、模板与微信绑定的自动发送授权。修改上述授权条件后重新确认；停止自动发送不删除计划。
@@ -40,9 +43,9 @@ NIUMA_LOCAL_RELEASE=1 bash desktop/macos/build-rc.sh releases /path/to/NODE_RUNT
 - 提醒与运行只读展示计划与实际运行回执；AI 日报获授权且与简报同时间时才替代普通简报，不改原任务提醒规则。Mac 服务须在线；错过的时点不自动补发。已有人工报告草稿时不覆盖、不自动发送该期。
 - 升级不自动授予发送权限。发布条件和未验收事项见 [版本开发任务清单](docs/RELEASE-PLAN.md)。
 
-### v1.5.0-rc.1 本机验收
+### v1.6.0-rc.1 本机验收
 
-本机 Apple Silicon 包为 `releases/Niuma-Compass-1.5.0-rc.1-macOS-AppleSilicon.zip`。解压后双击「启动牛马罗盘验收版.command」。试用方法见[自动化指南](docs/QUICKSTART.md#automation)。无需切换正式版启动文件。
+本机 Apple Silicon 包为 `releases/Niuma-Compass-1.6.0-rc.1-macOS-AppleSilicon.zip`。解压后双击「启动牛马罗盘验收版.command」。试用方法见[自动化指南](docs/QUICKSTART.md#automation)。无需切换正式版启动文件。
 
 维护者复现验收构建时，先选定对应版本源码，确保输出目录没有同名产物。NODE_RUNTIME 目录须包含 bin/node 和 LICENSE。
 
@@ -51,6 +54,8 @@ npm --prefix frontend run build
 npm --prefix frontend run test:layout
 bash desktop/macos/build-acceptance.sh releases /path/to/NODE_RUNTIME
 ```
+
+在 Mac 上准备上述验收 ZIP 和 1.4.0 正式 ZIP（均放在 `releases/`），并安装 Harness 目录的锁定依赖后，执行 `node integrations/deepseek-harness/check-acceptance.mjs`。脚本将两个包解压到临时目录，用虚构任务核对升级、回退、双向 JSON 恢复、MCP 与 Harness 授权和去重。运行结束会清理临时目录，不读取日常数据库。
 
 ### Mac 固定启动文件
 
