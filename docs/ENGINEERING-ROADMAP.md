@@ -8,7 +8,7 @@
 
 ### v1.6.0 个人本机正式发布（2026-12-22，R15-09、R16-02/04/07、R14-03）
 
-Codex 在 `integration/workbench-sqlite` 基于 `fd4c5f7` 集成，发布标签 `1.6.0`。按用户确认将 1.5 与 1.6 合并为单人本机版本，不对外分发。macOS Apple Silicon 自签名包 `Niuma-Compass-Local-1.6.0-macOS-AppleSilicon.zip`，构建号 16000，SHA-256 为 `fd78541d3956d6575b2e7dceb5e4db1a1476bdbb0ef5bbc723ca88b5da34d7f8`。未做 Apple 公证。固定桌面入口已指向 1.6.0，端口 65432 不变。已在本机备份数据库、工作区标记及附件，检查数据库完整性和外键，保留 1.4.0 程序。无需手工迁移，不修改既有授权。
+Codex 在 `integration/workbench-sqlite` 基于 `fd4c5f7` 集成，发布标签 `1.6.0` 对应提交 `5ef2d4a`。按用户确认将 1.5 与 1.6 合并为单人本机版本，不对外分发。macOS Apple Silicon 自签名包 `Niuma-Compass-Local-1.6.0-macOS-AppleSilicon.zip`，构建号 16000，SHA-256 为 `fd78541d3956d6575b2e7dceb5e4db1a1476bdbb0ef5bbc723ca88b5da34d7f8`。未做 Apple 公证。固定桌面入口已指向 1.6.0，端口 65432 不变。已在本机备份数据库、工作区标记及附件，检查数据库完整性和外键，保留 1.4.0 程序。无需手工迁移。安装阶段只更新启动器指向，运行中的旧服务在下次打开启动器时切换。见[版本切换和备份](QUICKSTART.md#upgrade)。
 
 Node 24.22.3 下 385 项及 SDK 5 项通过，Vue 类型检查和构建、布局、SQLite 工作台和报告浏览器测试通过。解压后校验签名、版本和正式 Router Chrome 入口，安装前后启动器自检通过。使用两份正式 ZIP 和合成数据验证 1.4 → 1.6 → 1.4 → 1.6、JSON 双向恢复、SDK 只读与写入、即时撤权及重复调用去重。未验证实际模型、第三方客户端、真实账号消息收发及定时送达，后续单独跟踪。无数据库结构变更，未开放跨设备同步或自主拉取听记。
 
