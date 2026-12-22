@@ -53,7 +53,7 @@ async function request(fetcher,origin,path,{body,token,signal,timeout=35000}={})
   return payload;
 }
 
-export function createWeixin({store,fetcher,receive}) {
+export function createWeixin({store,fetcher,receive,receiveBatch,afterReceive}) {
   let binding,reader,timer,sending;
   let state=store.read().weixin?'connecting':'unbound';
   function status() {
@@ -87,10 +87,15 @@ export function createWeixin({store,fetcher,receive}) {
         if(signal.aborted) return;
         if(response.msgs!=null&&!Array.isArray(response.msgs)) throw Error('消息格式无效');
         const cursor=nonempty(response.get_updates_buf)?response.get_updates_buf:account.cursor;
+        let scopedAdded;
         if(response.msgs?.length||cursor!==account.cursor) {
+          scopedAdded=receiveBatch?await receiveBatch({user:account.user,bot:account.bot},response.msgs??[],signal):null;
+          if(signal.aborted)return;
+          const current=store.read().weixin;
+          if(!current||current.token!==account.token||current.bot!==account.bot||current.user!==account.user)return;
           store.write(next=>{
-            const added=receive(next,response.msgs??[]);
-            for(const msg of response.msgs??[]) {
+            const added=receiveBatch?scopedAdded.added:receive(next,response.msgs??[]);
+            for(const msg of receiveBatch?scopedAdded.context:(response.msgs??[])) {
               if(msg?.message_type!==1||msg.from_user_id!==account.user||msg.group_id||msg.delete_time_ms||
                 (msg.to_user_id&&msg.to_user_id!==account.bot)||!nonempty(msg.context_token)||msg.context_token.length>4096) continue;
               const stamp=Number(msg.create_time_ms)||0;
@@ -103,6 +108,9 @@ export function createWeixin({store,fetcher,receive}) {
           });
         }
         state='connected';
+        // Bound replies can use the first message's newly stored context.
+        if(afterReceive&&scopedAdded&&!signal.aborted)await afterReceive(scopedAdded,signal).catch(()=>{});
+        if(signal.aborted)return;
         delay=1000;
         const requested=Number(response.longpolling_timeout_ms);
         if(requested>0) timeout=Math.max(10000,Math.min(120000,requested+5000));

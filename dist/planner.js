@@ -7,7 +7,7 @@ const emptyRule={name:"",query:"",list:"all",state:"all",priority:"all",tag:"",d
 const dateRules={all:"所有日期",today:"今天",week:"最近 7 天",late:"已逾期",none:"无日期",range:"自定义区间"};
 const stateRules={all:"全部状态",open:"未完成",...stages};
 const rules=()=>data.customFilters??[];
-const presetRules=new Map([
+const presetRules=new Map(globalThis.NiumaBoardUI?.presetFilters?.()??[
   ["open",{name:"待完成",state:"open"}],
   ["high",{name:"高优先级待办",state:"open",priority:"high"}],
   ["late",{name:"已逾期",dateMode:"late"}],
@@ -18,10 +18,13 @@ const presetRules=new Map([
 const savedFilterValue=id=>"saved:"+id;
 const savedRule=value=>rules().find(rule=>savedFilterValue(rule.id)===value);
 const selectedRule=value=>presetRules.get(value)??savedRule(value);
-function filterOptions(value,calendar=false) {
+function plannerFilterEntries(calendar=false) {
   const presets=[...presetRules].filter(([,rule])=>!calendar||rule.dateMode!=="none");
-  return options([["","全部任务"],...presets.map(([id,rule])=>[id,rule.name]),
-    ...rules().map(rule=>[savedFilterValue(rule.id),rule.name])],value);
+  return [["","全部任务"],...presets.map(([id,rule])=>[id,rule.name]),
+    ...rules().map(rule=>[savedFilterValue(rule.id),rule.name])];
+}
+function filterOptions(value,calendar=false) {
+  return options(plannerFilterEntries(calendar),value);
 }
 const listChoices=selected=>[["all","全部清单"],["inbox","收集箱"],...data.lists.map(l=>["list:"+l.id,l.name+(l.deletedAt?"（历史移除）":l.archivedAt?"（已归档）":"")]),
   ...(selected.startsWith("list:")&&!listFor(selected.slice(5))?[[selected,"已删除的清单"]]:[])];
@@ -34,6 +37,8 @@ const clockLabel=m=>String(Math.floor(m/60)).padStart(2,"0")+":"+String(m%60).pa
 const plannerButton=(label,id,glyph)=>listButton(label,id,glyph);
 function ruleMatches(t,rule) {
   if(!rule) return true;
+  const shared=globalThis.NiumaBoardUI?.calendarRuleMatches;
+  if(shared)return shared(t,rule,currentDay(),listName(t.list));
   const today=currentDay();
   const query=rule.query.trim().toLocaleLowerCase();
   const tag=rule.tag.trim().toLocaleLowerCase();
@@ -104,6 +109,8 @@ function daySummary(day,items) {
       '<p class="tool-empty">这个日期没有符合筛选的任务。</p>')+'</section>';
 }
 function intervalOnDay(t,day) {
+  const shared=globalThis.NiumaBoardUI?.calendarInterval;
+  if(shared)return shared(t,day);
   if((!t.time&&!t.startTime)||!taskOnDay(t,day)) return null;
   if(!t.startDate||!t.date||t.startDate===t.date&&(!t.startTime||!t.time)) {
     const start=minuteOf(t.startTime||t.time);
@@ -113,6 +120,8 @@ function intervalOnDay(t,day) {
     end:day===t.date&&t.time?minuteOf(t.time):1440,point:false};
 }
 function placeIntervals(items,day) {
+  const shared=globalThis.NiumaBoardUI?.placeCalendarIntervals;
+  if(shared)return shared(items,day);
   const lanes=[];
   const events=items.flatMap(t=>{
     const interval=intervalOnDay(t,day);
@@ -142,6 +151,26 @@ function plannerTimeline() {
         '<strong>'+esc(e.t.title)+'</strong><small>'+dateText+'</small></button>';
     }).join("")+'</div></div></div>'+daySummary(day,items);
 }
+// Vue consumes data only; the existing delegated actions remain the authority.
+function calendarPlanningModel(kind) {
+  if(plannerFilter&&!selectedRule(plannerFilter)) plannerFilter="";
+  const day=plannerDay, items=plannerTasks(day), label=dateLabel(day), date=parseDate(day);
+  const common={kind,day,dayLabel:label,glyph:"calendar",tone:"planning",bounds:[calendarMin,calendarMax],
+    filter:plannerFilter,filters:plannerFilterEntries(true).map(([id,label])=>({id,label})),
+    tasks:items.map(t=>planningSmallTask(t,scheduleLabel(t)))};
+  if(kind==="month") return {...common,title:"日历月视图",summary:date.getFullYear()+" 年 "+(date.getMonth()+1)+" 月",
+    days:monthDays(day).map(current=>{
+      if(!dateInBounds(current)) return {day:"",label:"",inMonth:false,today:false,tasks:[]};
+      const tasks=plannerTasks(current);
+      return {day:current,label:dateLabel(current)+"，"+tasks.length+"项任务",inMonth:current.slice(0,7)===day.slice(0,7),
+        today:current===currentDay(),tasks:tasks.map(t=>planningSmallTask(t,scheduleLabel(t)))};
+    })};
+  const {events,laneCount}=placeIntervals(items,day);
+  return {...common,title:"日历时间轴",summary:label,laneCount,
+    allDay:items.filter(t=>!intervalOnDay(t,day)).map(t=>planningSmallTask(t,scheduleLabel(t))),
+    events:events.map(({t,start,end,point,lane})=>({task:planningSmallTask(t,scheduleLabel(t)),start,end,lane,
+      label:point?(t.startTime||t.time):clockLabel(start)+"–"+clockLabel(end)}))};
+}
 function movePlannerDay(delta) {
   if(view==="timeline") return addDays(plannerDay,delta);
   const d=parseDate(plannerDay),year=d.getFullYear(), month=d.getMonth()+delta;
@@ -164,14 +193,38 @@ function filterPanel() {
     '<span class="filter-result-count">'+rows.length+' 项任务</span></div>'+
     '<div class="task-group">'+(rows.map(taskHtml).join("")||'<p class="empty">没有符合条件的任务。</p>')+'</div>';
 }
+function filterPlanningModel() {
+  const rule=selectedRule(filterId);
+  return {kind:"filters",title:"筛选器",summary:"选择常用筛选，或保存自定义条件供日历复用。",
+    glyph:"filter",tone:"neutral",filter:rule?filterId:"",editable:Boolean(savedRule(filterId)),
+    filters:plannerFilterEntries().map(([id,label])=>({id,label})),
+    tasks:activeTasks().filter(task=>ruleMatches(task,rule)).sort(compareTasks).map(planningWeekTask)};
+}
 function editRule(r) {
-  const rule=r??emptyRule;
-  modal(r?"编辑筛选器":"新建筛选器",'<form id="custom-filter-form"><div class="fields">'+
+  const rule=r??(globalThis.NiumaBoardUI?.emptyFilter?.()??emptyRule);
+  const title=r?"编辑筛选器":"新建筛选器",ui=globalThis.NiumaBoardUI;
+  const priorityOptions={all:"所有优先级",...Object.fromEntries(Object.entries(priorities).map(([k,v])=>[k,v[0]]))};
+  if(typeof ui?.renderWorkbenchFilterForm==="function"&&typeof ui?.unmountWorkbenchFilterForm==="function") {
+    modal(title,'<div data-vue-filter-form style="display:contents"></div>');
+    const target=dialog.querySelector("[data-vue-filter-form]");
+    ui.renderWorkbenchFilterForm(target,ui.filterFormModel?.(rule,data.lists,Boolean(r))??{rule,editing:Boolean(r),selects:[
+      {name:"list",label:"所属清单",options:listChoices(rule.list)},
+      {name:"state",label:"状态",options:Object.entries(stateRules)},
+      {name:"priority",label:"优先级",options:Object.entries(priorityOptions)},
+      {name:"dateMode",label:"日期范围",options:Object.entries(dateRules)}
+    ]});
+    const closeFilter=()=>{
+      if(dialog.open&&target.isConnected) return;
+      dialog.removeEventListener("close",closeFilter);
+      ui.unmountWorkbenchFilterForm(target);
+    };
+    dialog.addEventListener("close",closeFilter);
+  } else modal(title,'<form id="custom-filter-form"><div class="fields">'+
     field("筛选器名称",'<input name="name" required maxlength="40"'+attr("value",rule.name)+'>',true)+
     field("关键词",'<input name="query" maxlength="100"'+attr("value",rule.query)+'>')+
     field("标签（精确匹配）",'<input name="tag" maxlength="100"'+attr("value",rule.tag)+'>')+
     field("所属清单",'<select name="list">'+options(listChoices(rule.list),rule.list)+'</select>')+
-    selectField("状态","state",stateRules,rule.state)+selectField("优先级","priority",{all:"所有优先级",...Object.fromEntries(Object.entries(priorities).map(([k,v])=>[k,v[0]]))},rule.priority)+
+    selectField("状态","state",stateRules,rule.state)+selectField("优先级","priority",priorityOptions,rule.priority)+
     selectField("日期范围","dateMode",dateRules,rule.dateMode)+
     '<div class="fields full" id="custom-filter-dates"'+(rule.dateMode==="range"?"":" hidden")+'>'+
     field("区间起始日",'<input type="date" name="from" min="1900-01-01" max="9999-12-31"'+attr("value",rule.from??"")+'>')+
@@ -194,12 +247,21 @@ function editRule(r) {
     if(f.dateMode.value==="range"&&f.from.value&&f.to.value&&f.from.value>f.to.value) return reportInput(f.to,"结束日期应晚于或等于起始日期");
     const next={id:r?.id??uid(),name:f.name.value.trim(),query:f.query.value.trim(),tag:f.tag.value.trim(),list:f.list.value,
       state:f.state.value,priority:f.priority.value,dateMode:f.dateMode.value,from:f.dateMode.value==="range"?f.from.value:"",to:f.dateMode.value==="range"?f.to.value:"",milestone:f.milestone.checked,attachment:f.attachment.checked};
+    if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) {
+      const {id,...fields}=next;
+      return runWorkbenchSqliteMutation("/api/filters/save",globalThis.NiumaBoardUI?.filterWrite?.(fields,r)??{...fields,...(r?{id:r.id,expectedRevision:r.revision}:{})},"已保存筛选器",{
+        onSaved:result=>{filterId=savedFilterValue(result.filter.id);if(form.isConnected)dialog.close();}
+      });
+    }
     data.customFilters=[...rules().filter(x=>x.id!==next.id),next];
     filterId=savedFilterValue(next.id);
     dialog.close();
     persist("已保存筛选器");
   };
   if(r) $("delete-custom-filter").onclick=()=>{
+    if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite())return runWorkbenchSqliteMutation("/api/filters/delete",{id:r.id,expectedRevision:r.revision},"已删除筛选器",{
+      onSaved:()=>{filterId="";if(plannerFilter===savedFilterValue(r.id))plannerFilter="";if(form.isConnected)dialog.close();}
+    });
     data.customFilters=rules().filter(x=>x.id!==r.id);
     filterId="";
     if(plannerFilter===savedFilterValue(r.id)) plannerFilter="";
@@ -224,7 +286,7 @@ function readRange(form,t) {
   else delete t.startTime;
   return true;
 }
-const reminderSlots={start:"开始时",due:"截止时",at:"指定时间","5":"截止前 5 分钟","10":"截止前 10 分钟","30":"截止前 30 分钟","60":"截止前 1 小时","1440":"截止前 1 天","10080":"截止前 1 周"};
+const reminderSlots=globalThis.NiumaBoardUI?.taskReminderOptions?Object.fromEntries(globalThis.NiumaBoardUI.taskReminderOptions.map(({value,label})=>[value,label])):{start:"开始时",due:"截止时",at:"指定时间","5":"截止前 5 分钟","10":"截止前 10 分钟","30":"截止前 30 分钟","60":"截止前 1 小时","1440":"截止前 1 天","10080":"截止前 1 周"};
 const taskReminders=t=>t.reminders??(t.reminder&&t.reminder!=="none"?[{id:"legacy",kind:t.reminder,at:""}]:[]);
 const hasReminders=t=>Boolean(taskReminders(t).length||(t.steps??[]).some(s=>s.alert));
 function reminderRow(r={id:uid(),kind:"due",at:""}) {
@@ -261,8 +323,13 @@ function taskAlerts(t) {
   return alerts.filter(a=>Number.isFinite(a.at));
 }
 let shownAlerts=new Set();
-const alertSeen=a=>Object.hasOwn(data.reminded,a.id)||(a.legacy&&Object.hasOwn(data.reminded,a.legacy));
-const allAlerts=()=>activeTasks().flatMap(taskAlerts);
+const sqliteRemindersEnabled=()=>typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite();
+const alertSeen=a=>sqliteRemindersEnabled()?a.readAt!=null:Object.hasOwn(data.reminded,a.id)||(a.legacy&&Object.hasOwn(data.reminded,a.legacy));
+const allAlerts=()=>{
+  if(!sqliteRemindersEnabled())return activeTasks().flatMap(taskAlerts);
+  const tasks=new Map(activeTasks().map(task=>[task.id,task]));
+  return (data.sqliteReminders??[]).flatMap(row=>{const task=tasks.get(row.taskId);return task?[{...row,task,context:row.kind==="step"?task.title:"任务提醒"}]:[];});
+};
 function drawAlerts() {
   const n=allAlerts().filter(a=>a.at<=Date.now()&&!alertSeen(a)).length;
   const button=$("reminder-open");
@@ -270,7 +337,18 @@ function drawAlerts() {
 }
 function alertCenter() {
   const items=allAlerts().sort((a,b)=>a.at-b.at);
-  modal("提醒中心",'<p class="settings-note reminder-note">页面打开时检查提醒。只设日期的任务默认按 09:00 计算。</p>'+
+  const ui=globalThis.NiumaBoardUI;
+  if(typeof ui?.renderReminderOrganizer==="function") {
+    modal("提醒中心",'<div data-vue-reminders style="display:contents"></div>');
+    ui.renderReminderOrganizer(dialog.querySelector("[data-vue-reminders]"),{
+      rows:items.map((a,i)=>{
+        const when=new Date(a.at),status=alertSeen(a)?"已读":a.at<=Date.now()?"已到期":"待提醒";
+        const time=sqliteRemindersEnabled()?when.toLocaleString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false}):shortDate(dateKey(when))+" "+when.toLocaleTimeString("zh-CN",{hour:"2-digit",minute:"2-digit",hour12:false});
+        return {id:a.id,taskId:a.task.id,title:a.title,sendIndex:sqliteRemindersEnabled()?undefined:i,readAttribute:status==="已到期"?"alert":undefined,
+          detail:a.context+" · "+time+" · "+status};
+      }),note:sqliteRemindersEnabled()?"按北京时间计算。仅在工作台显示，本联调版不发送微信或钉钉。":"页面打开时检查提醒。只设日期的任务默认按 09:00 计算。",empty:"暂无提醒",grouped:true
+    });
+  } else modal("提醒中心",'<p class="settings-note reminder-note">页面打开时检查提醒。只设日期的任务默认按 09:00 计算。</p>'+
     (items.map((a,i)=>{
       const when=new Date(a.at), status=alertSeen(a)?"已读":a.at<=Date.now()?"已到期":"待提醒";
       return '<div class="reminder-row"><button class="result" data-task="'+esc(a.task.id)+'"><strong>'+esc(a.title)+'</strong><small>'+
@@ -427,16 +505,23 @@ function attachmentFields() {
     '<label class="file-picker"><input id="editor-file-add" type="file" multiple>选择附件</label></div>'+
     '<div id="editor-files"></div><small>单个文件不超过 50 MB。</small></div>';
 }
-function bindFiles(form,t) {
-  const draft={kept:[...(t.attachments??[])],added:[]};
+function bindFiles(form,t,{readOnly=false}={}) {
+  const draft={kept:[...(t.attachments??[])],original:[...(t.attachments??[])],added:[]};
   attachmentEditor.set(form,draft);
   const host=$("editor-files"), input=$("editor-file-add");
+  const ui=globalThis.NiumaBoardUI;
   const draw=()=>{
-    host.innerHTML=[...draft.kept,...draft.added].map(a=>'<div class="attachment-row"><button class="result" type="button"'+attr("data-download-file",a.id)+
+    const files=[...draft.kept,...draft.added];
+    if(typeof ui?.renderWorkbenchTaskAttachments==="function") {
+      ui.renderWorkbenchTaskAttachments(host,files.map(({id,name,size})=>({id,name,sizeLabel:fileSize(size)})),readOnly);
+      return;
+    }
+    host.innerHTML=files.map(a=>'<div class="attachment-row"><button class="result" type="button"'+attr("data-download-file",a.id)+
       '><strong>'+esc(a.name)+'</strong><small>'+fileSize(a.size)+'</small></button>'+
-      '<button type="button" class="icon-btn"'+attr("data-remove-file",a.id)+' aria-label="移除附件">'+icon("close")+'</button></div>').join("");
+      (readOnly?"":'<button type="button" class="icon-btn"'+attr("data-remove-file",a.id)+' aria-label="移除附件">'+icon("close")+'</button>')+'</div>').join("");
   };
   input.onchange=()=>{
+    if(readOnly)return;
     const selected=[...input.files];
     const eligible=selected.filter(f=>f.size<=fileLimit);
     if(eligible.length!==selected.length) toast("超过 50 MB 的文件已跳过");
@@ -448,18 +533,48 @@ function bindFiles(form,t) {
     const button=event.target.closest("button");
     if(!button) return;
     const {removeFile,downloadFile}=button.dataset;
-    if(removeFile) {
+    if(removeFile&&!readOnly) {
       draft.added=draft.added.filter(a=>a.id!==removeFile);
       draft.kept=draft.kept.filter(a=>a.id!==removeFile);
       draw();
     }
     if(downloadFile) {
       const item=[...draft.kept,...draft.added].find(a=>a.id===downloadFile);
-      try {if(item) downloadBlob(item.blob??await readFile(item.id),item.name);}
+      try {if(item) downloadBlob(item.blob??(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()?await workbenchSqliteDownload(item.id):await readFile(item.id)),item.name);}
       catch(error) {toast(error.message);}
     }
   };
   draw();
+  if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) {
+    const hint=host.parentElement.querySelector(":scope > small");
+    if(workbenchSqliteState.attachmentFiles) {
+      if(hint)hint.textContent="单个文件不超过 50 MB，每次保存最多 20 个、200 MB。";
+    } else {
+      for(const button of host.querySelectorAll("button")) {button.disabled=true;button.title="当前预览未启用附件文件服务";}
+      input.disabled=true;
+      if(hint)hint.textContent="已有附件信息随数据迁移；当前预览未启用文件读写。";
+    }
+  }
+}
+async function prepareSqliteAttachments(form) {
+  const draft=attachmentEditor.get(form);
+  if(!draft||!workbenchSqliteState.attachmentFiles||!draft.added.length&&draft.kept.length===draft.original.length)return null;
+  if(draft.added.length>20||draft.added.reduce((sum,file)=>sum+file.size,0)>200*1024*1024)throw Error("待保存附件过多，请分批保存（最多 20 个、200 MB）");
+  const add=[],keep=draft.kept.map(file=>file.id);
+  const controls=[form.querySelector("#editor-file-add"),...form.querySelectorAll("#editor-files button")].filter(Boolean);
+  const states=controls.map(control=>control.disabled);
+  controls.forEach(control=>control.disabled=true);
+  const release=async()=>{
+    for(const token of add)try{await workbenchSqliteRequest("/api/attachments/discard",{token});}catch{/* bounded server staging expires even if disconnected */}
+    controls.forEach((control,i)=>control.disabled=states[i]);
+  };
+  try{
+    for(const file of draft.added) {
+      if(!form.isConnected||!dialog.open)throw Error("任务详情已关闭，未保存附件");
+      add.push(await workbenchSqliteUpload(file));
+    }
+    return {edit:{keep,add},release};
+  }catch(error){await release();throw error;}
 }
 async function saveEditor(form,next) {
   readReminders(form,next);
@@ -532,10 +647,10 @@ planner={
   },
   scheduleLabel,
   attachmentBadge:t=>t.attachments?.length?'<span class="tag">附件 '+t.attachments.length+'</span>':"",
-  rangeFields,readRange,reminderFields,readStep,stepReminderField,hasReminders,record,recordSave,repeatTask,
+  rangeFields,readRange,reminderFields,readStep,stepReminderField,hasReminders,record,recordSave,repeatTask,prepareSqliteAttachments,
   attachmentFields,activityFields,
-  bindTaskFields:(form,t)=>{bindReminders();bindFiles(form,t);},
-  saveEditor,exportBackup,restoreAttachments,validData:validPlannerData,
+  bindTaskFields:(form,t,options={})=>{if(!options.readOnly)bindReminders();bindFiles(form,t,options);},
+  readReminders,saveEditor,exportBackup,restoreAttachments,validData:validPlannerData,
   syncFiles:attachedFiles,syncReadFile:readFile,syncWriteFiles:writeFiles,
   needsDate:form=>[...form.querySelectorAll(".reminder-kind")].some(x=>!["at","start"].includes(x.value)),
   renderReminderButton:drawAlerts,reminderList:alertCenter,checkReminders:scanAlerts
@@ -563,6 +678,10 @@ document.addEventListener("click",event=>{
   if(b.id==="new-custom-filter") editRule();
   if(b.id==="edit-custom-filter") editRule(savedRule(filterId));
   if(a.readAlert) {
+    if(sqliteRemindersEnabled()) {
+      void runWorkbenchSqliteMutation("/api/task-reminders/read",{id:a.readAlert},"已标为已读").then(ok=>{if(ok&&dialog.open&&dialog.querySelector("[data-vue-reminders]"))alertCenter();});
+      return;
+    }
     data.reminded[a.readAlert]=Date.now();
     persist();
     alertCenter();
@@ -573,7 +692,14 @@ scanAlerts();
 
 // Keep the original form controls as the source of truth for values and validation.
 function setupSharedControls() {
-  const fields='select:not([multiple]):not([size]),input[type="date"],input[type="time"],input[type="datetime-local"]';
+  // The formal Vue bundle owns visible controls; native elements retain form
+  // identity and events until their page is moved to the typed application.
+  if(typeof globalThis.NiumaBoardUI?.installVueNativePickers==="function") {
+    globalThis.NiumaBoardUI.installVueNativePickers(toast);
+    return;
+  }
+  // Standalone legacy/test fallback only when the Vue bundle is unavailable.
+  const fields='select:not([multiple]):not([size]):not([data-vue-control]),input[type="date"],input[type="time"],input[type="datetime-local"]';
   const controls=new WeakMap();
   let active;
   let nextId=0;
@@ -659,6 +785,12 @@ function setupSharedControls() {
   function place(state) {
     const {panel,button,source}=state;
     if(!button.isConnected) return;
+    const placePicker=globalThis.NiumaBoardUI?.placeWorkspacePicker;
+    if(typeof placePicker==="function") {
+      const select=source.type==="select-one";
+      if(!placePicker(button,panel,{minWidth:select?168:310,maxHeight:select?290:480,alignEnd:source.dataset.pickerAlign==="end"}))close();
+      return;
+    }
     const anchor=button.getBoundingClientRect();
     const viewport=window.visualViewport;
     const viewportLeft=viewport?.offsetLeft??0, viewportTop=viewport?.offsetTop??0;

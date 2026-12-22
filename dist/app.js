@@ -1,5 +1,7 @@
 "use strict";
 
+globalThis.NiumaBoardUI?.mountOriginalWorkbenchShell?.();
+
 const icons = {
   mic:'<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3m-3 0h6"/>',
   folder:'<path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Zm0 3h18"/>',
@@ -43,7 +45,7 @@ const views = [
   ["today","今日","sun"], ["upcoming","最近 7 天","calendar"], ["inbox","收集箱","inbox"],
   ["all","全部任务","layers"], ["done","已完成","checkcircle"]
 ];
-const navModules = [
+const navModules = globalThis.NiumaBoardUI?.formalNavModules ?? [
   ["task",["hearing","im","today","upcoming","inbox","all","done","filters","matrix"]],
   ["project",["projects","board","week","month","templates","collab"]],
   ["knowledge",["notes","review","reports"]]
@@ -142,12 +144,19 @@ function validBackup(data) {
 }
 let lastWorkspaceValue;
 function read() {
+  if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) {
+    return {lists:[],projects:[],tasks:[],settings:{...defaults}};
+  }
   try {
     lastWorkspaceValue=localStorage.getItem(key);
     const cached=JSON.parse(lastWorkspaceValue);
     if(validBackup(cached)) return {...cached,settings:{...defaults,...cached.settings}};
   } catch {}
   const fresh=seed();
+  if(document.body?.dataset?.workbenchReview==="true") {
+    fresh.projects=[{id:"review-demo-project",name:"示例：云平台交付",status:"active",owner:"验收演示",summary:"这是合成项目，不包含真实业务数据。"}];
+    fresh.tasks.filter(t=>t.list==="project"||t.list==="poc").forEach(t=>t.projectId="review-demo-project");
+  }
   return isRemoteSyncWorkspace()||document.body?.dataset?.niumaDesktop==="true"?{...fresh,tasks:[]}:fresh;
 }
 let data = read();
@@ -230,6 +239,7 @@ function toast(message,undo) {
   toastTimer=setTimeout(()=>{node.hidden=true;},undo?7500:3800);
 }
 function saveWorkspace(workspace=data) {
+  if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) throw Error("不能将联调数据写入旧浏览器存储");
   const value=JSON.stringify(workspace);
   const previous=lastWorkspaceValue;
   localStorage.setItem(key,value);
@@ -247,6 +257,7 @@ function saveWorkspace(workspace=data) {
   if(typeof localChanged==="function") localChanged();
 }
 function persist(message,undo) {
+  if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) return blockWorkbenchSqliteWrite();
   render();
   try {
     saveWorkspace();
@@ -273,13 +284,15 @@ const projectOptions = () => [["","未分配项目"],...(data.projects??[]).map(
 const listName = id => listFor(id)?.name ?? "收集箱";
 const listColor = id => listFor(id)?.color ?? "#a5a1b6";
 function taskOnDay(task,day) {
+  if(globalThis.NiumaBoardUI?.taskOnCalendarDay)return globalThis.NiumaBoardUI.taskOnCalendarDay(task,day);
   const first=task.startDate||task.date, last=task.date||task.startDate;
   return Boolean(first&&day>=first&&(day<last||day===last&&(day===first||task.time!=="00:00")));
 }
-const rowInToday = t => taskOnDay(t,today) || (!t.done && t.date && t.date < today) || (t.done && t.completedDate === today);
-const rowUpcoming = t => (t.date||t.startDate) >= today && (t.startDate||t.date) <= shifted(6);
-const completedInWorkspace=t=>!t.closedAt&&t.done&&!listFor(t.list)?.deletedAt;
+const rowInToday = t => globalThis.NiumaBoardUI?.taskInToday ? globalThis.NiumaBoardUI.taskInToday(t,today) : taskOnDay(t,today) || (!t.done && t.date && t.date < today) || (t.done && t.completedDate === today);
+const rowUpcoming = t => globalThis.NiumaBoardUI?.taskInUpcoming ? globalThis.NiumaBoardUI.taskInUpcoming(t,today,shifted(6)) : (t.date||t.startDate) >= today && (t.startDate||t.date) <= shifted(6);
+const completedInWorkspace=t=>globalThis.NiumaBoardUI?.completedInTaskScope ? globalThis.NiumaBoardUI.completedInTaskScope(t,listFor(t.list)) : !t.closedAt&&t.done&&!listFor(t.list)?.deletedAt;
 function scope(t) {
+  if(globalThis.NiumaBoardUI?.taskInWorkspaceScope)return globalThis.NiumaBoardUI.taskInWorkspaceScope(t,listFor(t.list),{view,today,through:shifted(6),selectedDate});
   if(t.closedAt) return !listFor(t.list)?.deletedAt&&(view==="all"||view==="list:"+t.list);
   if(view.startsWith("list:")) return t.list===view.slice(5);
   if(view==="done") return completedInWorkspace(t);
@@ -329,6 +342,19 @@ function keepCurrentNavInView(nav=$("sidebar-navigation")) {
   if(target.bottom>frame.bottom-5) nav.scrollTop+=target.bottom-frame.bottom+5;
   else if(target.top<frame.top+5) nav.scrollTop-=frame.top-target.top+5;
 }
+const coreRegionOwners=new WeakMap();
+function mountWorkbenchCore(id,model) {
+  const ui=globalThis.NiumaBoardUI,host=$(id);
+  if(!host) return false;
+  if(typeof ui?.renderWorkbenchCore!=="function") {
+    coreRegionOwners.get(host)?.unmountWorkbenchCore?.(host);
+    coreRegionOwners.delete(host);
+    return false;
+  }
+  coreRegionOwners.set(host,ui);
+  ui.renderWorkbenchCore(host,model);
+  return true;
+}
 function renderNav() {
   const scrollArea=$("sidebar-navigation");
   const scrollTop=scrollArea?.scrollTop??0;
@@ -345,23 +371,47 @@ function renderNav() {
     im:advanced?.imNavCount?.(),
     all:tasks.filter(t=>!t.done).length, done:data.tasks.filter(completedInWorkspace).length
   };
+  const ui=globalThis.NiumaBoardUI;
+  const vueNavigation=typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()&&typeof ui?.renderWorkbenchNavigation==="function";
+  const groups=[];
   for(const [group,ids] of navModules) {
     const active=ids.includes(currentEntry)||(group==="task"&&(inList||view==="date"));
     const section=$(group+"-module");
-    section.toggleAttribute("data-current",active);
-    if(active&&viewChanged) section.open=true;
-    $(group+"-nav").innerHTML=ids.map(id=>{
-      if(isRemoteSyncWorkspace()&&["im","hearing","collab"].includes(id)) return "";
+    const open=Boolean(section.open||active&&viewChanged);
+    const buttons=ids.flatMap(id=>{
+      if(isRemoteSyncWorkspace()&&["im","hearing","collab"].includes(id)||
+        id==="collab"&&typeof isLocalDesktopLaunch==="function"&&isLocalDesktopLaunch())return [];
       const entry=views.find(row=>row[0]===id)??advanced?.viewEntry(id);
-      if(!entry) return "";
+      if(!entry) return [];
       const [,label,glyph]=entry;
-      return button(id,id==="month"?"日历":label,icon(moduleGlyphs[id]??glyph),counts[id]);
-    }).join("");
+      const canonical=vueNavigation?ui.formalNavItem?.(id):undefined;
+      return [{id,label:canonical?.formalLabel??canonical?.label??(id==="month"?"日历":label),glyph:moduleGlyphs[id]??glyph,count:counts[id],current:currentEntry===id}];
+    });
+    if(vueNavigation) groups.push({id:group,label:{"task":"任务管理","project":"项目与排程","knowledge":"知识与复盘"}[group],open,current:active,buttons});
+    else {
+      section.toggleAttribute("data-current",active);
+      section.open=open;
+      if(!mountWorkbenchCore(group+"-nav",{kind:"nav",buttons})) {
+        $(group+"-nav").innerHTML=buttons.map(row=>button(row.id,row.label,icon(row.glyph),row.count)).join("");
+      }
+    }
   }
-  $("list-module").toggleAttribute("data-current",inList);
-  if(inList&&viewChanged) $("list-module").open=true;
-  $("list-nav").innerHTML=button("lists","清单管理",icon("layers"))+activeLists().map(l=>
-    button("list:"+l.id,l.name,'<i class="list-dot" style="color:'+l.color+'"></i>',tasks.filter(t=>!t.done&&t.list===l.id).length)).join("");
+  const listsOpen=Boolean($("list-module").open||inList&&viewChanged);
+  const listNav=[{id:"lists",label:"清单管理",glyph:"layers",current:currentEntry==="lists"},...activeLists().map(l=>({
+    id:"list:"+l.id,label:l.name,color:l.color,count:tasks.filter(t=>!t.done&&t.list===l.id).length,current:currentEntry==="list:"+l.id
+  }))];
+  if(vueNavigation) {
+    ui.renderWorkbenchNavigation(scrollArea,{groups,lists:{open:listsOpen,current:inList,buttons:listNav}});
+    // Native details can be changed by the existing keyboard/click adapter.
+    // Reconcile their open state even when virtual props have not changed.
+    for(const group of groups) $(group.id+"-module").open=group.open;
+    $("list-module").open=listsOpen;
+  } else {
+    $("list-module").toggleAttribute("data-current",inList);
+    $("list-module").open=listsOpen;
+    if(!mountWorkbenchCore("list-nav",{kind:"nav",buttons:listNav})) $("list-nav").innerHTML=listNav.map(l=>
+      button(l.id,l.label,l.glyph?icon(l.glyph):'<i class="list-dot" style="color:'+l.color+'"></i>',l.count)).join("");
+  }
   if(scrollArea?.clientHeight) {
     scrollArea.scrollTop=scrollTop;
     if(viewChanged) keepCurrentNavInView(scrollArea);
@@ -370,8 +420,14 @@ function renderNav() {
   $("profile-name").textContent=data.settings.name;
   $("avatar").textContent=data.settings.name===defaults.name?"工":[...data.settings.name][0];
   $("crumb-current").textContent=currentTitle();
+  const operationsLink=$("operations-nav-link");
+  if(vueNavigation&&operationsLink) {
+    if(view==="operations")operationsLink.setAttribute("aria-current","page");
+    else operationsLink.removeAttribute("aria-current");
+  }
 }
 $("sidebar-navigation").onclick=event=>{
+  if(event.target.closest("#add-list")?.id==="add-list"){toggleNav(false);listEditor();return;}
   const section=event.target.closest("summary")?.parentElement;
   if(!sidebarGroupIds.includes(section?.id)) return;
   event.preventDefault();
@@ -381,20 +437,20 @@ $("sidebar-navigation").onclick=event=>{
 $("sidebar-navigation").onscroll=saveSidebarState;
 const moduleAccents={
   today:"planning",upcoming:"planning",date:"planning",week:"planning",month:"planning",timeline:"planning",
-  inbox:"neutral",all:"neutral",filters:"neutral",done:"success",hearing:"hearing",
+  inbox:"neutral",all:"neutral",filters:"neutral",done:"success",hearing:"hearing",im:"neutral",operations:"planning",
   projects:"project",board:"project",lists:"project",templates:"project",matrix:"project",collab:"project",
   notes:"knowledge",review:"knowledge",reports:"report"
 };
 function moduleKey(id) {
   return id.startsWith("list:")?"lists":id.startsWith("project:")?"projects":id;
 }
-const moduleGlyphs={projects:"folder",reports:"report",review:"review",notes:"note",date:"calendar",timeline:"calendar",lists:"layers"};
+const moduleGlyphs={hearing:"note",im:"chat",operations:"clock",projects:"folder",reports:"report",review:"review",notes:"note",date:"calendar",timeline:"calendar",lists:"layers"};
 const visualMark=(name,tint,kind="section")=>'<span class="visual-mark visual-mark-'+kind+'"'+attr("data-visual-tone",tint)+' aria-hidden="true">'+icon(name)+'</span>';
 function pageHeading(title,summary="",actions="",context="") {
   const id=moduleKey(view);
   const glyph=moduleGlyphs[id]??(views.find(([key])=>key===id)??advanced?.viewEntry(id))?.[2];
-  const marker=glyph&&id!=="hearing"&&id!=="done"?visualMark(glyph,moduleAccents[id]??"neutral","module"):"";
-  return '<header class="page-heading"><div class="page-heading-identity">'+marker+'<div class="page-heading-copy">'+context+'<h1>'+title+'</h1>'+
+  const marker=visualMark(glyph??"layers",moduleAccents[id]??"neutral","module");
+  return '<header class="page-heading workbench-page-heading"><div class="page-heading-identity">'+marker+'<div class="page-heading-copy"><h1>'+title+'</h1>'+context+
     (summary?'<p>'+summary+'</p>':"")+'</div></div>'+(actions?'<div class="page-heading-actions">'+actions+'</div>':"")+'</header>';
 }
 function renderOverview(rows) {
@@ -402,7 +458,10 @@ function renderOverview(rows) {
   const overview=activeListView()?.archivedAt?"已归档，可在清单管理中恢复。":
     ({upcoming:"查看今天起七天内到期的任务。",inbox:"查看尚未归入清单的任务，包含已完成项。",done:""})[view]??"";
   const date=view==="today"?'<div class="hero-date">'+icon("calendar")+esc(dateLabel(today))+'</div>':"";
-  $("hero").innerHTML=pageHeading(esc(header),overview,"",date);
+  const key=moduleKey(view);
+  const glyph=moduleGlyphs[key]??(views.find(([id])=>id===key)??advanced?.viewEntry(key))?.[2]??"layers";
+  if(!mountWorkbenchCore("hero",{kind:"hero",title:header,summary:overview,date:view==="today"?dateLabel(today):"",glyph,tone:moduleAccents[key]??"neutral",templateAction:view==="templates"}))
+    $("hero").innerHTML=pageHeading(esc(header),overview,view==="templates"?'<button type="button" class="primary tool-button" id="template-add">'+icon("plus")+'新建模板</button>':"",date);
   const metrics=view==="today"?[
     ["scheduled","今日安排","calendar","#b6a4ff",rows.filter(t=>!t.done&&!taskIsOverdue(t)).length],
     ["overdue","待补逾期","alert","#f3a2a9",rows.filter(taskIsOverdue).length],
@@ -412,10 +471,12 @@ function renderOverview(rows) {
     ["completed","已完成","checkcircle","#87d6b6",rows.filter(t=>t.done&&!t.closedAt).length]
   ];
   $("metrics").hidden=view==="done"||!data.settings.showMetrics;
+  if(mountWorkbenchCore("metrics",{kind:"metrics",rows:metrics.map(([id,label,glyph,color,count])=>({id,label,glyph,color,count,active:filter===id}))})) return;
   $("metrics").innerHTML=metrics.map(([id,label,glyph,color,count])=>'<button class="metric'+(filter===id?' selected':'')+'" data-metric="'+id+'" aria-pressed="'+(filter===id)+'"'+tone(color)+'><span class="metric-icon">'+icon(glyph)+'</span><span><strong>'+count+'</strong><small>'+label+'</small></span></button>').join("");
 }
 const taskIsOverdue=t=>Boolean(!t.closedAt&&!t.done&&t.date&&t.date<today);
 function matchingFilter(t) {
+  if(typeof globalThis.NiumaBoardUI?.taskListMatches==="function")return globalThis.NiumaBoardUI.taskListMatches(t,{view,today,filter});
   if(t.closedAt) return ["any","closed"].includes(filter);
   if(filter==="closed") return false;
   if(filter==="scheduled"&&view==="today") return !t.done&&!taskIsOverdue(t);
@@ -455,6 +516,31 @@ function taskSchedule(t) {
   return '<span class="task-date'+(!t.done&&t.date<today?' late':'')+'">'+icon("calendar")+
     '<span>'+(range?"日程 ":t.date?"截止 ":"开始 ")+value+'</span></span>';
 }
+function workbenchTaskCard(t) {
+  const [priority,color]=priorities[t.priority];
+  const steps=t.steps??[],badges=[];
+  if(advanced) {
+    if(t.repeat&&t.repeat!=="none") badges.push({icon:"repeat",title:repeatOptions[t.repeat],chip:true});
+    if(!t.closedAt&&(planner?.hasReminders(t)??(t.reminder&&t.reminder!=="none"))) badges.push({icon:"bell",title:"任务或子任务提醒",chip:true});
+
+    if(steps.length) badges.push({title:"子任务",text:steps.filter(step=>step.done).length+"/"+steps.length});
+    if(planner&&t.attachments?.length) badges.push({text:"附件 "+t.attachments.length});
+  }
+  const dayLabel=day=>{
+    if(day===today) return "今天";
+    const [year,month,date]=day.split("-");
+    return (year===today.slice(0,4)?"":year+"年")+Number(month)+"月"+Number(date)+"日";
+  };
+  const timeRecord=(day,hour,label)=>({value:day+(hour?"T"+hour:""),label});
+  const at=(day,hour)=>dayLabel(day)+(hour?" "+hour:"");
+  const end=t.date||t.startDate, hour=t.date?t.time:t.startTime;
+  const range=t.startDate&&t.date&&(t.startDate!==t.date||t.startTime&&t.time);
+  const schedule=end?{label:range?"日程":t.date?"截止":"开始",late:!t.done&&t.date<today,
+    times:range?[timeRecord(t.startDate,t.startTime,at(t.startDate,t.startTime)),timeRecord(t.date,t.time,t.startDate===t.date?t.time:at(t.date,t.time))]
+      :[timeRecord(end,hour,at(end,hour))]}:null;
+  return {id:t.id,title:t.title,number:t.number,status:t.closedAt?"closed":t.done?"done":(["doing","waiting"].includes(t.stage)?t.stage:"todo"),done:Boolean(t.done),closed:Boolean(t.closedAt),priority,color,list:listName(t.list),
+    listColor:listColor(t.list),tags:t.tags.split(/[，,]/).map(s=>s.trim()).filter(Boolean),badges,schedule};
+}
 function taskHtml(t) {
   const [priority,color]=priorities[t.priority];
   const tags=t.tags.split(/[，,]/).map(s=>s.trim()).filter(Boolean);
@@ -476,6 +562,7 @@ function completedWindow(day,period) {
   return null;
 }
 function completedSummary(tasks,mode,period,day=today) {
+  if(globalThis.NiumaBoardUI?.summarizeCompleted)return globalThis.NiumaBoardUI.summarizeCompleted(tasks,data.lists,data.projects??[],mode,period,day);
   const window=completedWindow(day,period);
   const rows=tasks.filter(task=>completedInWorkspace(task)&&(!window||task.completedDate>=window[0]&&task.completedDate<=window[1]))
     .sort((a,b)=>b.completedDate.localeCompare(a.completedDate)||b.created-a.created);
@@ -498,6 +585,11 @@ function completedRow(task,mode,selected) {
     '</strong><small>'+esc(context)+'</small></span><span class="completed-task-chevron">'+icon("right")+'</span></button></li>';
 }
 function renderCompleted() {
+  const archive=globalThis.NiumaBoardUI?.buildCompletedArchive?.(data.tasks,data.lists,data.projects??[],completedState,today);
+  if(archive&&mountWorkbenchCore("tasks",{kind:"completed",result:archive.model})) {
+    Object.assign(completedState,{group:archive.group,page:archive.model.page,mode:archive.model.mode,period:archive.model.period});
+    return;
+  }
   const {mode,period}=completedState;
   const {rows,groups}=completedSummary(data.tasks,mode,period);
   const selected=groups.find(g=>g.id===completedState.group);
@@ -545,6 +637,8 @@ function renderCompleted() {
       pageButton("completed-next","下一页","right",page===pages)+'</footer>':"")+'</section></section>';
 }
 function taskGroups(rows) {
+  if(typeof globalThis.NiumaBoardUI?.buildTaskListGroups==="function")
+    return globalThis.NiumaBoardUI.buildTaskListGroups(rows,{view,today,filter,sort:data.settings.sort,priorityOrder:Object.keys(priorities)});
   const visible=rows.filter(matchingFilter).sort(compareTasks);
   return [
     ["overdue","已逾期",visible.filter(taskIsOverdue)],
@@ -574,13 +668,16 @@ function renderTasks(rows) {
   const groups=taskGroups(rows);
   const count=groups.reduce((sum,[,,items])=>sum+items.length,0);
   $("task-caption").textContent=count+" 项";
-  $("task-actions").innerHTML=
+  if(!mountWorkbenchCore("task-actions",{kind:"toolbar",filter,sort:data.settings.sort,filters:taskFilterChoices(),sorts:Object.entries(sorts)})) $("task-actions").innerHTML=
     '<span class="task-toolbar-select"><select id="task-status-filter" aria-label="筛选任务" data-control-icon="filter">'+
       options(taskFilterChoices(),filter)+'</select></span>'+
     '<span class="task-toolbar-select"><select id="task-sort-order" aria-label="排序方式" data-control-icon="sort">'+
       options(Object.entries(sorts),data.settings.sort)+'</select></span>';
   $("quick").hidden=view==="done"||Boolean(activeListView()?.archivedAt);
   $("quick").style.display=$("quick").hidden?"none":"";
+  const empty=filter==="any"?(view==="today"?"今天还没有安排。可以快速新建一项任务。":"这里还没有任务"):"没有符合当前筛选的任务";
+  const pages=globalThis.NiumaBoardUI?.taskListPage?.(groups,collapsed,taskGroupLimits,taskGroupPageSize);
+  if(pages&&mountWorkbenchCore("tasks",{kind:"tasks",empty,groups:pages.map(({rows,...group})=>({...group,cards:rows.map(workbenchTaskCard)}))})) return;
   $("tasks").innerHTML=groups.filter(g=>g[2].length).map(([id,label,items])=>{
     const limit=taskGroupLimits.get(id)??taskGroupPageSize, hidden=collapsed.has(id);
     const remaining=items.length-limit;
@@ -597,10 +694,15 @@ function renderCalendar() {
   const first=(calendarMonth.getDay()+6)%7;
   const last=new Date(yr,mo+1,0).getDate();
   const scheduled=activeTasks().filter(t=>!t.done&&(t.date||t.startDate));
-  const days=Array.from({length:Math.ceil((first+last)/7)*7},(_,i)=>{
-    const d=new Date(yr,mo,i-first+1), k=dateKey(d);
-    const classes=["day",d.getMonth()!==mo?"outside":"",k===today?"today":"",scheduled.some(t=>taskOnDay(t,k))?"has-task":""].join(" ");
-    return '<button class="'+classes+'" data-date="'+k+'" aria-label="'+esc(dateLabel(k))+'" aria-pressed="'+(view==="date"&&selectedDate===k)+'">'+d.getDate()+'</button>';
+  const cells=Array.from({length:Math.ceil((first+last)/7)*7},(_,i)=>{
+    const d=new Date(yr,mo,i-first+1), day=dateKey(d);
+    return {day,label:dateLabel(day),number:d.getDate(),outside:d.getMonth()!==mo,today:day===today,
+      scheduled:scheduled.some(t=>taskOnDay(t,day)),selected:view==="date"&&selectedDate===day};
+  });
+  if(mountWorkbenchCore("calendar",{kind:"calendar",year:yr,month:mo+1,cells})) return;
+  const days=cells.map(cell=>{
+    const classes=["day",cell.outside?"outside":"",cell.today?"today":"",cell.scheduled?"has-task":""].join(" ");
+    return '<button class="'+classes+'" data-date="'+cell.day+'" aria-label="'+esc(cell.label)+'" aria-pressed="'+cell.selected+'">'+cell.number+'</button>';
   });
   $("calendar").innerHTML='<div class="panel-title"><h2>'+icon("calendar")+'日历</h2><button class="icon-btn" data-action="today" aria-label="回到今天" title="回到今天">'+icon("target")+'</button></div>'+
     '<div class="calendar-header"><strong>'+yr+' 年 '+(mo+1)+' 月</strong><span class="calendar-nav"><button class="icon-btn" data-month="-1" aria-label="上个月">'+icon("left")+'</button><button class="icon-btn" data-month="1" aria-label="下个月">'+icon("right")+'</button></span></div>'+
@@ -609,6 +711,9 @@ function renderCalendar() {
 }
 function renderMilestones() {
   const list=activeTasks().filter(t=>!t.done&&t.milestone&&t.date).sort((a,b)=>a.date.localeCompare(b.date)||a.time.localeCompare(b.time));
+  if(mountWorkbenchCore("milestones",{kind:"milestones",count:list.length,items:list.slice(0,4).map(t=>({
+    id:t.id,title:t.title,list:listName(t.list),color:listColor(t.list),date:t.date,label:shortDate(t.date)
+  }))})) return;
   $("milestones").innerHTML='<div class="panel-title"><h2>'+icon("flag")+'近期交付节点</h2></div><div class="milestone-list">'+
     (list.slice(0,4).map(t=>'<button class="milestone" data-task="'+esc(t.id)+'"><i class="milestone-dot"'+tone(listColor(t.list))+'></i><span><strong class="mile-title">'+esc(t.title)+'</strong><small>'+esc(listName(t.list))+'</small></span><time datetime="'+t.date+'">'+shortDate(t.date)+'</time></button>').join("")||'<p class="settings-note">为带截止日期的任务标记交付节点后即可在这里查看。</p>')+'</div>'+
     (list.length?'<div class="panel-foot"><button data-action="milestones">查看全部节点 '+list.length+' '+(list.length===1?"项":"项")+'</button></div>':"");
@@ -621,14 +726,22 @@ function render() {
   renderOverview(rows);
   const custom=advanced?.renderPanel();
   const showSidebar=view==="today"&&data.settings.showSidebar;
-  const add=$("add-task");
-  add.hidden=view==="done"||Boolean(custom)&&!["templates","month","timeline","filters","matrix"].includes(view);
-  add.innerHTML=icon("plus")+(view==="templates"?"新建模板":"新建任务");
   $("hero").hidden=Boolean(custom)&&view!=="templates";
   $("work").setAttribute("aria-label",currentTitle());
-  document.querySelector(".task-toolbar").hidden=Boolean(custom)||view==="done";
+  const toolbarHidden=Boolean(custom)||view==="done";
+  document.querySelector(".task-toolbar").hidden=toolbarHidden;
+  if(toolbarHidden) {
+    const host=$("task-actions");
+    coreRegionOwners.get(host)?.unmountWorkbenchCore?.(host);
+    coreRegionOwners.delete(host);
+  }
   $("tasks").hidden=Boolean(custom);
-  if(custom) { $("quick").hidden=true; $("quick").style.display="none"; }
+  if(custom) {
+    const host=$("tasks");
+    coreRegionOwners.get(host)?.unmountWorkbenchCore?.(host);
+    coreRegionOwners.delete(host);
+    $("quick").hidden=true; $("quick").style.display="none";
+  }
   else renderTasks(rows);
   document.querySelector(".right").hidden=!showSidebar;
   document.querySelector(".canvas").classList.toggle("no-right",!showSidebar);
@@ -639,7 +752,25 @@ function render() {
   advanced?.renderReminderButton();
 }
 const dialog=$("dialog");
+let personalSettingsMount,settingsSubviewMount;
+function clearSettingsSubviewMount() {
+  if(!settingsSubviewMount) return;
+  settingsSubviewMount.ui.unmountPersonalSettings(settingsSubviewMount.target);
+  settingsSubviewMount=undefined;
+}
+function clearPersonalSettingsMount() {
+  const host=$("personal-settings-subview");
+  if(personalSettingsMount&&host&&!host.hidden) host.dispatchEvent(new Event("settings-subview-leave"));
+  clearSettingsSubviewMount();
+  if(!personalSettingsMount) return;
+  personalSettingsMount.ui.unmountPersonalSettings(personalSettingsMount.target);
+  personalSettingsMount=undefined;
+}
+dialog.addEventListener?.("close",()=>{if(!dialog.open) clearPersonalSettingsMount();});
 function modal(title,body,headerAction="") {
+  clearPersonalSettingsMount();
+  const lastTaskEditor=$("task-vue-editor")??$("workbench-core-form");
+  if(lastTaskEditor) globalThis.NiumaBoardUI?.unmountWorkbenchCore?.(lastTaskEditor);
   dialog.setAttribute("aria-labelledby","modal-title");
   $("dialog-body").innerHTML='<div class="modal"><div class="modal-head"><h2 id="modal-title">'+title+'</h2>'+headerAction+'<button class="icon-btn" data-close aria-label="关闭">'+icon("close")+'</button></div>'+body+'</div>';
   if(!dialog.open) dialog.showModal();
@@ -678,12 +809,44 @@ function autoListForNewTask(task) {
 function taskEditor(existing,preset) {
   const t=existing??{...defaultRow(),...planner?.taskDefaults(),...preset};
   const list=listFor(t.list);
+  const sqlite=typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite();
   const automaticListOption=existing?null:"auto-"+t.id;
+  const automaticProjectOption=sqlite&&!existing?"auto-project-"+t.id:null;
+  const editorProjectOptions=[...(automaticProjectOption?[[automaticProjectOption,"自动分配"]]:[]),...projectOptions()];
+  const explicitUnassigned=view==="board"&&typeof boardProject!=="undefined"&&boardProject==="";
+  const editorProjectValue=t.projectId||(explicitUnassigned?"":automaticProjectOption||"");
   const editorListOptions=[...(automaticListOption?[[automaticListOption,"自动分配"]]:[]),...listOptions(existing?list:null)];
   const hearingSource=typeof hearingSourceForTask==="function"?hearingSourceForTask(t):null;
   if(list?.deletedAt) return toast("请先到清单管理的「已归档」恢复该清单");
   const referenceButton=existing?'<span id="task-reference-slot"></span>':"";
-  modal(existing?"任务详情":"新建任务",'<form id="task-form"><div class="task-editor-body">'+
+  const ui=globalThis.NiumaBoardUI;
+  const readOnly=Boolean(sqlite&&existing&&(t.done||t.closedAt)&&typeof ui?.renderWorkbenchTaskEditor==="function");
+  if(typeof ui?.renderWorkbenchTaskEditor==="function") {
+    modal(existing?"任务详情":"新建任务",'<div id="task-vue-editor" style="display:contents"></div>',referenceButton);
+    const fieldModel=(name,label,value,options)=>({name,label,value,options});
+    const dateModel=(name,label,type)=>({name,label,type,value:t[name]??""});
+    const activity=existing&&planner?activityEntries(t).map(({when,message})=>{
+      const at=new Date(when);
+      if(!Number.isFinite(at.getTime())) return {message};
+      return {message,date:at.toISOString(),label:at.toLocaleString("zh-CN",{hour12:false,year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"})};
+    }):[];
+    ui.renderWorkbenchTaskEditor($("task-vue-editor"),{
+      id:t.id,title:t.title,existing:Boolean(existing),tags:t.tags,notes:t.notes,hearing:hearingSource,closed:Boolean(t.closedAt),done:Boolean(t.done),readOnly,
+      personal:document.body?.dataset?.hearingPersonal==="true",milestone:Boolean(t.milestone),advanced:Boolean(advanced),planner:Boolean(planner),
+      info:[
+        fieldModel("list","所属清单",t.list||automaticListOption||"",editorListOptions),
+        fieldModel("projectId","所属项目",editorProjectValue,editorProjectOptions),
+        fieldModel("priority","优先级",t.priority,Object.entries(priorities).map(([id,value])=>[id,value[0]]))
+      ],
+      schedule:[...(planner?[dateModel("startDate","开始日期","date"),dateModel("startTime","开始时间","time")]:[]),
+        dateModel("date","截止日期","date"),dateModel("time","结束时间","time")],
+      stateFields:advanced?[fieldModel("repeat","重复",t.repeat??"none",Object.entries(repeatOptions)),
+        ...(!t.closedAt&&!t.done?[fieldModel("stage","状态",stage(t),Object.entries(stages).filter(([k])=>k!=="done"))]:[])]:[],
+      steps:t.steps??[],reminders:planner?taskReminders(t):[],
+      reminderChoices:planner?Object.entries(reminderSlots):advanced?Object.entries(reminderOptions):[],
+      reminderMode:t.reminder??"none",activity
+    });
+  } else modal(existing?"任务详情":"新建任务",'<form id="task-form"><div class="task-editor-body">'+
     field("任务名称",'<input name="title" maxlength="120" required'+attr("value",t.title)+'>')+
     (hearingSource?'<div class="task-hearing-source" aria-label="关联听记"><span class="task-hearing-caption">'+icon("note")+'关联听记</span>'+
       (hearingSource.deleted?'<span class="task-hearing-value">原听记已删除</span>':!existing?'<span class="task-hearing-value"'+attr("title",hearingSource.title)+'>'+esc(hearingSource.title)+'</span>':
@@ -692,7 +855,7 @@ function taskEditor(existing,preset) {
     '<div class="task-editor-columns"><div class="task-editor-column">'+
       '<div class="fields" role="group" aria-label="任务信息">'+
         field("所属清单",'<select name="list">'+options(editorListOptions,t.list||automaticListOption||"")+'</select>')+
-        field("所属项目",'<select name="projectId">'+options(projectOptions(),t.projectId??"")+'</select>')+
+        field("所属项目",'<select name="projectId">'+options(editorProjectOptions,editorProjectValue)+'</select>')+
         field("优先级",'<select name="priority">'+options(Object.entries(priorities).map(([id,value])=>[id,value[0]]),t.priority)+'</select>')+
         taskTagFields(t)+
         field("备注",'<textarea name="notes" rows="3" maxlength="3000">'+esc(t.notes)+'</textarea>',true)+
@@ -712,7 +875,7 @@ function taskEditor(existing,preset) {
   const form=$("task-form");
   if(existing&&typeof syncWorkspaceTaskNumbers==="function") {
     const slot=$("task-reference-slot");
-    void syncWorkspaceTaskNumbers().then(()=>{
+    void (sqlite?Promise.resolve():syncWorkspaceTaskNumbers()).then(()=>{
       if(!slot?.isConnected||typeof intakeRules==="undefined") return;
       const reference=intakeRules.taskReference(workspaceTaskNumber(t.id));
       if(!reference) return;
@@ -736,15 +899,22 @@ function taskEditor(existing,preset) {
   const taskEditorIsCurrent=()=>localStorage.getItem(key)===lastWorkspaceValue&&
     (!existing||openedWorkspace===lastWorkspaceValue||data.tasks.find(task=>task.id===t.id)===existing);
   const staleTaskEditor=()=>toast("任务在其他页面已更新。先关闭详情，再打开查看最新状态。");
-  form.elements.title.focus();
-  bindTaskTagChooser(form);
-  advanced?.bindTaskFields(form);
-  planner?.bindTaskFields(form,t);
+  if(readOnly) {
+    $("dismiss-task-detail").onclick=()=>dialog.close();
+    $("dismiss-task-detail").focus();
+    planner?.bindTaskFields(form,t,{readOnly:true});
+  } else {
+    form.elements.title.focus();
+    bindTaskTagChooser(form);
+    advanced?.bindTaskFields(form);
+    planner?.bindTaskFields(form,t);
+  }
   form.addEventListener("submit",async event=>{
     event.preventDefault();
+    if(readOnly)return;
     const submit=form.querySelector("[type=submit]");
     if(submit.disabled) return;
-    if(!taskEditorIsCurrent()) return staleTaskEditor();
+    if(!sqlite&&!taskEditorIsCurrent()) return staleTaskEditor();
     const title=form.elements.title.value.trim();
     if(!title) return reportInput(form.elements.title,"请输入任务名称");
     if(!existing&&t.hearingRecordId&&typeof isHearingRecordDeleted==="function"&&isHearingRecordDeleted(t.hearingRecordId)) {
@@ -755,10 +925,27 @@ function taskEditor(existing,preset) {
     const next={...t,title,date,list:form.elements.list.value,priority:form.elements.priority.value,time:form.elements.time.value,
       projectId:form.elements.projectId.value,
       tags:splitTaskTags(form.elements.tags.value).join("，"),notes:form.elements.notes.value.trim(),milestone:form.elements.milestone.checked};
-    if(next.list===automaticListOption) next.list=autoListForNewTask({...next,list:""});
+    const automatic=Boolean(automaticListOption&&next.list===automaticListOption);
+    const automaticProject=Boolean(automaticProjectOption&&next.projectId===automaticProjectOption);
+    if(automaticProject) next.projectId="";
+    if(automatic) next.list=sqlite?"":autoListForNewTask({...next,list:""});
     if(!existing||title!==t.title||next.list!==t.list||next.projectId!==(t.projectId??"")||next.notes!==t.notes||next.tags!==t.tags) next.sample=false;
     if(planner&&!planner.readRange(form,next)) return;
     advanced?.readTaskFields(form,t,next);
+    if(sqlite) {
+      try {planner?.readReminders(form,next);} catch(error) {return toast(error.message);}
+      const draft=nativeWorkbenchDraft(next,{automaticList:automatic,automaticProject});
+      submit.disabled=true;
+      let prepared;
+      try {
+        prepared=await planner?.prepareSqliteAttachments(form);
+        if(!form.isConnected||!dialog.open)return;
+        const command=globalThis.NiumaBoardUI.classicTaskSave(t,draft,Boolean(existing),prepared?.edit);
+        await runWorkbenchTaskCommand(command,existing?"已保存任务":"已新建任务",{onSaved:()=>{if(form.isConnected)dialog.close();}});
+      } catch(error) {toast(error.message||"附件保存失败");}
+      finally {await prepared?.release();submit.disabled=false;}
+      return;
+    }
     if(planner) {
       submit.disabled=true;
       try { await planner.saveEditor(form,next); }
@@ -781,6 +968,7 @@ function taskEditor(existing,preset) {
     persist(existing?"已保存任务":"已新建任务");
   });
   if(t.closedAt) $("finish-closed-task").onclick=()=>{
+    if(sqlite) return workbenchSqliteTaskTransition(t,"complete","已标为完成",{onSaved:()=>dialog.close()});
     if(!taskEditorIsCurrent()) return staleTaskEditor();
     const live=data.tasks.find(task=>task.id===t.id);
     if(!live?.closedAt) return;
@@ -788,7 +976,8 @@ function taskEditor(existing,preset) {
     dialog.close();
     persist("已标为完成");
   };
-  if(t.closedAt) $("reopen-closed-task").onclick=()=>{
+  if(t.closedAt||readOnly&&t.done) $("reopen-closed-task").onclick=()=>{
+    if(sqlite) return workbenchSqliteTaskTransition(t,"reopen","已重新打开任务",{onSaved:()=>dialog.close()});
     if(localStorage.getItem(key)!==lastWorkspaceValue) return toast("其他标签页已更新，请刷新后再试");
     const live=data.tasks.find(task=>task.id===t.id);
     if(!live?.closedAt) return;
@@ -799,6 +988,7 @@ function taskEditor(existing,preset) {
     persist("已重新打开任务");
   };
   if(existing) $("delete-task").onclick=()=>{
+    if(sqlite) return workbenchSqliteTaskTransition(t,"delete","任务已删除",{onSaved:()=>dialog.close()});
     data.tasks=data.tasks.filter(task=>task.id!==t.id);
     if(typeof setImTaskDeleted==="function") setImTaskDeleted(t,true);
     dialog.close();
@@ -825,8 +1015,17 @@ function openListManagement(tab) {
   listTab=tab==="active"?"active":"archived";
   navigate("lists");
 }
+function openWorkbenchCoreDialog(title,model) {
+  const ui=globalThis.NiumaBoardUI;
+  if(typeof ui?.renderWorkbenchCoreDialog!=="function") return false;
+  modal(title,'<div id="workbench-core-form" style="display:contents"></div>');
+  ui.renderWorkbenchCoreDialog($("workbench-core-form"),model);
+  return true;
+}
 function listEditor(existing) {
-  modal(existing?"编辑清单":"新建清单",'<form id="list-form"><div class="fields">'+
+  const title=existing?"编辑清单":"新建清单",name=existing?.name??"",color=existing?.color??colors[data.lists.length%colors.length];
+  const colorChoices=colors.map((id,index)=>[id,["紫色","蓝色","橙色","绿色","粉色","红色"][index]]);
+  if(!openWorkbenchCoreDialog(title,{kind:"list",existing:Boolean(existing),name,color,colors:colorChoices})) modal(title,'<form id="list-form"><div class="fields">'+
     field("清单名称",'<input name="name" required maxlength="32"'+attr("value",existing?.name??"")+'>',true)+
     field("清单颜色",'<select name="color">'+options(colors.map((c,i)=>[c,["紫色","蓝色","橙色","绿色","粉色","红色"][i]]),existing?.color??colors[data.lists.length%colors.length])+'</select>',true)+
     '</div><div class="modal-foot">'+(existing?'<button type="button" class="secondary" data-view="lists" id="open-list-manager">清单管理</button>':'')+'<button class="primary">保存清单</button></div></form>');
@@ -836,12 +1035,34 @@ function listEditor(existing) {
     listTab=listState(listFor(existing.id))==="active"?"active":"archived";
     dialog.close();
   };
-  form.onsubmit=event=>{
+  let pendingSqliteSave=false;
+  form.onsubmit=async event=>{
     event.preventDefault();
+    if(pendingSqliteSave) return;
     const name=form.elements.name.value.trim();
     if(!name) return reportInput(form.elements.name,"请输入清单名称");
     const live=existing&&listFor(existing.id);
     if(existing&&(!live||live.deletedAt)) return toast("该清单已移出，请刷新后重试");
+    if(document.body?.dataset?.workbenchSqlite==="true") {
+      const submit=form.querySelector(".modal-foot .primary");
+      pendingSqliteSave=true;
+      submit.disabled=true;
+      try {
+        const patch={name,color:form.elements.color.value};
+        const {list}=await workbenchSqliteRequest(existing?"/api/lists/update":"/api/lists/create",
+          existing?{id:existing.id,patch}:patch);
+        const active=form.isConnected&&dialog.open;
+        if(active) dialog.close();
+        let loaded;
+        try { loaded=await refreshWorkbenchSqlite(); }
+        catch { return toast("清单已保存，暂未刷新工作区。"); }
+        if(loaded===false) return toast("清单已保存，暂未刷新工作区。");
+        if(active) navigate("list:"+list.id);
+        toast("已保存清单");
+      } catch(error) { toast(error?.message||"保存清单失败，请重试"); }
+      finally { pendingSqliteSave=false;submit.disabled=false; }
+      return;
+    }
     const next={...live,id:live?.id??uid(),name,color:form.elements.color.value};
     if(existing) data.lists=data.lists.map(l=>l.id===existing.id?next:l);
     else data.lists.push(next);
@@ -857,6 +1078,8 @@ function changeListState(list,action) {
   const apply=()=>{
     const live=listFor(list.id);
     if(!live||listState(live)!==expected) return toast("清单状态已变更，请重新操作");
+    if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) return runWorkbenchSqliteMutation("/api/lists/"+action,{id:live.id},
+      action==="archive"?"清单已归档":"清单已恢复",{onSaved:()=>{dialog.close();listTab=action==="archive"?"archived":"active";}});
     if(action==="archive") live.archivedAt=Date.now();
     if(action==="restore") {
       if(live.deletedAt) delete live.deletedAt;
@@ -868,18 +1091,19 @@ function changeListState(list,action) {
   };
   if(action==="restore") return apply();
   const [title,description]=["归档清单","清单及任务将移出日常工作视图，可随时恢复。"];
-  modal(title,'<p>「'+esc(list.name)+'」'+description+'</p><div class="modal-foot">'+
+  if(typeof openCatalogConfirmation!=="function"||!openCatalogConfirmation(title,{kind:"list-archive",name:list.name})) modal(title,'<p>「'+esc(list.name)+'」'+description+'</p><div class="modal-foot">'+
     '<button class="secondary" id="list-action-cancel">取消</button><button class="primary" id="list-action-confirm">'+title+'</button></div>');
   $("list-action-cancel").onclick=()=>dialog.close();
   $("list-action-confirm").onclick=apply;
 }
 function transferListTasks(list,remove) {
+  if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) return toast("清单批量转移及永久删除尚未接入本次联调");
   const title=remove?"永久删除清单":"转移清单任务";
   const expected=listState(list);
   if(remove?expected==="active":expected==="trash") return toast("请先归档或恢复清单，再进行此操作");
   const count=data.tasks.filter(t=>t.list===list.id).length;
   const targets=listOptions().filter(([id])=>id!==list.id);
-  modal(title,'<form id="list-transfer-form"><p>「'+esc(list.name)+'」有 '+count+' 项任务。'+
+  if(typeof openCatalogConfirmation!=="function"||!openCatalogConfirmation(title,{kind:"list-transfer",name:list.name,count,remove,targets})) modal(title,'<form id="list-transfer-form"><p>「'+esc(list.name)+'」有 '+count+' 项任务。'+
     (remove?"删除后无法恢复该清单。":"任务将移至选定清单。")+
     (count?" 任务不会删除，将移至下方选择的位置，并保留原有项目关联。":"")+'</p>'+
     (count?field("任务转移到",'<select name="destination">'+options(targets,"")+'</select>',true):"")+
@@ -935,12 +1159,15 @@ function bindTaskTagChooser(form) {
   const menu=root?.querySelector("#task-tag-options"),toggle=root?.querySelector(".task-tag-toggle");
   if(!menu||!toggle||!input?.addEventListener) return;
   let suggestions=[],used=[],active=-1;
+  const ui=globalThis.NiumaBoardUI;
+  const drawVue=typeof ui?.renderWorkbenchTaskTags==="function"?()=>ui.renderWorkbenchTaskTags(menu,suggestions,active):null;
   const close=()=>{menu.hidden=true;input.setAttribute("aria-expanded","false");toggle.setAttribute("aria-expanded","false");input.removeAttribute("aria-activedescendant");};
   const names=()=>taskTagInventory().map(([name])=>name);
   const open=(browse=false)=>{
     ({rows:suggestions,used}=taskTagSuggestions(input.value,names(),browse));
     active=-1;
-    menu.innerHTML=suggestions.map(({name,create},index)=>'<button type="button" tabindex="-1" role="option" aria-selected="false"'+
+    if(drawVue) drawVue();
+    else menu.innerHTML=suggestions.map(({name,create},index)=>'<button type="button" tabindex="-1" role="option" aria-selected="false"'+
       attr("id","task-tag-option-"+index)+attr("data-tag-option",index)+'>'+
       (create?icon("plus"):'<span class="task-tag-option-dot" aria-hidden="true"></span>')+
       '<span>'+(create?"新建标签：":"")+esc(name)+'</span></button>').join("")||
@@ -970,7 +1197,8 @@ function bindTaskTagChooser(form) {
     if(!suggestions.length) return;
     active=active<0?(event.key==="ArrowDown"?0:suggestions.length-1):
       (active+(event.key==="ArrowDown"?1:suggestions.length-1))%suggestions.length;
-    for(const option of menu.querySelectorAll("[data-tag-option]")) option.setAttribute("aria-selected",String(Number(option.dataset.tagOption)===active));
+    if(drawVue) drawVue();
+    else for(const option of menu.querySelectorAll("[data-tag-option]")) option.setAttribute("aria-selected",String(Number(option.dataset.tagOption)===active));
     const option=menu.querySelector('[data-tag-option="'+active+'"]');
     input.setAttribute("aria-activedescendant",option.id);
     option.scrollIntoView({block:"nearest"});
@@ -1004,9 +1232,53 @@ function settingsSubpage(title,html) {
   const host=activeSettingsSubview();
   if(!host) {modal(title,html);return;}
   host.dispatchEvent(new Event("settings-subview-leave"));
+  clearSettingsSubviewMount();
   host.innerHTML='<h3 class="personal-subpage-title" tabindex="-1">'+esc(title)+'</h3>'+html;
 }
+// Vue owns only the nodes it renders. Existing async settings use the same
+// original subview and retain its scoped leave event when navigating.
+function settingsSubpageView(title,ui,renderView,model) {
+  const host=activeSettingsSubview();
+  let target=host;
+  if(host) {
+    host.dispatchEvent(new Event("settings-subview-leave"));
+    clearSettingsSubviewMount();
+    host.replaceChildren();
+  } else {
+    modal(esc(title),"");
+    target=$("dialog-body").querySelector(".modal");
+  }
+  renderView(target,model);
+  settingsSubviewMount={ui,target};
+  if(host) {
+    const heading=document.createElement("h3");
+    heading.className="personal-subpage-title";
+    heading.tabIndex=-1;
+    heading.textContent=title;
+    host.prepend(heading);
+  }
+}
 function manageTaskTags(back,edit="",remove=false,prefs={query:"",page:1}) {
+  const ui=globalThis.NiumaBoardUI;
+  if(typeof ui?.mountTaskTagSettings==="function"&&typeof ui?.unmountPersonalSettings==="function") {
+    const inventory=()=>taskTagInventory().sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0],"zh-CN",{numeric:true}));
+    settingsSubpageView("标签管理",ui,ui.mountTaskTagSettings,{
+      edit:!remove&&edit&&new Map(inventory()).has(edit)?edit:"",
+      pending:remove?edit:"",query:prefs.query,page:prefs.page,inventory,onBack:back,
+      onValidate:(input,next,previous)=>{
+        if(!validTaskTagName(next)) {reportInput(input,"请输入一个不含逗号的标签");return false;}
+        if(next!==previous&&new Map(inventory()).has(next)) {reportInput(input,"已有同名标签，请换一个名称");return false;}
+        return true;
+      },
+      onUpdate:(previous,next)=>{
+        try {
+          const updated=changeTaskTag(data,previous,next);
+          return updated===data||commitOrganizer(updated,!next?"标签已移除":previous?"标签已更名":"标签已添加");
+        } catch(error) {toast(error.message);return false;}
+      }
+    });
+    return;
+  }
   const inventory=()=>taskTagInventory().sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0],"zh-CN",{numeric:true}));
   const shown=!remove&&edit&&new Map(inventory()).has(edit);
   let query=prefs.query,page=prefs.page,pending=remove?edit:"";
@@ -1091,51 +1363,70 @@ function manageTaskTags(back,edit="",remove=false,prefs={query:"",page:1}) {
 }
 function settings(draft=data.settings,section="workspace") {
   const s=data.settings;
-  const tabs=[["workspace","工作区","panels"],["notify","消息与通知","bell"],["ai","AI 模型","spark"],["backup","数据与备份","archive"]];
+  const sqlite=typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite();
+  const localDesktop=typeof isLocalDesktopLaunch==="function"&&isLocalDesktopLaunch();
+  const unavailable=(title,text)=>()=>settingsSubpage(title,'<p class="settings-note" role="status">'+esc(text)+'</p>');
+  const tabs=[["workspace","工作区","panels"],["notify","消息与通知","bell"],["ai","AI 模型","spark"],["backup",localDesktop?"数据备份":"数据与同步","archive"]];
   const routes={
-    workspace:[["preferences","基础偏好"],["personal-task-tags","标签管理",manageTaskTags]],
-    notify:[["personal-im-connections","消息接入",openImConnections],["personal-wechat-reminders","微信通知",openWechatReminders],...(typeof harnessAvailable==="function"&&harnessAvailable()?[["personal-harness","DeepSeek Harness",openHarnessSettings]]:[])],
+    workspace:[["preferences","基础偏好"],["personal-task-tags","标签管理",manageTaskTags],
+      ...(sqlite&&!localDesktop?[["personal-about","关于",()=>settingsSubpage("关于牛马罗盘",'<dl class="settings-about"><div><dt>当前版本</dt><dd>'+esc($("sidebar-version")?.textContent??"未知")+'</dd></div><div><dt>工作区</dt><dd>'+esc(data.settings.name)+'</dd></div></dl>')]]:[])],
+    notify:[["personal-im-connections","消息接入",openImConnections],
+      ["personal-wechat-reminders","提醒计划",openWechatReminders]],
     ai:[["personal-model-settings","AI 模型设置",openReportModelSettings]],
-    backup:[["local-backup","本地备份"],["open-private-sync","私有同步",openPrivateSettings]]
+    backup:[["local-backup","本地备份"],...(localDesktop?[]:[
+      ["open-private-sync","私有同步",sqlite?unavailable("私有同步","当前测试版未启用私有同步，不会连接旧工作区。"):openPrivateSettings],
+      ...(typeof harnessAvailable==="function"&&harnessAvailable()?[["personal-harness","高级接入",sqlite?unavailable("高级接入 · DeepSeek Harness","当前测试版未启用真实 Harness 接入，不会读取或复用旧授权。"):openHarnessSettings]]:[])
+    ])]
   };
   if(!Object.hasOwn(routes,section)) section="workspace";
   const selected=Object.fromEntries(Object.entries(routes).map(([id,rows])=>[id,rows[0][0]]));
   const tabId=id=>"personal-tab-"+id;
   const paneId=id=>"personal-pane-"+id;
-  const panel=(id,title,detail)=>'<section id="'+paneId(id)+'" aria-label="'+title+'"'+
-    (section===id?"":" hidden")+'><h3>'+title+'</h3><p class="personal-pane-intro">'+detail+'</p><div class="personal-settings-panel">';
-  const menu=tabs.map(([id,name,glyph])=>'<button type="button" role="tab" class="personal-settings-tab" id="'+tabId(id)+'"'+
-    attr("aria-selected",String(section===id))+attr("aria-controls","personal-settings-pane")+attr("tabindex",section===id?"0":"-1")+
-    '>'+icon(glyph)+'<span>'+name+'</span></button>').join("");
-  const subnav=Object.entries(routes).map(([group,rows])=>'<div class="personal-settings-segments" role="group" aria-label="功能分类" id="personal-segments-'+group+'"'+
-    (section===group&&rows.length>1?"":" hidden")+'>'+rows.map(([id,label],i)=>'<button type="button" id="'+id+'" aria-pressed="'+(i===0)+'">'+label+'</button>').join("")+'</div>').join("");
-  const toggle=(name,label,checked)=>'<label class="personal-setting-row personal-toggle">'+
-    '<span>'+label+'</span><input type="checkbox" role="switch"'+attr("name",name)+(checked?" checked":"")+
-    '><span class="personal-switch" aria-hidden="true"></span></label>';
-  modal("个人设置",'<div id="personal-settings-frame"><div class="personal-settings-shell"><div role="tablist" aria-label="设置分类" class="personal-settings-nav">'+menu+
-    '</div><div class="personal-settings-main" role="tabpanel" id="personal-settings-pane"'+attr("aria-labelledby",tabId(section))+'>'+
-    '<div class="personal-settings-subnav" id="personal-settings-subnav"'+(routes[section].length>1?"":" hidden")+'>'+subnav+'</div><div class="personal-settings-body" id="personal-settings-body">'+
-    panel("workspace","工作区偏好","调整工作区名称和今日页的显示。")+'<form id="settings-form" novalidate>'+
-    '<label class="personal-setting-row personal-workspace-name"><span>工作区名称</span>'+
-    '<input name="name" required maxlength="30"'+attr("value",draft.name)+'></label>'+
-    toggle("metrics","显示任务统计",draft.showMetrics)+
-    toggle("sidebar","在今日页显示日历和交付节点",draft.showSidebar)+'</form></div></section>'+
-    panel("backup","本地备份","用 JSON 文件迁移或恢复工作区。")+
-    '<div class="personal-setting-row personal-backup-row"><span><strong>工作区备份</strong><small>导出前请妥善保管备份文件</small></span>'+
-    '<div class="personal-backup-actions"><button type="button" class="secondary" id="export">'+icon("download")+'导出备份</button>'+
-    '<button type="button" class="secondary" id="import">'+icon("archive")+'导入备份</button></div></div></div></section>'+
-    '<section id="personal-settings-subview" class="personal-settings-subview" aria-label="设置详情" hidden></section></div></div></div><footer class="personal-settings-footer"><span class="personal-save-status" role="status" id="personal-save-status"></span>'+
-    '<button type="button" class="secondary" id="personal-settings-cancel">关闭</button>'+
-    '<button type="submit" form="settings-form" class="primary" id="personal-settings-save" hidden>保存设置</button></footer></div>');
+  const ui=globalThis.NiumaBoardUI;
+  if(typeof ui?.mountPersonalSettings==="function"&&typeof ui?.unmountPersonalSettings==="function") {
+    modal("个人设置","");
+    const target=$("dialog-body").querySelector(".modal");
+    ui.mountPersonalSettings(target,{
+      section,tabs,draft,localDesktop,routes:Object.fromEntries(Object.entries(routes).map(([group,rows])=>[group,rows.map(([id,label])=>[id,label])]))
+    });
+    personalSettingsMount={ui,target};
+  } else {
+    const panel=(id,title,detail)=>'<section id="'+paneId(id)+'" aria-label="'+title+'"'+
+      (section===id?"":" hidden")+'><h3>'+title+'</h3><p class="personal-pane-intro">'+detail+'</p><div class="personal-settings-panel">';
+    const menu=tabs.map(([id,name,glyph])=>'<button type="button" role="tab" class="personal-settings-tab" id="'+tabId(id)+'"'+
+      attr("aria-selected",String(section===id))+attr("aria-controls","personal-settings-pane")+attr("tabindex",section===id?"0":"-1")+
+      '>'+icon(glyph)+'<span>'+name+'</span></button>').join("");
+    const subnav=Object.entries(routes).map(([group,rows])=>'<div class="personal-settings-segments" role="group" aria-label="功能分类" id="personal-segments-'+group+'"'+
+      (section===group&&rows.length>1?"":" hidden")+'>'+rows.map(([id,label],i)=>'<button type="button" id="'+id+'" aria-pressed="'+(i===0)+'">'+label+'</button>').join("")+'</div>').join("");
+    const toggle=(name,label,checked)=>'<label class="personal-setting-row personal-toggle">'+
+      '<span>'+label+'</span><input type="checkbox" role="switch"'+attr("name",name)+(checked?" checked":"")+
+      '><span class="personal-switch" aria-hidden="true"></span></label>';
+    modal("个人设置",'<div id="personal-settings-frame"><div class="personal-settings-shell"><div role="tablist" aria-label="设置分类" class="personal-settings-nav">'+menu+
+      '</div><div class="personal-settings-main" role="tabpanel" id="personal-settings-pane"'+attr("aria-labelledby",tabId(section))+'>'+
+      '<div class="personal-settings-subnav" id="personal-settings-subnav"'+(routes[section].length>1?"":" hidden")+'>'+subnav+'</div><div class="personal-settings-body" id="personal-settings-body">'+
+      panel("workspace","工作区偏好",localDesktop?"调整今日页的显示。":"调整工作区名称和今日页的显示。")+'<form id="settings-form" novalidate>'+
+      (localDesktop?"":'<label class="personal-setting-row personal-workspace-name"><span>工作区名称</span>'+
+      '<input name="name" required maxlength="30"'+attr("value",draft.name)+'></label>')+
+      toggle("metrics","显示任务统计",draft.showMetrics)+
+      toggle("sidebar","在今日页显示日历和交付节点",draft.showSidebar)+'</form></div></section>'+
+      panel("backup","本地备份","用 JSON 文件迁移或恢复工作区。")+
+      '<div class="personal-setting-row personal-backup-row"><span><strong>工作区备份</strong><small>导出前请妥善保管备份文件</small></span>'+
+      '<div class="personal-backup-actions"><button type="button" class="secondary" id="export">'+icon("download")+'导出备份</button>'+
+      '<button type="button" class="secondary" id="import">'+icon("archive")+'导入备份</button></div></div></div></section>'+
+      '<section id="personal-settings-subview" class="personal-settings-subview" aria-label="设置详情" hidden></section></div></div></div><footer class="personal-settings-footer"><span class="personal-save-status" role="status" id="personal-save-status"></span>'+
+      '<button type="button" class="secondary" id="personal-settings-cancel">关闭</button>'+
+      '<button type="submit" form="settings-form" class="primary" id="personal-settings-save" hidden>保存设置</button></footer></div>');
+  }
   const form=$("settings-form");
   const read=()=>{
     const {name,metrics,sidebar}=form.elements;
-    return {name:name.value,showMetrics:metrics.checked,showSidebar:sidebar.checked};
+    return {name:name?.value??s.name,showMetrics:metrics.checked,showSidebar:sidebar.checked};
   };
   const subview=$("personal-settings-subview");
   function select(id,focus=false,which=selected[id]) {
     if(!subview.hidden) {
       subview.dispatchEvent(new Event("settings-subview-leave"));
+      clearSettingsSubviewMount();
       subview.hidden=true;
       subview.innerHTML="";
     }
@@ -1196,7 +1487,8 @@ function settings(draft=data.settings,section="workspace") {
     }
     data.settings={...s,...next,name:next.name.trim()};
     dialog.close();
-    persist("已保存设置");
+    if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) saveWorkbenchSqlitePreferences("已保存本浏览器显示设置");
+    else persist("已保存设置");
   };
   for(const [group,rows] of Object.entries(routes)) {
     for(const [key] of rows) $(key).onclick=()=>select(group,false,key);
@@ -1206,13 +1498,13 @@ function settings(draft=data.settings,section="workspace") {
     const button=event.currentTarget;
     button.disabled=true;
     let backup;
-    try { backup=planner?await planner.exportBackup(data):data; }
+    try { backup=localDesktop?await workbenchSqliteRequest('/api/workspace-backup'):planner?await planner.exportBackup(data):data; }
     catch(error) { toast(error.message);return; }
     finally { button.disabled=false; }
     const a=document.createElement("a");
     const url=URL.createObjectURL(new Blob([JSON.stringify(backup)],{type:"application/json"}));
     a.href=url;
-    a.download="presales-compass-"+today+".json";
+    a.download=(localDesktop?"niuma-workspace-":"presales-compass-")+today+".json";
     a.click();
     setTimeout(()=>URL.revokeObjectURL(url),1000);
     toast("已导出备份");
@@ -1235,13 +1527,16 @@ function locateWorkspaceTask(id) {
   return Boolean(target);
 }
 function search(initial="") {
-  modal("搜索任务",field("标题、标签、清单、项目或备注",'<input type="search" id="search-input" placeholder="输入关键词" maxlength="120"'+attr("value",typeof initial==="string"?initial:"")+'>',true)+'<div class="search-results" id="search-results"></div>');
+  if(!openWorkbenchCoreDialog("搜索任务",{kind:"search",initial:typeof initial==="string"?initial:""})) modal("搜索任务",field("标题、标签、清单、项目或备注",'<input type="search" id="search-input" placeholder="输入关键词" maxlength="120"'+attr("value",typeof initial==="string"?initial:"")+'>',true)+'<div class="search-results" id="search-results"></div>');
   const input=$("search-input");
   input.focus();
   input.oninput=()=>{
     const q=input.value.trim().toLocaleLowerCase();
     const matches=q?data.tasks.filter(t=>!listFor(t.list)?.deletedAt&&[t.title,t.tags,t.notes,listName(t.list),projectName(t.projectId)]
       .some(value=>value.toLocaleLowerCase().includes(q))).sort(compareTasks):[];
+    if(mountWorkbenchCore("search-results",{kind:"search",empty:q?"未找到匹配的任务":"输入关键字搜索全部任务",items:matches.slice(0,30).map(t=>({
+      id:t.id,title:t.title,description:"清单 "+listName(t.list)+" · 项目 "+projectName(t.projectId)+(t.done?" · 已完成":"")
+    }))})) return;
     $("search-results").innerHTML=matches.slice(0,30).map(t=>'<button class="result" data-task="'+esc(t.id)+'"><strong>'+esc(t.title)+'</strong><small>'+
       '清单 '+esc(listName(t.list))+' · 项目 '+esc(projectName(t.projectId))+(t.done?" · 已完成":"")+'</small></button>').join("")||
       '<p class="settings-note">'+(q?"未找到匹配的任务":"输入关键字搜索全部任务")+'</p>';
@@ -1250,17 +1545,21 @@ function search(initial="") {
 }
 document.addEventListener("change",event=>{
   const {id,value}=event.target;
+  const focusId=event.target.hasAttribute?.("data-vue-control")?id+"-value":id;
   if(id==="completed-period"&&view==="done"&&["all","week","month"].includes(value)) {
     Object.assign(completedState,{period:value,group:null,page:1});
     renderCompleted();
-    $("completed-period")?.focus();
+    $(focusId)?.focus();
     return;
   }
   if(id==="task-status-filter"&&Object.hasOwn(filters,value)) {
-    filter=value;collapsed.clear();taskGroupLimits.clear();render();saveTabView();$(id)?.focus();
+    filter=value;collapsed.clear();taskGroupLimits.clear();render();saveTabView();$(focusId)?.focus();
   }
   if(id==="task-sort-order"&&Object.hasOwn(sorts,value)) {
-    data.settings.sort=value;taskGroupLimits.clear();persist();$(id)?.focus();
+    data.settings.sort=value;taskGroupLimits.clear();
+    if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) saveWorkbenchSqlitePreferences();
+    else persist();
+    $(focusId)?.focus();
   }
 });
 function toggleNav(open) {
@@ -1279,6 +1578,15 @@ $("quick").onsubmit=event=>{
   const title=input.value.trim();
   if(!title) return reportInput(input,"请输入任务名称");
   const t={...defaultRow(),title,sample:false};
+  if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) {
+    const draft=nativeWorkbenchDraft(t,{automaticList:!t.list,automaticProject:!t.projectId});
+    const raw=input.value,button=event.currentTarget.querySelector("[type=submit]");
+    if(workbenchSqliteState.busy||button.disabled)return;
+    button.disabled=true;
+    void runWorkbenchTaskCommand(globalThis.NiumaBoardUI.classicTaskSave(t,draft,false),"已新建任务",
+      {onSaved:()=>{if(input.value===raw)input.value="";}}).finally(()=>{button.disabled=false;});
+    return;
+  }
   if(!t.list) t.list=autoListForNewTask(t);
   planner?.recordSave(null,t);
   data.tasks.push(t);
@@ -1286,8 +1594,6 @@ $("quick").onsubmit=event=>{
   input.value="";
   persist("已新建任务");
 };
-$("add-task").onclick=()=>view==="templates"?advanced?.editTemplate():taskEditor();
-$("add-list").onclick=()=>{toggleNav(false);listEditor();};
 $("settings").onclick=()=>{toggleNav(false);settings();};
 $("search-open").onclick=()=>{toggleNav(false);search();};
 $("mobile-nav").onclick=()=>toggleNav(!document.querySelector(".shell").classList.contains("nav-open"));
@@ -1295,6 +1601,10 @@ $("import-file").onchange=async event=>{
   const file=event.currentTarget.files[0];
   event.currentTarget.value="";
   if(!file) return;
+  if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) {
+    if(typeof isLocalDesktopLaunch==="function"&&isLocalDesktopLaunch())return importDesktopBackup(file);
+    return toast("请通过迁移工具制作独立验收副本；此处未导入任何数据");
+  }
   try {
     const next=JSON.parse(await file.text());
     if(!validBackup(next) || (advanced && !advanced.validData(next))) throw new Error("Invalid backup");
@@ -1378,7 +1688,7 @@ document.addEventListener("click",event=>{
   }
   if(item.taskMore) {
     const group=item.taskMore;
-    if(!["overdue","open","done"].includes(group)) return;
+    if(!["overdue","open","done","closed"].includes(group)) return;
     const limit=taskGroupLimits.get(group)??taskGroupPageSize;
     taskGroupLimits.set(group,limit+taskGroupPageSize);
     renderTasks(data.tasks.filter(scope));

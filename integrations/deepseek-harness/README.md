@@ -1,6 +1,48 @@
 # 牛马罗盘 · DeepSeek Harness
 
+第一次使用请先看[图形界面授权、客户端配置和对话示例](../../docs/QUICKSTART.md#agent)。
+
 在自己的 Mac 上用 Harness 查询和管理罗盘。**MCP 提供能力，Skill 提供使用流程**。这是本机 stdio MCP，不是罗盘 AI 模型配置。无需向 Harness 开放罗盘公网端口。
+
+## v1.6 工作台直连
+
+适用于 1.6.0 正式版、1.6.0-rc.1 验收版和源码试用版。日常任务使用正式版端口 65432，验收版端口 64156，源码试用使用随机端口。桌面 1.4.0 和 1.5.0-rc.1 仍沿用原有能力。新入口通过工作台服务读写，浏览器关闭后仍可调用。工作台服务必须保持运行。
+
+### 从旧版迁移
+
+1. 先停止向旧连接提交新命令。核对旧 command_status，将 pending、冲突和结果不明的命令逐条对账。旧队列和新工作台的幂等回执互不相通，不批量重放旧请求。
+2. 在原工作台关闭旧同步，停用原 MCP 条目，再配置直连。不要同时启用两个写入端。连接器能拒绝同一进程混用新旧参数，无法替用户停止另一进程。
+3. 在目标工作区的「个人设置 → Agent 接入」创建独立 Agent 标识，例如 `harness-work`。先用基础读取授权测试，按需另行开启任务写入和报告读取。按[工作台授权说明](../../docs/V1.6-AGENT-TOOLS.md)管理凭证。
+4. 在 Harness 配置名为 `niuma` 的 stdio MCP，命令为 Node.js 24 或更新版本的绝对路径。桌面正式版优先使用[启动器内置的 Node 和脚本路径](../../docs/QUICKSTART.md#agent)。参数依次为 `server.mjs` 的绝对路径和 `--workspace-v1`。在客户端的环境配置中填写 `NIUMA_AGENT_PORT`，通过客户端密钥配置提供 `NIUMA_AGENT_TOKEN`。移除该条目全部旧 `NIUMA_MCP_*` 参数。直连无需执行 setup-tokens，也无需安装旧 SDK。
+5. 先用 list_catalog 和 list_tasks 验证工作区。检查 tools/list 是否与当前授权一致。授权最长一小时，服务重启或导入备份后需重新授权。更换凭证时重启 MCP 子进程。撤销后不自动回退到旧服务。
+
+### 支持范围
+
+| 工作流 | 直连行为 |
+| --- | --- |
+| 查询任务 | list_tasks 支持 from、until 截止日期闭区间。未设截止日期的任务不参与日期筛选。旧 pending 查询映射到 todo，返回统一状态。按 nextOffset 翻页 |
+| 查询项目、清单 | list_catalog 返回 items，用 kind 区分。项目和清单的创建、改名与已有任务改归属暂不支持 |
+| 新建和进展 | 优先使用 create_task、record_progress。旧 submit_task_command 的 create 和只带 progress 的 update 可映射。dueTime 必须和 dueDate 一起提供 |
+| 完成和关闭 | complete_task 与 close_task 对应旧 complete 和 close，须提供 result。关闭不计为完成 |
+| 报告 | get_report 读取保存稿，get_report_materials 读取素材。需单独授权。保存草稿和发布未开放 |
+| 听记、提醒 | 直连暂不提供。不要为补齐工具而同时启动旧写入端 |
+
+旧命令兼容入口只在具备相应写权限时展示。除创建外必须提供 number 和查询时的 expectedRevision。兼容命令成功返回 state=applied 和提交时的 revision，无需查 command_status。兼容命令与原生操作在同一 Agent 标识下复用幂等键。先前确认的写入可用原键、原参数重试，不要修改请求或换键盲重试。
+
+| 反馈 | 处理 |
+| --- | --- |
+| REVISION_REQUIRED 或 REVISION_CONFLICT | 重新查询任务，核实用户意图与最新修订 |
+| UNSUPPORTED_ACTION 或 INVALID_INPUT | 当前动作或字段不兼容，未部分写入。按工具定义修改或留给用户处理 |
+| UNCONFIRMED 或 UNAVAILABLE | 写入结果无法确认，先核对再使用原键重试 |
+| AUTH_EXPIRED 或 NOT_ALLOWED | 检查授权范围和有效期。没有权限时不改走旧接口 |
+
+仓库中的五个 `.dsh/skills` 工作流已分别标明直连与旧模式。开发验证使用合成工作区与 MCP SDK 客户端，未接入实际 Harness 账号。运行 SDK 回归时在本目录执行 `npm ci --ignore-scripts --no-audit --no-fund` 和 `npm test`。
+
+---
+
+## 旧版快照模式
+
+以下配置仅用于原版服务。工作台直连跳过以下全部步骤。
 
 ## 1. 启用罗盘本机授权
 

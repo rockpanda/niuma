@@ -2,6 +2,13 @@
 !Dockerfile
 !server.mjs
 !integrations.mjs
+!ai
+!ai/**
+!wechat-reminders.mjs
+!background-intake.mjs
+!archive-search.mjs
+!harness-gateway.mjs
+!harness-token-files.mjs
 !im-intake.mjs
 !weixin.mjs
 !vendor

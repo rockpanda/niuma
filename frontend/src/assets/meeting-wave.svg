@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 150" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="ink">
+      <stop stop-color="#af97ff" stop-opacity="0"/>
+      <stop offset=".55" stop-color="#af97ff" stop-opacity=".45"/>
+      <stop offset="1" stop-color="#64e0d0" stop-opacity=".55"/>
+    </linearGradient>
+    <pattern id="lines" width="6" height="150" patternUnits="userSpaceOnUse">
+      <path d="M2 0V150" stroke="white" stroke-width="3"/>
+    </pattern>
+    <mask id="bars"><rect width="500" height="150" fill="url(#lines)"/></mask>
+  </defs>
+  <path mask="url(#bars)" fill="url(#ink)" d="M0 68Q40 63 70 45T140 57Q170 75 190 47T215 42L221 20L230 45L237 36L247 63Q270 70 295 45L307 55L319 27L325 46L333 12L343 38L349 23L358 59L366 44L379 65Q402 70 423 46L430 62L444 32L450 48L462 26L471 58L483 47L500 62V84L483 94L471 82L462 115L450 94L444 110L430 80L423 96Q402 72 379 77L366 98L358 83L349 119L343 104L333 130L325 96L319 115L307 87L295 97Q270 72 247 79L237 106L230 97L221 122L215 100Q199 72 190 95T140 85Q100 122 70 97T0 74Z"/>
+</svg>

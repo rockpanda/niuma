@@ -1,7 +1,7 @@
 "use strict";
 
 const cacheName="niuma-shell-v1.2.3";
-const shell=["/","/style.css","/intake-rules.js","/app.js","/advanced.js","/planner.js","/reports.js","/collab.js","/hearing.js","/private.js","/harness.js"];
+const shell=["/","/style.css","/intake-rules.js","/app.js","/advanced.js","/workbench-board.js","/planner.js","/reports.js","/collab.js","/hearing.js","/private.js","/harness.js"];
 const assets=new Set(shell);
 
 self.addEventListener("install",event=>{

@@ -44,7 +44,7 @@ async function start(t,options={}) {
 function browser(client) {
   const elements=new Map(), listeners=new Map();
   const button=()=>({innerHTML:'',style:{},dataset:{},setAttribute(){},toggleAttribute(){},focus(){},
-    showModal(){this.open=true;},close(){this.open=false;},querySelector:()=>button(),
+    showModal(){this.open=true;},close(){this.open=false;},contains(){return false;},querySelector:()=>button(),
     classList:{toggle(){},contains(){return false}}});
   const document={getElementById(id){if(!elements.has(id)) elements.set(id,button());return elements.get(id)},
     querySelector:selector=>document.getElementById("selector:"+selector),querySelectorAll:()=>[],
@@ -372,7 +372,7 @@ test('旧任务用已有创建时间显示首条动态，后续变更按时间�
 test('任务模板页可创建并持久化模板，套用时生成可调整的任务草稿',()=>{
   browser({}).run(`
     navigate("templates");
-    assert.match($("add-task").innerHTML,/新建模板$/);
+    assert.match($("hero").innerHTML,/id="template-add"[^>]*>.*新建模板/);
     assert.match($("advanced-panel").innerHTML,/我的模板.*内置模板/);
     const form=$("template-form");
     form.elements={
@@ -381,7 +381,7 @@ test('任务模板页可创建并持久化模板，套用时生成可调整的�
       tags:{value:"验收"}, notes:{value:"交付核对表"}, steps:{value:"核对清单\\n提交问题"}
     };
     const originalTasks=data.tasks.length;
-    $("add-task").onclick();
+    dispatch("click",{target:{closest:selector=>selector==="button"?{id:"template-add",dataset:{}}:null}});
     assert.match($("dialog-body").innerHTML,/新建模板/);
     form.onsubmit({preventDefault(){}});
     assert.equal(data.tasks.length,originalTasks);
@@ -403,7 +403,24 @@ test('任务模板页可创建并持久化模板，套用时生成可调整的�
     assert.equal(templateTaskPreset(customTemplates()[0]).title,"验收复核");
     assert.equal(templateTaskPreset(customTemplates()[0]).date,"");
     navigate("today");
-    assert.match($("add-task").innerHTML,/新建任务$/);
+  `);
+});
+
+test('工作台各模块统一标题标记；顶部仅保留提醒入口，项目看板不重复创建入口',()=>{
+  const html=readFileSync(new URL('../dist/index.html',import.meta.url),'utf8');
+  assert.doesNotMatch(html,/id="add-task"/);
+  assert.match(html,/class="top-actions"[^]*?id="reminder-open"/);
+  assert.match(html,/id="quick-title"/);
+  browser({}).run(`
+    for(const target of ["all","done","hearing","im","filters","projects","board","week","month","matrix","templates","notes","review","reports","lists"]) {
+      navigate(target);
+      const heading=$("hero").hidden?$("advanced-panel").innerHTML:$("hero").innerHTML;
+      assert.match(heading,/class="page-heading workbench-page-heading"/,target);
+      assert.match(heading,/class="visual-mark visual-mark-module"[^>]*aria-hidden="true"/,target);
+      if(target==="board") assert.doesNotMatch(heading,/id="project-task-add"/);
+      if(target==="done") assert.match(heading,/data-visual-tone="success"/);
+      if(target==="hearing") assert.match(heading,/data-visual-tone="hearing"/);
+    }
   `);
 });
 

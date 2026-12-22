@@ -5,9 +5,9 @@ const hearingSearch={query:"",draft:"",month:"",items:[],next:null,loading:false
 const hearingSearchPageSize=20;
 const hearingTabSelectionKey="niuma-hearing-tab-selection-v1";
 const hearingModuleName="AI 听记";
-const hearingDateFormat=new Intl.DateTimeFormat("zh-CN",{dateStyle:"medium",timeStyle:"short"});
-const hearingMonthFormat=new Intl.DateTimeFormat("zh-CN",{year:"numeric",month:"long"});
-const hearingListTimeFormat=new Intl.DateTimeFormat("zh-CN",{day:"numeric",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+const hearingDateFormat=new Intl.DateTimeFormat("zh-CN",{timeZone:"Asia/Shanghai",dateStyle:"medium",timeStyle:"short"});
+const hearingMonthFormat=new Intl.DateTimeFormat("zh-CN",{timeZone:"Asia/Shanghai",year:"numeric",month:"long"});
+const hearingListTimeFormat=new Intl.DateTimeFormat("zh-CN",{timeZone:"Asia/Shanghai",day:"numeric",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
 const hearingTime=value=>'<time class="hearing-record-meta" datetime="'+esc(value)+'">'+esc(hearingDateFormat.format(new Date(value)))+'</time>';
 const hearingNewestFirst=(a,b)=>b.recordedAt.localeCompare(a.recordedAt)||b.id.localeCompare(a.id);
 let hearingDetailRequest=0;
@@ -25,18 +25,42 @@ const hearingSourceAction=local=>local?"修改原文链接":"补充原文链接"
 
 function hearingSourceActions(row) {
   const upstream=hearingSourceUrl(row.sourceUrl);
-  const local=hearingSourceUrl(data.hearingSourceLinks?.[row.id]);
+  const sqlite=typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite();
+  const local=hearingSourceUrl(sqlite?row.sourceUrl:data.hearingSourceLinks?.[row.id]);
   const url=upstream||local;
   return '<div class="hearing-source-actions">'+
     (url?'<a class="hearing-control"'+attr("href",url)+' target="_blank" rel="noopener noreferrer">'+icon("external")+'查看原文</a>':
       '<span class="hearing-record-meta">上游未提供原文链接</span>')+
-    (upstream?"":'<button type="button" class="hearing-control" id="hearing-source-edit">'+icon("edit")+hearingSourceAction(local)+'</button>')+
+    (upstream&&!sqlite?"":'<button type="button" class="hearing-control" id="hearing-source-edit">'+icon("edit")+hearingSourceAction(local)+'</button>')+
     '</div>';
 }
 
+const vueIntakeModalId="vue-intake-modal-body";
+let activeVueIntakeModal;
+function openIntakeModal(title,model) {
+  const ui=globalThis.NiumaBoardUI;
+  if(typeof ui?.renderIntakeModal!=="function") return false;
+  if(activeVueIntakeModal) activeVueIntakeModal.cleanup();
+  modal(title,'<div id="vue-intake-modal-body"></div>');
+  const target=$(vueIntakeModalId);
+  if(!target) return false;
+  target.style.display="contents";
+  const closed=()=>{if(!dialog.open||!target.isConnected)cleanup();};
+  const cleanup=()=>{
+    ui.unmountIntakeModal?.(target);
+    dialog.removeEventListener("close",closed);
+    if(activeVueIntakeModal?.target===target) activeVueIntakeModal=undefined;
+  };
+  activeVueIntakeModal={target,cleanup};
+  ui.renderIntakeModal(target,model);
+  dialog.addEventListener("close",closed);
+  return true;
+}
+
 function editHearingSource(row) {
-  const local=hearingSourceUrl(data.hearingSourceLinks?.[row.id]);
-  modal(hearingSourceAction(local),'<form id="hearing-source-form">'+
+  const sqlite=typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite();
+  const local=hearingSourceUrl(sqlite?row.sourceUrl:data.hearingSourceLinks?.[row.id]);
+  if(!openIntakeModal(hearingSourceAction(local),{kind:"source",url:local})) modal(hearingSourceAction(local),'<form id="hearing-source-form">'+
     field("上游听记的原文地址",'<input name="source" type="url" required maxlength="2048"'+attr("value",local)+'>',true)+
     '<div class="modal-foot"><button class="primary" type="submit">保存原文链接</button></div></form>');
   const form=$("hearing-source-form");
@@ -46,6 +70,16 @@ function editHearingSource(row) {
     const input=form.elements.source;
     const url=hearingSourceUrl(input.value.trim());
     if(!url) return reportInput(input,"请输入有效的 HTTP 或 HTTPS 原文链接");
+    if(sqlite) return runCollabAction(event.submitter,async()=>{
+      const revised=await collabApi("hearing/records/update",{id:row.id,revision:row.revision,sourceUrl:url});
+      if(hearingRecords.selected===row.id) {
+        hearingDetailRequest++;
+        hearingRecords.detail=revised;
+      }
+      if(dialog.open&&form.isConnected) dialog.close();
+      if(view==="hearing") renderPanel();
+      toast("原文链接已保存");
+    });
     const next={...data,hearingSourceLinks:{...data.hearingSourceLinks,[row.id]:url}};
     try {
       if(localStorage.getItem(key)!==lastWorkspaceValue) return toast("工作台已在其他标签页更新，请刷新后再保存");
@@ -61,7 +95,7 @@ function editHearingSource(row) {
 }
 
 function editHearingRecord(row) {
-  modal("校对纪要",'<form id="hearing-edit-form"><div class="fields">'+
+  if(!openIntakeModal("校对纪要",{kind:"proofread",title:row.title,summary:row.summary})) modal("校对纪要",'<form id="hearing-edit-form"><div class="fields">'+
     field("会议标题",'<input name="title" required maxlength="120"'+attr("value",row.title)+'>',true)+
     field("会议纪要",'<textarea name="summary" class="hearing-edit-summary" required maxlength="12000">'+esc(row.summary)+'</textarea>',true)+
     '</div><div class="modal-foot"><button class="primary" type="submit">保存纪要</button></div></form>');
@@ -95,6 +129,7 @@ function saveHearingDeletion(id,synced) {
 }
 
 async function syncHearingDeletions() {
+  if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite())return;
   for(const [id,synced] of Object.entries(data.hearingDeletedRecords??{})) {
     if(synced!==false) continue;
     try {
@@ -110,6 +145,7 @@ async function syncHearingDeletions() {
 }
 
 function removeHearingRecord(id) {
+  if(hearingAssistantState.id===id) hearingAssistantState={};
   hearingRecords.items=hearingRecords.items.filter(row=>row.id!==id);
   hearingSearch.items=hearingSearch.items.filter(row=>row.id!==id);
   if(readTabState(hearingTabSelectionKey)===id) saveTabState(hearingTabSelectionKey,null);
@@ -119,13 +155,21 @@ function removeHearingRecord(id) {
 }
 
 function confirmHearingDeletion(row) {
-  modal("删除纪要",'<div class="hearing-delete-copy"><strong>'+esc(row.title)+'</strong>'+
+  if(!openIntakeModal("删除纪要",{kind:"delete-hearing",title:row.title})) modal("删除纪要",'<div class="hearing-delete-copy"><strong>'+esc(row.title)+'</strong>'+
     '<p>此纪要将从听记移除，并停止后续同步。已经创建的任务会继续保留在任务清单。</p></div>'+
     '<div class="modal-foot hearing-delete-foot"><button type="button" class="secondary" id="hearing-delete-cancel" autofocus>取消</button>'+
     '<button type="button" class="secondary danger" id="hearing-delete-confirm">删除纪要</button></div>');
   $("hearing-delete-cancel").onclick=()=>dialog.close();
   $("hearing-delete-cancel").focus();
   $("hearing-delete-confirm").onclick=event=>runCollabAction(event.currentTarget,async()=>{
+    if(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()) {
+      await collabApi("hearing/records/delete",{id:row.id,revision:row.revision});
+      removeHearingRecord(row.id);
+      dialog.close();
+      await loadHearingRecords();
+      toast("纪要已删除，已创建的任务已保留");
+      return;
+    }
     if(!isHearingRecordDeleted(row.id)) saveHearingDeletion(row.id,false);
     removeHearingRecord(row.id);
     dialog.close();
@@ -243,7 +287,7 @@ function hearingAssistantEntries(row) {
   const tasks=[];
   for(const task of hearingLinkedTasks(row)) {
     const local=task.manualLocal??data.tasks.find(item=>item.id==="hearing-"+task.id);
-    if(task.status==="cancelled"||(local?local.done:task.status==="completed")) continue;
+    if(task.status==="cancelled"||(local?local.done||local.closedAt:task.status==="completed")) continue;
     const details=[task.assignee,(local?.date??task.dueDate)].filter(Boolean);
     tasks.push({id:"hearing-tasks",title:"会议待办",text:(local?.title??task.title)+(details.length?" · "+details.join(" · "):""),action:true});
   }
@@ -332,7 +376,7 @@ function showHearingAnswer(row,mode,question,preset=false) {
   const selected=state.request;
   const samePreset=preset&&selected?.preset&&selected.mode===mode&&selected.question===question;
   state.request=mode&&!samePreset?{mode,question,preset}:null;
-  $("hearing-answer").innerHTML=hearingAnswerMarkup(row,state.request);
+  if(!refreshMountedHearing()) $("hearing-answer").innerHTML=hearingAnswerMarkup(row,state.request);
   $("hearing-dismiss").hidden=!state.request;
   for(const button of document.querySelectorAll("[data-hearing-assist]")) {
     const active=Boolean(state.request?.preset&&state.request.mode===button.dataset.hearingAssist&&
@@ -347,14 +391,14 @@ async function requestHearingModelSummary(row) {
   if(state.request?.mode==="model"&&!state.request.text&&!state.request.error) return;
   showHearingAnswer(row,"model","");
   const job=Object.assign(state.request,{label:row.aiSummary.label});
-  $("hearing-answer").innerHTML=hearingAnswerMarkup(row,job);
+  if(!refreshMountedHearing()) $("hearing-answer").innerHTML=hearingAnswerMarkup(row,job);
   try {
     const answer=await collabApi("hearing/model-summary",{id:row.id,revision:row.revision??0,target:row.aiSummary.target},70000);
     if(typeof answer.text!=="string"||!answer.text.trim()) throw Error("模型未返回可用纪要摘要");
     job.text=answer.text;
   } catch(error) {job.error=error.message;}
   if(view==="hearing"&&hearingRecords.detail?.id===row.id&&hearingAssistantState===state&&state.request===job&&$("hearing-answer")) {
-    $("hearing-answer").innerHTML=hearingAnswerMarkup(row,job);
+    if(!refreshMountedHearing()) $("hearing-answer").innerHTML=hearingAnswerMarkup(row,job);
   }
 }
 
@@ -407,7 +451,7 @@ function hearingTaskPresentation(remote,queue) {
   const local=remote.manualLocal??data.tasks.find(task=>task.id==="hearing-"+remote.id);
   const state=listState(listFor(local?.list));
   const canCreate=!remote.manualLocal&&missingHearingTask(remote);
-  const status=local?(state==="trash"?"清单待恢复":state==="archived"?"已归档":local.done?"已完成":"待完成"):
+  const status=local?(state==="trash"?"清单待恢复":state==="archived"?"已归档":local.closedAt?"已关闭":local.done?"已完成":"待完成"):
     ({completed:"已完成","restored-completed":"已完成",cancelled:"已取消"}[queue[remote.id]??remote.status]??(canCreate&&!remote.taskCreated?"待创建":"待同步"));
   return {local,state,canCreate,status,date:local?.date??remote.dueDate,title:local?.title??remote.title};
 }
@@ -443,7 +487,7 @@ function hearingDetail() {
   const body=chapters.filter(chapter=>chapter!==lead);
   return '<header class="hearing-detail-head"><div class="hearing-detail-date">'+icon("calendar")+hearingTime(row.recordedAt)+'</div>'+
     '<h2>'+esc(row.title)+'</h2><div class="hearing-detail-actions">'+hearingSourceActions(row)+
-    (Number.isSafeInteger(row.revision)?'<button type="button" class="hearing-control" id="hearing-edit">'+icon("edit")+'校对纪要</button>':"")+
+    ((Number.isSafeInteger(row.revision)||typeof row.revision==="string"&&/^[0-9a-f]{64}$/.test(row.revision))?'<button type="button" class="hearing-control" id="hearing-edit">'+icon("edit")+'校对纪要</button>':"")+
     '<button type="button" class="hearing-control hearing-delete" id="hearing-delete">'+icon("trash")+'删除纪要</button>'+
     '<button type="button" class="primary hearing-control hearing-download" id="hearing-image">'+icon("download")+'纪要下载</button></div></header>'+
     (lead?'<section class="hearing-lead"'+attr("id",lead.id)+' tabindex="-1"><h3>'+hearingInline(lead.title)+'</h3>'+
@@ -753,7 +797,7 @@ function downloadHearingImage(canvas,title) {
 function previewHearingMeetingImage(row) {
   const canvas=renderHearingMeetingImage(row);
   if(!canvas) return toast("当前浏览器无法生成图片");
-  modal("纪要下载",'<div class="hearing-image-preview" id="hearing-image-preview" tabindex="0" aria-label="图片预览"></div>'+
+  if(!openIntakeModal("纪要下载",{kind:"download",width:canvas.width,height:canvas.height})) modal("纪要下载",'<div class="hearing-image-preview" id="hearing-image-preview" tabindex="0" aria-label="图片预览"></div>'+
     '<div class="modal-foot hearing-download-foot"><span>PNG · '+canvas.width+' × '+canvas.height+'</span>'+
     '<button type="button" class="primary hearing-download" id="hearing-image-download">'+icon("download")+'下载 PNG</button></div>');
   canvas.setAttribute("role","img");
@@ -765,6 +809,8 @@ function previewHearingMeetingImage(row) {
 let hearingNarrowDetail=false, hearingListScrollTop=0;
 const filteringHearingArchive=()=>Boolean(hearingSearch.query||hearingSearch.month);
 function hearingArchiveMonths() {
+  const archive=globalThis.NiumaBoardUI?.archiveMonths;
+  if(archive)return archive(hearingRecords.months??[],[...hearingRecords.items,...hearingSearch.items].map(row=>row.recordedAt));
   const loaded=[...hearingRecords.items,...hearingSearch.items].map(row=>dateKey(new Date(row.recordedAt)).slice(0,7));
   return [...new Set([...(hearingRecords.months??[]),...loaded])].sort().reverse();
 }
@@ -789,6 +835,88 @@ function hearingMeetingResults() {
   return summary+'<div class="hearing-records">'+groups+'</div>'+
     (more?'<button type="button" class="secondary" id="hearing-more"'+(loading?' disabled':'')+'>'+
       (searching?(error?"重试搜索":"查看更多结果"):"加载更早的会议")+'</button>':"");
+}
+
+const hearingIntakeMounts=new WeakMap();
+function unmountIntakePanel(node) {
+  const mode=hearingIntakeMounts.get(node);
+  if(!mode) return;
+  const ui=globalThis.NiumaBoardUI;
+  if(mode==="hearing") ui?.unmountHearingPanel?.(node);
+  else ui?.unmountImInbox?.(node);
+  hearingIntakeMounts.delete(node);
+}
+// Returns true only when Vue claims ownership of the panel.
+function mountIntakePanel(mode,node) {
+  const ui=globalThis.NiumaBoardUI;
+  const method=mode==="hearing"?"renderHearingPanel":mode==="im"?"renderImInbox":"";
+  if(!method||typeof ui?.[method]!=="function"||!node) return false;
+  if(hearingIntakeMounts.get(node)&&hearingIntakeMounts.get(node)!==mode) unmountIntakePanel(node);
+  if(!hearingIntakeMounts.has(node)) node.replaceChildren();
+  ui[method](node,mode==="hearing"?hearingVueModel():imInboxVueModel());
+  hearingIntakeMounts.set(node,mode);
+  return true;
+}
+function refreshMountedHearing() {
+  const panel=view==="hearing"?$("advanced-panel"):null;
+  return Boolean(panel&&hearingIntakeMounts.get(panel)==="hearing"&&mountIntakePanel("hearing",panel));
+}
+function hearingVueAnswer(row,request) {
+  if(!request) return;
+  const {mode,question}=request;
+  if(mode==="model") return {title:"模型提炼 · "+request.label,modelText:request.text,empty:request.error??"正在提炼，不会改写原纪要…"};
+  if(mode==="insights") return {title:"深度洞察",groups:hearingDeepGroups(row).map(([title,items])=>({title,items}))};
+  const {title,items}=hearingAnswer(row,mode,question);
+  const empty={summary:"这条纪要暂无可提炼内容。",followups:"纪要和关联待办中暂无明确的后续事项。",
+    question:"当前纪要未找到相关依据。可以换个关键词，或打开原文核对。"}[mode];
+  return {title,items,question:mode==="question"?question:undefined,empty};
+}
+function hearingVueModel() {
+  const {items,loading,error,selected}=hearingRecords;
+  const hasTaskIds=items.every(r=>Array.isArray(r.taskIds));
+  const taskIds=new Set(hasTaskIds?items.flatMap(r=>r.taskIds.map(id=>"hearing-"+id)):[]);
+  const meetingIds=new Set(items.map(r=>r.id));
+  const imported=hasTaskIds?activeTasks().filter(t=>taskIds.has(t.id)||meetingIds.has(t.hearingRecordId)):[];
+  const open=imported.filter(t=>!t.done).length;
+  const searching=filteringHearingArchive(), source=searching?hearingSearch:hearingRecords;
+  const months=new Map();
+  for(const row of source.items) {
+    const date=new Date(row.recordedAt),month=globalThis.NiumaBoardUI?.archiveMonthLabel?.(globalThis.NiumaBoardUI.intakeMonth(row.recordedAt))??hearingMonthFormat.format(date);
+    if(!months.has(month)) months.set(month,[]);
+    months.get(month).push({id:row.id,title:row.title,datetime:row.recordedAt,stamp:hearingListTimeFormat.format(date),match:row.match});
+  }
+  const row=hearingRecords.detail;
+  let detail;
+  if(row) {
+    const [intro,...sections]=hearingSections(row.summary),chapters=sections.filter(c=>c.lines.length);
+    const lead=chapters.find(c=>hearingConclusionTitle.test(c.title));
+    const upstream=hearingSourceUrl(row.sourceUrl),local=hearingSourceUrl(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()?null:data.hearingSourceLinks?.[row.id]);
+    const queue=hearingQueue(),state=hearingAssistantFor(row);
+    const presets=[["insights","深度洞察"],["summary","提炼重点"],["followups","后续要做哪些事？"]];
+    const fee="会议怎么谈授权和费用？";
+    if(hearingBillingTerms.some(w=>row.summary.includes(w))) presets.push(["question",fee,fee]);
+    detail={title:row.title,stamp:hearingDateFormat.format(new Date(row.recordedAt)),datetime:row.recordedAt,
+      url:upstream||local,sourceEdit:upstream&&!(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite())?"":hearingSourceAction(upstream||local),canEdit:(Number.isSafeInteger(row.revision)||typeof row.revision==="string"&&/^[0-9a-f]{64}$/.test(row.revision)),
+      intro,lead,body:chapters.filter(c=>c!==lead),model:row.aiSummary?.label,draft:state.draft,
+      localOnly:typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite()&&!row.aiSummary,
+      answer:hearingVueAnswer(row,state.request),presets:presets.map(([mode,label,question=""])=>({mode,label,question,
+        active:Boolean(state.request?.preset&&state.request.mode===mode&&state.request.question===question)})),
+      tasks:hearingLinkedTasks(row).map(remote=>{
+        const t=hearingTaskPresentation(remote,queue), l=t.local;
+        return {id:remote.id,title:t.title,status:t.status,tone:t.status==="已完成"?"done":t.status==="待完成"?"open":t.canCreate?"create":"muted",
+          meta:[remote.manualLocal&&"手动补充",l&&listName(l.list),l?.projectId&&projectName(l.projectId),remote.assignee&&"负责人 "+remote.assignee,t.date&&"截止 "+t.date].filter(Boolean).join(" · "),
+          local:l&&t.state!=="trash"?l.id:undefined,create:t.canCreate?(remote.taskCreated?"同步任务":"创建任务"):undefined};
+      })};
+  }
+  return {title:hearingModuleName,intro:"查看会议纪要和原始听记，跟进会议待办。",needsOwner:hearingRecords.needsOwner&&!isPersonalHearing(),
+    notice:error||(!items.length?(loading?"正在读取听记…":"暂无听记记录"):""),
+    countText:items.length+" 条已加载听记 · "+(hasTaskIds?open+" 条未完成待办 · "+(imported.length-open)+" 条已完成":loading?"正在统计待办…":"待办统计暂不可用"),
+    narrow:Boolean(hearingNarrowDetail&&selected),search:hearingSearch.draft,month:hearingSearch.month,
+    months:[["","全部月份"],...hearingArchiveMonths().map(month=>[month,month.slice(0,4)+" 年 "+Number(month.slice(5))+" 月"])],
+    results:{selected,groups:[...months].map(([month,rows])=>({month,rows})),loading:source.loading,
+      detailNotice:hearingRecords.detailError||(selected?"正在读取会议纪要…":"选择一条会议记录查看详情。"),
+      searchStatus:searching?(source.error?"搜索失败，可重试":source.loading?"正在搜索历史会议…":source.items.length?"已找到 "+source.items.length+" 条":"没有匹配的会议"):"",
+      more:source.next||searching&&source.error?searching?(source.error?"重试搜索":"查看更多结果"):"加载更早的会议":""},detail};
 }
 
 function hearingPanel() {
@@ -826,7 +954,7 @@ function renderHearingSearchResults(resetScroll=false) {
   const list=view==="hearing"?$("hearing-meeting-results"):null;
   if(!list) return;
   const scrollTop=resetScroll?0:list.querySelector(".hearing-records")?.scrollTop??0;
-  list.innerHTML=hearingMeetingResults();
+  if(!refreshMountedHearing()) list.innerHTML=hearingMeetingResults();
   const records=list.querySelector(".hearing-records");
   if(records) records.scrollTop=scrollTop;
 }
@@ -940,7 +1068,7 @@ async function loadHearingRecords(more=false) {
     Object.assign(hearingRecords,{items:ordered,next,needsOwner:false});
     if(!more) hearingRecords.months=Array.isArray(months)?months:null;
     loaded=true;
-    if(!more) {
+    if(!more&&!(typeof isWorkbenchSqlite==="function"&&isWorkbenchSqlite())) {
       try { await importHearingInbox(); }
       catch(error) { if(error.status!==404) hearingRecords.error="待办同步失败："+error.message; }
     }
@@ -970,7 +1098,10 @@ async function showHearingRecord(id,fromClick=false) {
     hearingNarrowDetail=true;
   }
   const request=++hearingDetailRequest;
-  if(hearingRecords.selected!==id) hearingRecords.detail=null;
+  if(hearingRecords.selected!==id) {
+    hearingAssistantState={};
+    hearingRecords.detail=null;
+  }
   Object.assign(hearingRecords,{selected:id,detailError:""});
   const updatePanel=()=>{
     if(view!=="hearing") return;
@@ -986,7 +1117,7 @@ async function showHearingRecord(id,fromClick=false) {
     if(request!==hearingDetailRequest||isHearingRecordDeleted(id)) return;
     hearingRecords.detail=row;
     const listed=hearingRecords.items.find(item=>item.id===id);
-    const taskIds=row.tasks?.map(task=>task.id)??[];
+    const taskIds=row.taskIds??row.tasks?.map(task=>task.id)??[];
     if(listed) listed.taskIds=taskIds;
     else {
       hearingRecords.items.push({id,title:row.title,recordedAt:row.recordedAt,taskIds});
@@ -1029,6 +1160,7 @@ document.addEventListener("click",event=>{
   if(!button) return;
   if(button.dataset.view==="hearing") void loadHearingRecords();
   if(button.id==="hearing-list-back") {
+    hearingAssistantState={};
     hearingNarrowDetail=false;
     renderPanel();
     const list=$("advanced-panel").querySelector(".hearing-records");
@@ -1085,9 +1217,10 @@ document.addEventListener("click",event=>{
 });
 document.addEventListener("keydown",event=>{
   const row=hearingRecords.detail;
-  if(event.key==="Escape"&&event.target.closest?.(".hearing-assistant")&&row&&hearingAssistantFor(row).request) {
+  if(event.key==="Escape"&&!event.defaultPrevented&&event.target.closest?.(".hearing-assistant")&&row&&hearingAssistantFor(row).request) {
     event.preventDefault();
     showHearingAnswer(row);
+    $("hearing-question")?.focus();
   }
 });
 document.addEventListener("input",event=>{

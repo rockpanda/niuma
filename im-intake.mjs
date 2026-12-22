@@ -134,6 +134,10 @@ const taskAction=/^(?:核对|跟进|确认|提交|发送|发给|整理|准备|�
 
 // An unambiguous dated customer appointment may start with the organization, not the verb.
 const shortScheduledAction=/^(?:开会|参会|值班|出差|面试|考试|提交|汇报|对接|复盘)(?:[\s：:]*[^，。！？]*)?$/u;
+// A dated on-site filming instruction is a planned activity, not a deadline.
+const scheduledMedia=/^(?:去[^，,。!?！？；;\s]{2,28}\s*)?(?:拍摄|录制|拍)\s*([^，,。!?！？；;]{2,60})$/u;
+const isScheduledMedia=value=>scheduledMedia.test(value)&&/(?:视频|照片|合影|素材|短片|宣传片|花絮|成片|镜头)/u.test(value)
+  &&!/(?:能不能|可不可以|要不要|行不行|怎么样|什么时候|再说|打算|可能|考虑|是否|听说|据说|后续看)/u.test(value);
 const personalAppointment=/^(?:体检|吃烧烤|吃饭|聚餐|聚会)$/u;
 const vaguePeriodHead=/^(早上|上午|中午|下午|晚上|凌晨|傍晚|清晨)\s*/;
 const actionReminderHead=/^(?:别忘了|记得|需要|要去)\s*/;
@@ -160,7 +164,7 @@ function isProjectFollowup(candidate) {
   return projectFollowup.test(candidate)&&!/(?:^|[\s:：])(?:我|你|他|她|我们|他们|如果|关于|据说|昨天|前天|上周)(?=\S)|(?:说|反馈称|表示|建议|计划|刚刚|正在|正在进行|已|过了|做过|需要吗|什么时候|怎么样|进展如何|供参考|纪要|记录|通知|周报)/u.test(candidate);
 }
 
-function classifyMessage(text,options) {
+export function classifyMessage(text,options) {
   const draft=parseImMessage(text,options);
   const clean=text.normalize('NFKC').trim();
   const explicit=/^(?:#待办(?:\s|:)|(?:请帮我|帮我|请|帮忙)?(?:记个待办|建个任务|新建任务|记录任务))/.test(clean);
@@ -188,10 +192,12 @@ function classifyMessage(text,options) {
     candidate=(period?remaining.trimStart().slice(span[0].length):remaining.slice(clock.length))
       .replace(/^[\s,，:：]+/,'').replace(actionReminderHead,'').replace(/[。！!]+$/,'').trim();
     if(party) candidate=party+"："+candidate;
-    datedAppointment=datedCustomerAction.test(candidate)||!party&&
+    const media=!party&&!wholeWeek.test(leading[0])&&isScheduledMedia(candidate);
+    datedAppointment=media||datedCustomerAction.test(candidate)||!party&&
       (shortScheduledAction.test(candidate)||!wholeWeek.test(leading[0])&&personalAppointment.test(candidate));
     if(!taskAction.test(candidate)&&!datedAppointment) return {draft,eligible:false};
-    Object.assign(draft,{title:candidate,date,time:clock.time,...(period?{period}:{})});
+    Object.assign(draft,media?{title:candidate,startDate:date,startTime:clock.time,...(period?{period}:{})}:
+      {title:candidate,date,time:clock.time,...(period?{period}:{})});
   }
   if(/(?:周末|月底|月初|(?:下|本|这)(?:周|星期))|[零一二三四五六七八九十两\d]+\s*[点时](?!间)|(?:上午|早上|下午|晚上|中午)(?=\s|[零一二三四五六七八九十两\d])/.test(candidate)) {
     return {draft,eligible:false};
@@ -244,6 +250,16 @@ export function verifyImSuggestion(text,created,output) {
   return {title,date,time:reminder?'':time,remindAt:reminder&&time?date+'T'+time:'',period:fuzzyPeriod};
 }
 
+// Shared automatic admission gate: a model cannot supply a new action, date or
+// a completion that is not grounded in the incoming message.
+export function verifyAutomaticImSuggestion(text,created,output) {
+  if(!aiCandidate(text)||output?.intent!=='task'||output?.confidence!=='high'||
+    /(?:还没定|没定下来|不确定|可能要|有可能|待定|尚未确定|的话|视情况|条件允许)|[吗么呢][。!！]*$/.test(text.trim()))return null;
+  const draft=verifyImSuggestion(text,created,output);
+  const mentionsDay=[...text.normalize('NFKC').matchAll(dates)].length>0;
+  return draft&&(!mentionsDay||draft.date||draft.remindAt)?draft:null;
+}
+
 function readDraft(body) {
   const title=typeof body.title==='string'?body.title.trim():'';
   const {date='',time='',remindAt=''}=body;
@@ -268,7 +284,7 @@ const messageGroups={inbox:['review'],tasks:['ready','imported'],archive:['archi
 const transitions={ready:'review',imported:'ready'};
 const malformed=value=>typeof value!=='string'||value.length>256||!value.trim();
 
-function aiCandidate(text) {
+export function aiCandidate(text) {
   const value=text.normalize('NFKC').trim();
   return value.length>=4&&value.length<=1500&&!/[\r\n；;？?]|https?:\/\//i.test(value)&&
     !/^(?:#转发|转发[:：])|(?:不要|不用|取消|暂不|已完成|已经|完成了|如果|是否|或者)/.test(value)&&
@@ -295,7 +311,7 @@ function workLogIdentity(draft) {
   return JSON.stringify([draft.title.normalize('NFKC').replace(/\s+/gu,'').trim(),draft.date,draft.time,
     draft.remindAt,draft.completedDate??'']);
 }
-function datedWorkLog(text,reference) {
+export function datedWorkLog(text,reference) {
   if(typeof text!=='string'||!Number.isFinite(reference.getTime())||
     /[?？]|https?:\/\/|^(?:#转发|转发[:：])|(?:不要|不用|取消|计划|考虑|待定|如果|是否|或者)/.test(text)) return null;
   const normalized=text.normalize('NFKC').trim();
@@ -367,7 +383,7 @@ export function recoverWorkLogs(state) {
   return added;
 }
 
-export function createImIntake({store,env,fetcher,Socket=globalThis.WebSocket,aiService,autoAiByDefault=false}) {
+export function createImIntake({store,env,fetcher,Socket=globalThis.WebSocket,aiService,autoAiByDefault=false,trustedDingReceive}) {
   const {NIUMA_DING_CLIENT_ID:clientId,NIUMA_DING_CLIENT_SECRET:clientSecret,
     NIUMA_DING_CORP_ID:corpId,NIUMA_DING_OWNER_USER_ID:userId}=env;
   const configured=[clientId,clientSecret,corpId,userId].every(value=>typeof value==='string'&&value.trim());
@@ -602,6 +618,7 @@ export function createImIntake({store,env,fetcher,Socket=globalThis.WebSocket,ai
   async function receive(message) {
     if(!configured||message.conversationType!=='1'||message.chatbotCorpId!==corpId||
       message.senderStaffId!==userId||malformed(message.msgId)) return;
+    if(trustedDingReceive)return trustedDingReceive(message);
     const source=receiveDingText(message);
     if(typeof source!=='string'||!source.trim()||source.length>maxText) {
       await reply(message,'请重新发送一条 4000 字以内的单聊文本。').catch(()=>{});

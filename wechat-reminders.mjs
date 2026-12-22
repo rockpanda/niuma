@@ -1,28 +1,9 @@
 import {createHash} from 'node:crypto';
+import {dailyTemplate,effectiveWeeklyTemplate} from './ai/report-template.mjs';
 import intakeRules from './dist/intake-rules.js';
 import {backgroundReminderRows,reportWithBackgroundTasks,ensureTaskNumbers} from './background-intake.mjs';
 
 const HOUR=3600000, DAY=24*HOUR, CLOCK=/^(?:[01]\d|2[0-3]):[0-5]\d$/;
-const weeklyHeadings=[
-  '周报｜本周日期范围',
-  '一、售前项目支撑',
-  '二、产品需求与迭代',
-  '三、产品方案建设',
-  '四、内外部赋能／培训',
-  '五、成果沉淀与复用',
-  '六、行业交流与市场',
-  '七、风险与阻塞',
-  '八、下周计划'
-];
-const weeklyTemplateV1=[...weeklyHeadings,'同一项目内按「行动、实际进展、下一步」列要点。风险和计划有依据才写。'].join('\n');
-const weeklyTemplate=[
-  ...weeklyHeadings,
-  '涉及项目的条目采用「项目名称：本周行动、实际进展或结果」的写法。每个栏目内同一项目合并为一条。',
-  '使用素材已有的客户或项目全称。没有明确归属的事项直接写工作内容，风险和下周计划有依据才写。'
-].join('\n');
-const dailyTemplate=weeklyTemplate.replace('周报｜本周日期范围','日报｜报告日期').replace('下周计划','下一步安排')
-  .replace('本周行动','今日行动').replace('下周计划','下一步安排');
-const effectiveWeeklyTemplate=value=>!value||value===weeklyTemplateV1?weeklyTemplate:value;
 const defaults={deadline:true,brief:true,weekly:false,first:24,second:2,clock:'22:00',weeklyDay:0,weeklyClock:'22:00',daily:false,dailyClock:'22:00'};
 const sha=value=>createHash('sha256').update(value).digest('hex');
 const canSendReceipt=(receipt,now)=>!receipt||receipt.status==='rejected'&&
